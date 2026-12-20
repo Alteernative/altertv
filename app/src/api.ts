@@ -102,6 +102,7 @@ export interface AppInfo {
   devData: string | null;
   streamOverride: string | null;
   allowNetwork: boolean;
+  clockOffset: number;
   playerReady: boolean;
   playerError: string | null;
 }

@@ -1,4 +1,10 @@
-export const nowS = () => Math.floor(Date.now() / 1000);
+let clockOffset = 0;
+
+export const setClockOffset = (s: number) => {
+  clockOffset = s;
+};
+
+export const nowS = () => Math.floor(Date.now() / 1000) + clockOffset;
 
 export const fmt = (t: number) =>
   new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });

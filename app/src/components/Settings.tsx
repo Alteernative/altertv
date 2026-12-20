@@ -148,9 +148,9 @@ export function Settings() {
             <button className="btn sm" onClick={() => setAdding("m3u")}><Icon id="plus" sm /> M3U playlist</button>
           </div>
         )}
-        {info && (info.devData || info.streamOverride || !info.allowNetwork) && (
+        {info && (info.devData || info.streamOverride || !info.allowNetwork || info.clockOffset !== 0) && (
           <div className="devbar">
-            dev build · {info.devData ? `data from ${info.devData}` : "no cached data"} · {info.streamOverride ? `all playback → ${info.streamOverride}` : "no stream override"} · network {info.allowNetwork ? "allowed" : "blocked"}
+            dev build · {info.devData ? `data from ${info.devData}` : "no cached data"} · {info.streamOverride ? `all playback → ${info.streamOverride}` : "no stream override"} · network {info.allowNetwork ? "allowed" : "blocked"}{info.clockOffset ? ` · clock shifted ${Math.round(info.clockOffset / 3600)} h to match the saved guide` : ""}
             {info.playerError ? ` · player error: ${info.playerError}` : ""}
           </div>
         )}

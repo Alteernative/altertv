@@ -2,7 +2,7 @@ import { api, on, type Channel, type GroupRef, type Prog } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
 import { get, sameGroup, set, type MenuItem, type PlayerUI, type View } from "./store";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
-import { errText, fmt, nowS } from "./util";
+import { errText, fmt, nowS, setClockOffset } from "./util";
 import { afterVodClose, beforeVodClose, onVodEnded, onVodStats, openVodView } from "./vod";
 
 export const NO_PROG = -1;
@@ -299,7 +299,8 @@ export async function init() {
   if (started) return;
   started = true;
   const info = await api.appInfo();
-  set({ info });
+  setClockOffset(info.clockOffset);
+  set({ info, now: nowS(), ft: nowS() });
   if (info.playerReady) restoreAudio().catch(() => undefined);
   on.importProgress(p => set(s => ({ importing: { ...s.importing, [p.sourceId]: p } })));
   on.importDone(async d => {
