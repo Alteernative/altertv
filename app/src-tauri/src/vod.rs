@@ -773,6 +773,45 @@ mod tests {
     }
 
     #[test]
+    fn parses_every_cached_vod_file() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../research");
+        let Ok(rd) = std::fs::read_dir(&dir) else { return };
+        let mut report = vec![];
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let id = |p: &str| name.strip_prefix(p).and_then(|r| r.strip_suffix(".json")).and_then(|n| n.parse::<i64>().ok());
+            let Some(v) = std::fs::File::open(e.path()).ok().and_then(|f| serde_json::from_reader::<_, Value>(f).ok()) else { continue };
+            if let Some(i) = id("vod_info_") {
+                let m = movie_detail(1, i, &v);
+                assert!(!m.title.is_empty(), "{name}: empty title");
+                report.push(format!("{name}: {} ({:?}) {:?} tech={}", m.title, m.year, m.duration, m.tech.is_some()));
+            } else if let Some(i) = id("series_info_") {
+                let s = series_detail(1, i, &v);
+                let eps: usize = s.seasons.iter().map(|x| x.episodes.len()).sum();
+                assert!(!s.title.is_empty(), "{name}: empty title");
+                assert!(eps > 0, "{name}: no episodes");
+                for se in &s.seasons {
+                    assert!(se.episodes.windows(2).all(|w| (w[0].season, w[0].num) <= (w[1].season, w[1].num)), "{name}: unsorted");
+                }
+                report.push(format!("{name}: {} · {} seasons · {eps} episodes", s.title, s.seasons.len()));
+            } else if id("vod_streams_").is_some() || name == "vod_streams_cat.json" {
+                let n = v.as_array().map_or(0, |a| a.len());
+                let it = parse_items(Kind::Movie, &v);
+                assert_eq!(it.len(), n, "{name}: dropped movies");
+                let titles = it.iter().filter(|x| !clean_vod(&x.name).title.is_empty()).count();
+                assert_eq!(titles, n, "{name}: empty cleaned titles");
+                report.push(format!("{name}: {n} movies"));
+            } else if id("series_").is_some() || name == "series_cat.json" {
+                let n = v.as_array().map_or(0, |a| a.len());
+                assert_eq!(parse_items(Kind::Series, &v).len(), n, "{name}: dropped series");
+                report.push(format!("{name}: {n} series"));
+            }
+        }
+        report.sort();
+        println!("{}", report.join("\n"));
+    }
+
+    #[test]
     fn progress_and_continue() {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(crate::db::SCHEMA).unwrap();

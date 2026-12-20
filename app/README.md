@@ -91,7 +91,7 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S25 | `src/components/Icon.tsx` | Logo images bypass the dev network guard (WebView loads them directly) | Logos come from a logo CDN, not the stream server | Route through the logo cache (S12) |
 | S26 | `lib.rs` | DB writes during an import wait on SQLite's busy timeout (up to 30 s), off the UI thread but slow | One writer at a time in SQLite | Queue writes or shorten the import transaction |
 | S27 | `src/actions.ts` | Up/Down zapping in the player waits 500 ms after the last key before opening the stream | Avoid one provider connection per key press | Keep; tune the delay |
-| S28 | `src-tauri/src/import/fetch.rs` | Offline data: four cached files are mapped by fixed id (`vod_streams_cat.json` = category 8175, etc.); anything else returns `offline:` | Research cache used one file per resource | Name new cached files `vod_streams_{cat}.json`, `series_info_{id}.json` |
+| S28 | `src-tauri/src/import/fetch.rs` | Offline data: files named `vod_streams_{cat}`, `series_{cat}`, `vod_info_{id}`, `series_info_{id}` (+ four legacy names mapped by fixed id); anything else returns `offline:` | Research cache | Keep for dev |
 | S29 | `src-tauri/src/vod.rs` | Movie/series search is a `LIKE` scan over lists already saved (opened categories only) | Never download the full 128k-movie list | FTS5 table over `vod`, optional full-list sync with user consent |
 | S30 | `src-tauri/src/vod.rs` | List TTL 12 h, info TTL 24 h, fixed | Bounded provider traffic | Per-source setting |
 | S31 | `src-tauri/src/vod.rs` | Watched at ≥ 90 %; a replay stopped under 30 s keeps the watched mark, later progress replaces it | Matches common players | Setting |
