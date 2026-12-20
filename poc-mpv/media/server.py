@@ -1,0 +1,56 @@
+import os, re, secrets
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+TYPES = {".ts": "video/mp2t", ".mkv": "video/x-matroska"}
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *a):
+        print("%s %s" % (self.command, self.path[:90]), flush=True)
+
+    def do_GET(self):
+        m = re.match(r"^/(live|movie)/([\w.-]+)$", self.path)
+        if m:
+            self.send_response(302)
+            self.send_header("Location", f"/edge/{m.group(2)}?token={secrets.token_hex(16)}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        m = re.match(r"^/edge/([\w.-]+)\?token=\w+$", self.path)
+        if not m or not os.path.isfile(os.path.join(ROOT, m.group(1))):
+            self.send_error(404)
+            return
+        path = os.path.join(ROOT, m.group(1))
+        size = os.path.getsize(path)
+        start, end = 0, size - 1
+        rng = self.headers.get("Range")
+        if rng:
+            a, _, b = rng.replace("bytes=", "").partition("-")
+            start = int(a) if a else size - int(b)
+            end = int(b) if a and b else size - 1
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type", TYPES.get(os.path.splitext(path)[1], "application/octet-stream"))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        with open(path, "rb") as f:
+            f.seek(start)
+            left = end - start + 1
+            try:
+                while left > 0:
+                    chunk = f.read(min(1 << 16, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+
+
+if __name__ == "__main__":
+    print("serving on http://127.0.0.1:8765", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", 8765), H).serve_forever()

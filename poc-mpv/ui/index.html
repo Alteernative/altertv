@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>IPTV · libmpv PoC</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+    font: 14px/1.4 "IBM Plex Sans", "Segoe UI", sans-serif; color: #ECE7DC; }
+  .mono { font-family: "IBM Plex Mono", Consolas, monospace; }
+  .app { position: fixed; inset: 0; display: grid; grid-template-columns: 64px 1fr; }
+  .rail { background: #141412; border-right: 1px solid #2A2924; }
+  .rail i { display: block; width: 14px; height: 14px; margin: 18px auto; background: #FF3B1F; }
+  .main { display: grid; grid-template-rows: auto 1fr; min-width: 0; }
+  .top { display: grid; grid-template-columns: auto 1fr; gap: 0; background: transparent; }
+  .preview { height: 330px; aspect-ratio: 16/9; outline: 1px solid #2A2924; outline-offset: -1px; position: relative; }
+  .preview .tag { position: absolute; left: 10px; bottom: 10px; background: #FF3B1F; color: #fff; padding: 2px 6px; font-weight: 600; font-size: 12px; }
+  .info { background: #0E0E0C; padding: 18px 24px; }
+  .info h1 { margin: 0 0 8px; font-size: 24px; }
+  .info .muted { color: #A39E92; }
+  .bottom { background: #0E0E0C; border-top: 1px solid #2A2924; display: grid; grid-template-columns: 1fr 520px; min-height: 0; }
+  .controls { padding: 16px 24px; }
+  button { font: inherit; background: #23221E; color: #ECE7DC; border: 1px solid #2F2D28; padding: 8px 12px; margin: 0 6px 8px 0; cursor: pointer; }
+  button:hover { border-color: #FFB000; }
+  kbd { font: 12px "IBM Plex Mono", Consolas, monospace; background: #23221E; border: 1px solid #2F2D28; padding: 1px 5px; }
+  #lastkey { color: #FFB000; }
+  .stats { border-left: 1px solid #2A2924; padding: 12px 16px; overflow: auto; font-size: 12px; }
+  .stats table { border-collapse: collapse; width: 100%; }
+  .stats td { padding: 1px 8px 1px 0; vertical-align: top; }
+  .stats td:first-child { color: #6F6B62; white-space: nowrap; }
+  #log { margin-top: 10px; height: 170px; overflow: auto; font-size: 12px; color: #A39E92; white-space: pre-wrap; }
+
+  body.fs .app { visibility: hidden; }
+  .fsbar { display: none; position: fixed; left: 0; right: 0; bottom: 0; padding: 18px 28px; background: rgba(20,20,18,.92);
+    border-top: 2px solid #FFB000; }
+  body.fs .fsbar { display: flex; gap: 24px; align-items: center; }
+  .fsbar b { font-size: 22px; }
+  .fsstats { display: none; position: fixed; top: 20px; right: 20px; width: 440px; background: rgba(20,20,18,.94); border: 1px solid #2F2D28; padding: 12px 14px; font-size: 12px; }
+  body.fs .fsstats { display: block; }
+  .step { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); background: #FFB000; color: #111; font: 600 18px "IBM Plex Mono", Consolas, monospace; padding: 6px 14px; display: none; z-index: 9; }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail"><i></i></nav>
+  <div class="main">
+    <div class="top">
+      <div class="preview" id="preview"><span class="tag">LIVE · HTML over mpv</span></div>
+      <div class="info">
+        <h1 id="title">Nothing playing</h1>
+        <div class="muted">Video is drawn by libmpv in a native child window <b>under</b> a transparent WebView2.
+          The amber/black panels are HTML. The preview area is a hole in the page.</div>
+        <p class="mono" id="badges"></p>
+        <p>Last key reaching JS: <b id="lastkey" class="mono">—</b></p>
+      </div>
+    </div>
+    <div class="bottom">
+      <div class="controls">
+        <button data-a="live"><kbd>1</kbd> Load live (.ts via 302)</button>
+        <button data-a="vod"><kbd>2</kbd> Load VOD (HEVC10 MKV via 302)</button>
+        <button data-a="stop"><kbd>X</kbd> Stop</button><br>
+        <button data-a="fs"><kbd>Enter</kbd> Full screen</button>
+        <button data-a="pause"><kbd>Space</kbd> Pause</button>
+        <button data-a="aid"><kbd>A</kbd> Next audio</button>
+        <button data-a="sid"><kbd>S</kbd> Next subtitle</button>
+        <button data-a="small">Resize 1100×700</button>
+        <button data-a="big">Resize 1400×860</button>
+        <div id="log" class="mono"></div>
+      </div>
+      <div class="stats mono" id="stats">waiting for mpv…</div>
+    </div>
+  </div>
+</div>
+<div class="fsbar"><b id="fstitle">—</b><span class="mono" id="fspos"></span><span class="mono" id="fsbadges"></span>
+  <span style="margin-left:auto" class="mono">HTML info bar over full-screen video · <kbd>Esc</kbd></span></div>
+<div class="fsstats mono" id="fsstats"></div>
+<div class="step" id="step"></div>
+
+<script>
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const $ = s => document.querySelector(s);
+const BASE = "http://127.0.0.1:8765";
+let fs = false, last = {};
+const log = (s) => { const el = $("#log"); el.textContent = `${new Date().toLocaleTimeString()} ${s}\n` + el.textContent; invoke("log", { line: s }); };
+
+function place() {
+  const cw = innerWidth, ch = innerHeight;
+  if (fs) return invoke("video_rect", { x: 0, y: 0, w: cw, h: ch, cw, ch });
+  const r = $("#preview").getBoundingClientRect();
+  invoke("video_rect", { x: r.left, y: r.top, w: r.width, h: r.height, cw, ch }).catch(e => log("rect " + e));
+}
+new ResizeObserver(place).observe(document.body);
+addEventListener("resize", place);
+
+async function setFs(on) {
+  fs = on; document.body.classList.toggle("fs", on);
+  await invoke("set_fullscreen", { on });
+  setTimeout(place, 60); setTimeout(place, 300);
+}
+async function act(a) {
+  try {
+    if (a === "live") { await invoke("mpv_load", { url: `${BASE}/live/live.ts` }); log("loadfile live.ts (stop first)"); }
+    if (a === "vod") { await invoke("mpv_load", { url: `${BASE}/movie/vod.mkv` }); log("loadfile vod.mkv (stop first)"); }
+    if (a === "stop") { await invoke("mpv_command", { args: ["stop"] }); log("stop"); }
+    if (a === "fs") await setFs(!fs);
+    if (a === "pause") await invoke("mpv_command", { args: ["cycle", "pause"] });
+    if (a === "aid") { await invoke("mpv_command", { args: ["cycle", "aid"] }); log("cycle aid"); }
+    if (a === "sid") { await invoke("mpv_command", { args: ["cycle", "sid"] }); log("cycle sid"); }
+    if (a === "small") await invoke("resize_window", { w: 1100, h: 700 });
+    if (a === "big") await invoke("resize_window", { w: 1400, h: 860 });
+  } catch (e) { log("ERROR " + e); }
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b) act(b.dataset.a); });
+document.addEventListener("keydown", e => {
+  $("#lastkey").textContent = e.key;
+  invoke("log", { line: "key " + e.key });
+  const map = { "1": "live", "2": "vod", x: "stop", X: "stop", Enter: "fs", " ": "pause", a: "aid", A: "aid", s: "sid", S: "sid" };
+  if (e.key === "Escape" && fs) return setFs(false);
+  if (map[e.key]) { e.preventDefault(); act(map[e.key]); }
+});
+
+const ROWS = [["Resolution", s => s.width ? `${s.width}×${s.height}` : ""], ["FPS", s => s["container-fps"] && `${(+s["container-fps"]).toFixed(3)} (vf ${(+s["estimated-vf-fps"] || 0).toFixed(2)})`],
+  ["Video", s => [s["video-codec"], s["video-params/pixelformat"]].filter(Boolean).join(" · ")], ["Colour", s => [s["video-params/gamma"], s["video-params/primaries"]].filter(Boolean).join(" · ")],
+  ["HW decode", s => s["hwdec-current"]], ["VO", s => [s["current-vo"], s["gpu-context"]].filter(Boolean).join(" · ")],
+  ["Audio", s => [s["audio-codec-name"], s["audio-params/channel-count"] && s["audio-params/channel-count"] + " ch", s["audio-params/samplerate"] && s["audio-params/samplerate"] + " Hz"].filter(Boolean).join(" · ")],
+  ["Audio track", s => `aid ${s.aid ?? "—"} · ${s["current-tracks/audio/title"] || ""} ${s["current-tracks/audio/lang"] || ""}`], ["Subtitle", s => `sid ${s.sid ?? "—"} · ${s["current-tracks/sub/title"] || ""}`],
+  ["Tracks", s => s["track-list/count"]], ["Bitrate", s => s["video-bitrate"] && `${(s["video-bitrate"] / 1e6).toFixed(2)} Mb/s`],
+  ["Cache", s => s["demuxer-cache-duration"] && `${(+s["demuxer-cache-duration"]).toFixed(1)} s · ${(fwBytes(s) / 1048576).toFixed(1)} MB fw`],
+  ["Speed", s => s["cache-speed"] && `${(s["cache-speed"] * 8 / 1e6).toFixed(1)} Mb/s`], ["Dropped", s => `${s["frame-drop-count"] ?? 0} vo / ${s["decoder-frame-drop-count"] ?? 0} dec`],
+  ["A/V sync", s => s.avsync && (+s.avsync).toFixed(3)], ["Position", s => s["time-pos"] && `${(+s["time-pos"]).toFixed(1)} / ${(+s.duration || 0).toFixed(0)} s`],
+  ["Source", s => (s["stream-open-filename"] || "").replace(/token=\w+/, "token=…")], ["Display", s => s["display-width"] && `${s["display-width"]}×${s["display-height"]} @ ${(+s["display-fps"]).toFixed(0)} Hz`]];
+const fwBytes = s => +((s["demuxer-cache-state"] || "").match(/"fw-bytes"\s*:\s*(\d+)/) || [])[1] || 0;
+listen("mpv-stats", ({ payload: s }) => {
+  last = s;
+  const html = `<table>${ROWS.map(([k, f]) => `<tr><td>${k}</td><td>${f(s) || "—"}</td></tr>`).join("")}</table>`;
+  $("#stats").innerHTML = html; $("#fsstats").innerHTML = html;
+  const title = s["media-title"] || "Nothing playing";
+  $("#title").textContent = title; $("#fstitle").textContent = title;
+  const badges = [s.width && `${s.width}×${s.height}`, s["video-codec"], s["video-params/gamma"] === "pq" && "HDR10", s["hwdec-current"] && `hw:${s["hwdec-current"]}`].filter(Boolean).join("  ");
+  $("#badges").textContent = badges; $("#fsbadges").textContent = badges;
+  $("#fspos").textContent = s["time-pos"] ? `t=${(+s["time-pos"]).toFixed(1)}s` : "";
+});
+listen("mpv-event", ({ payload }) => log("event " + payload));
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const step = (t) => { $("#step").style.display = "block"; $("#step").textContent = t; log("STEP " + t); };
+async function autotest() {
+  await sleep(1500);
+  step("A preview+live"); await act("live"); await sleep(6000);
+  log(`A fw=${fwBytes(last)} cs=${(last["demuxer-cache-state"]||"").slice(0,120)} pos=${last["time-pos"]} ${last.width}x${last.height} hw=${last["hwdec-current"]} src=${last["stream-open-filename"]}`);
+  step("B fullscreen"); await setFs(true); await sleep(6000);
+  log(`B pos=${last["time-pos"]}`);
+  step("C back to preview"); await setFs(false); await sleep(6000);
+  log(`C pos=${last["time-pos"]}`);
+  step("D resized 1100x700"); await act("small"); await sleep(5000);
+  step("E vod hevc10"); await act("big"); await act("vod"); await sleep(7000);
+  log(`E ${last.width}x${last.height} ${last["video-codec"]} ${last["video-params/pixelformat"]} gamma=${last["video-params/gamma"]} hw=${last["hwdec-current"]} aid=${last.aid} sid=${last.sid} tracks=${last["track-list/count"]}`);
+  step("F aid2 + sub"); await invoke("mpv_set", { name: "aid", value: "2" }); await invoke("mpv_set", { name: "sid", value: "1" }); await sleep(5000);
+  log(`F aid=${last.aid} audio=${last["current-tracks/audio/title"]} ${last["audio-codec-name"]} ch=${last["audio-params/channel-count"]} sid=${last.sid} sub=${last["current-tracks/sub/title"]}`);
+  step("G fullscreen vod"); await setFs(true); await sleep(5000);
+  step("H done"); await setFs(false); log("AUTOTEST DONE");
+}
+invoke("autotest").then(on => on && autotest());
+setTimeout(place, 50);
+</script>
+</body>
+</html>

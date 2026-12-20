@@ -1,0 +1,16 @@
+research/*
+!research/NOTES.md
+!research/*.py
+node_modules/
+target/
+dist/
+*.log
+poc-mpv/vendor/
+poc-mpv/media/*.ts
+poc-mpv/media/*.mkv
+poc-mpv/shots/*.jpg
+app/src-tauri/vendor/
+app/dev-data/
+mockup/data.js
+mockup/*.jpg
+*.db
