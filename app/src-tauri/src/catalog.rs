@@ -51,11 +51,17 @@ pub fn channel_from_row(r: &Row) -> rusqlite::Result<Channel> {
 pub struct Group {
     pub id: i64,
     pub source_id: i64,
+    pub ext_id: String,
     pub name: String,
     pub dn: String,
+    pub original: String,
     pub cc: String,
     pub count: i64,
+    pub hidden: bool,
 }
+
+pub const GROUP_ORDER: &str = "g.source_id, (p.pos IS NULL), p.pos, g.sort";
+pub const GROUP_JOIN: &str = "LEFT JOIN group_prefs p ON p.source_id=g.source_id AND p.ext_id=g.ext_id";
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -73,13 +79,24 @@ pub struct Groups {
 }
 
 pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
-    let mut st = c.prepare(
-        "SELECT g.id, g.source_id, g.name, g.dn, g.cc, (SELECT count(*) FROM channels c WHERE c.group_id=g.id)
-         FROM groups g ORDER BY g.source_id, g.sort",
-    )?;
+    let mut st = c.prepare(&format!(
+        "SELECT g.id, g.source_id, g.ext_id, g.name, coalesce(p.name, g.dn), g.dn, g.cc,
+           (SELECT count(*) FROM channels c WHERE c.group_id=g.id), coalesce(p.hidden, 0)
+         FROM groups g {GROUP_JOIN} ORDER BY {GROUP_ORDER}"
+    ))?;
     let groups = st
         .query_map([], |r| {
-            Ok(Group { id: r.get(0)?, source_id: r.get(1)?, name: r.get(2)?, dn: r.get(3)?, cc: r.get(4)?, count: r.get(5)? })
+            Ok(Group {
+                id: r.get(0)?,
+                source_id: r.get(1)?,
+                ext_id: r.get(2)?,
+                name: r.get(3)?,
+                dn: r.get(4)?,
+                original: r.get(5)?,
+                cc: r.get(6)?,
+                count: r.get(7)?,
+                hidden: r.get::<_, i64>(8)? != 0,
+            })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let count = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0));
@@ -91,6 +108,82 @@ pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
         },
         groups,
     })
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+
+    fn db() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        for (i, (ext, dn)) in [("10", "A"), ("11", "B"), ("12", "C")].iter().enumerate() {
+            c.execute("INSERT INTO groups(source_id,ext_id,name,dn,cc,nn,sort) VALUES(1,?,?,?,'FR','',?)", params![ext, dn, dn, i as i64]).unwrap();
+        }
+        c
+    }
+
+    fn names(c: &Connection) -> Vec<(String, bool)> {
+        groups(c, 0).unwrap().groups.into_iter().map(|g| (g.dn, g.hidden)).collect()
+    }
+
+    #[test]
+    fn prefs_survive_reimport() {
+        let c = db();
+        set_group_order(&c, 1, &["12".into(), "10".into()]).unwrap();
+        rename_group(&c, 1, "10", Some("  Mine ")).unwrap();
+        set_groups_hidden(&c, 1, &["11".into()], true).unwrap();
+        assert_eq!(names(&c), vec![("C".into(), false), ("Mine".into(), false), ("B".into(), true)]);
+        c.execute("DELETE FROM groups", []).unwrap();
+        for (i, (ext, dn)) in [("11", "B"), ("10", "A"), ("12", "C"), ("13", "D")].iter().enumerate() {
+            c.execute("INSERT INTO groups(source_id,ext_id,name,dn,cc,nn,sort) VALUES(1,?,?,?,'FR','',?)", params![ext, dn, dn, i as i64]).unwrap();
+        }
+        assert_eq!(names(&c), vec![("C".into(), false), ("Mine".into(), false), ("B".into(), true), ("D".into(), false)]);
+        rename_group(&c, 1, "10", Some("")).unwrap();
+        reset_groups(&c, 1).unwrap();
+        assert_eq!(names(&c).iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["B", "A", "C", "D"]);
+    }
+}
+
+pub fn set_groups_hidden(c: &Connection, source_id: i64, ext_ids: &[String], hidden: bool) -> rusqlite::Result<usize> {
+    let mut st = c.prepare(
+        "INSERT INTO group_prefs(source_id, ext_id, hidden) VALUES(?,?,?)
+         ON CONFLICT(source_id, ext_id) DO UPDATE SET hidden=excluded.hidden",
+    )?;
+    let mut n = 0;
+    for e in ext_ids {
+        n += st.execute(params![source_id, e, hidden as i64])?;
+    }
+    Ok(n)
+}
+
+pub fn rename_group(c: &Connection, source_id: i64, ext_id: &str, name: Option<&str>) -> rusqlite::Result<()> {
+    let name = name.map(str::trim).filter(|n| !n.is_empty());
+    c.execute(
+        "INSERT INTO group_prefs(source_id, ext_id, name) VALUES(?,?,?)
+         ON CONFLICT(source_id, ext_id) DO UPDATE SET name=excluded.name",
+        params![source_id, ext_id, name],
+    )?;
+    Ok(())
+}
+
+pub fn set_group_order(c: &Connection, source_id: i64, ext_ids: &[String]) -> rusqlite::Result<()> {
+    let tx = c.unchecked_transaction()?;
+    tx.execute("UPDATE group_prefs SET pos=NULL WHERE source_id=?", [source_id])?;
+    {
+        let mut st = tx.prepare(
+            "INSERT INTO group_prefs(source_id, ext_id, pos) VALUES(?,?,?)
+             ON CONFLICT(source_id, ext_id) DO UPDATE SET pos=excluded.pos",
+        )?;
+        for (i, e) in ext_ids.iter().enumerate() {
+            st.execute(params![source_id, e, i as i64])?;
+        }
+    }
+    tx.commit()
+}
+
+pub fn reset_groups(c: &Connection, source_id: i64) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM group_prefs WHERE source_id=?", [source_id])
 }
 
 #[derive(Deserialize, Debug, Clone)]

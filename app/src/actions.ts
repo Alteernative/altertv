@@ -1,4 +1,4 @@
-import { api, on, type Channel, type GroupRef, type Prog } from "./api";
+import { api, on, type Channel, type Group, type GroupRef, type Prog } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
 import { get, sameGroup, set, type MenuItem, type PlayerUI, type View } from "./store";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
@@ -62,6 +62,71 @@ export async function loadChannels(group: GroupRef, opts: { keepRow?: boolean; f
   });
 }
 
+export const visibleGroups = (): Group[] => (get().groups?.groups ?? []).filter(g => !g.hidden);
+
+async function groupsChanged() {
+  const groups = await loadGroups();
+  const g = get().group;
+  if (g.kind === "group" && !groups.groups.some(x => x.id === g.id && !x.hidden)) {
+    const first = groups.groups.find(x => !x.hidden);
+    await loadChannels(groups.library.favourites > 0 || !first ? { kind: "favourites" } : { kind: "group", id: first.id });
+  }
+}
+
+export async function hideGroups(gs: Group[], hidden: boolean) {
+  const bySource = new Map<number, string[]>();
+  for (const g of gs) bySource.set(g.sourceId, [...(bySource.get(g.sourceId) ?? []), g.extId]);
+  for (const [sid, ids] of bySource) await api.setGroupsHidden(sid, ids, hidden);
+  await groupsChanged();
+  toast(gs.length === 1 ? `${hidden ? "Hidden" : "Shown"}: ${gs[0].dn}` : `${hidden ? "Hidden" : "Shown"}: ${gs.length} groups`);
+}
+
+export async function moveGroup(g: Group, where: "top" | "up" | "down" | "bottom") {
+  const all = (get().groups?.groups ?? []).filter(x => x.sourceId === g.sourceId);
+  const vis = all.filter(x => !x.hidden);
+  const vi = vis.findIndex(x => x.id === g.id);
+  const target = where === "top" ? 0 : where === "bottom" ? vis.length - 1 : vi + (where === "up" ? -1 : 1);
+  if (vi < 0 || target < 0 || target >= vis.length || target === vi) return;
+  const order = vis.filter(x => x.id !== g.id);
+  order.splice(target, 0, g);
+  const hidden = all.filter(x => x.hidden);
+  await api.setGroupOrder(g.sourceId, [...order, ...hidden].map(x => x.extId));
+  await loadGroups();
+  set({ gfocus: 3 + visibleGroups().findIndex(x => x.id === g.id) });
+}
+
+export async function renameGroup(g: Group, name: string) {
+  set({ renaming: null });
+  const clean = name.trim();
+  if (clean === g.dn) return;
+  await api.renameGroup(g.sourceId, g.extId, clean && clean !== g.original ? clean : null);
+  await loadGroups();
+  toast(clean && clean !== g.original ? `Renamed to ${clean}` : `Name reset: ${g.original}`);
+}
+
+export async function resetGroups(sourceId: number) {
+  await api.resetGroups(sourceId);
+  await groupsChanged();
+  toast("Group order, names and visibility reset");
+}
+
+export function groupMenu(g: Group): MenuItem[] {
+  const vis = visibleGroups().filter(x => x.sourceId === g.sourceId);
+  const i = vis.findIndex(x => x.id === g.id);
+  const sameCc = g.cc ? vis.filter(x => x.cc === g.cc) : [];
+  return [
+    { label: "Rename…", run: () => set({ renaming: g.id }) },
+    ...(g.dn !== g.original ? [{ label: `Reset name (${g.original})`, run: () => renameGroup(g, "") }] : []),
+    { label: "Move to top", run: () => moveGroup(g, "top"), disabled: i <= 0 },
+    { label: "Move up", run: () => moveGroup(g, "up"), disabled: i <= 0 },
+    { label: "Move down", run: () => moveGroup(g, "down"), disabled: i < 0 || i >= vis.length - 1 },
+    { label: "Move to bottom", run: () => moveGroup(g, "bottom"), disabled: i < 0 || i >= vis.length - 1 },
+    { label: "Hide group", run: () => hideGroups([g], true) },
+    ...(sameCc.length > 1 ? [{ label: `Hide all ${g.cc} groups (${sameCc.length})`, run: () => hideGroups(sameCc, true), danger: true }] : []),
+    { label: "Manage groups…", run: () => setView("settings") },
+  ];
+}
+
 export async function selectGroup(group: GroupRef) {
   set({ zone: "grid" });
   await loadChannels(group);
@@ -79,9 +144,10 @@ export async function reloadCatalogue() {
   const [range, groups, reminders, sources] = await Promise.all([api.epgRange(), api.groups(nowS()), api.reminders(nowS()), api.listSources()]);
   set({ range, groups, reminders, sources });
   const g = get().group;
-  const valid = g.kind !== "group" || groups.groups.some(x => x.id === g.id);
+  const valid = g.kind !== "group" || groups.groups.some(x => x.id === g.id && !x.hidden);
   const country = (await api.getSetting("preferred_country")) ?? "FR";
-  const home = groups.groups.find(x => x.cc === country && x.count > 0) ?? groups.groups[0];
+  const shown = groups.groups.filter(x => !x.hidden);
+  const home = shown.find(x => x.cc === country && x.count > 0) ?? shown[0];
   const start: GroupRef = valid && (g.kind === "group" || groups.library.favourites > 0)
     ? g
     : groups.library.favourites > 0

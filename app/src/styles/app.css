@@ -99,3 +99,14 @@ body.player-open #app, body.player-open .hints { visibility: hidden; }
 .player .bar .tm { grid-column: 2; grid-row: 3; min-width: 0; align-self: center; }
 .player .bar .nx { grid-column: 2; grid-row: 4; min-width: 0; }
 .player .bar .ctrls { grid-column: 3; grid-row: 3; align-self: center; align-items: center; margin: -12px 0; }
+.grp.renaming { cursor: default; }
+.grp-rename { flex: 1; min-width: 0; height: 26px; padding: 0 8px; background: var(--s1); border: 1px solid var(--ac); border-radius: var(--r-sm); color: var(--tx); font: inherit; outline: none; }
+.groups-mgr .gm-sec { display: flex; align-items: center; gap: 10px; margin: 14px 0 8px; color: var(--tx2); font-size: 13px; }
+.groups-mgr .gm-sec small { color: var(--tx3); }
+.groups-mgr .gm-sec .btn { margin-left: auto; }
+.groups-mgr .gm-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; overflow-y: auto; }
+.groups-mgr .chip { display: inline-flex; align-items: center; gap: 6px; }
+.groups-mgr .chip small { color: var(--tx3); font-family: var(--f-num); }
+.groups-mgr .chip:not(.on) { opacity: .6; text-decoration: line-through; }
+.groups-mgr .chip.part { border-style: dashed; }
+.groups-mgr .gm-chips .chip:not(.on):has(.flag) { opacity: 1; text-decoration: none; }

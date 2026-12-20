@@ -21,10 +21,13 @@ export interface Channel {
 export interface Group {
   id: number;
   sourceId: number;
+  extId: string;
   name: string;
   dn: string;
+  original: string;
   cc: string;
   count: number;
+  hidden: boolean;
 }
 
 export interface Groups {
@@ -292,6 +295,11 @@ export const api = {
   deleteSource: (id: number) => invoke<void>("delete_source", { id }),
   refreshSource: (id: number, epg: boolean) => invoke<void>("refresh_source", { id, epg }),
   groups: (now: number) => invoke<Groups>("get_groups", { now }),
+  setGroupsHidden: (sourceId: number, extIds: string[], hidden: boolean) =>
+    invoke<number>("set_groups_hidden", { sourceId, extIds, hidden }),
+  renameGroup: (sourceId: number, extId: string, name: string | null) => invoke<void>("rename_group", { sourceId, extId, name }),
+  setGroupOrder: (sourceId: number, extIds: string[]) => invoke<void>("set_group_order", { sourceId, extIds }),
+  resetGroups: (sourceId: number) => invoke<number>("reset_groups", { sourceId }),
   channels: (group: GroupRef) => invoke<Channel[]>("get_channels", { group }),
   channelByNum: (num: number) => invoke<Channel | null>("channel_by_num", { num }),
   epg: (keys: { sourceId: number; epg: string }[], from: number, to: number) =>

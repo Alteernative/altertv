@@ -116,8 +116,9 @@ fn find_groups(c: &Connection, q: &str, cc: &str) -> rusqlite::Result<Vec<(i64, 
         args.push(cc.into());
         " AND g.cc=?"
     };
+    let (join, order) = (crate::catalog::GROUP_JOIN, crate::catalog::GROUP_ORDER);
     let mut st = c.prepare(&format!(
-        "SELECT g.id, g.dn, g.cc, (SELECT count(*) FROM channels c WHERE c.group_id=g.id) FROM groups g WHERE {cond}{ccs} ORDER BY g.source_id, g.sort LIMIT 200"
+        "SELECT g.id, coalesce(p.name, g.dn), g.cc, (SELECT count(*) FROM channels c WHERE c.group_id=g.id) FROM groups g {join} WHERE coalesce(p.hidden, 0)=0 AND {cond}{ccs} ORDER BY {order} LIMIT 200"
     ))?;
     let v = st.query_map(params_from_iter(args.iter()), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect();
     v
