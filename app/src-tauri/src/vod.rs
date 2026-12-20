@@ -429,6 +429,40 @@ pub struct MovieDetail {
     pub ext: String,
     pub tech: Option<Tech>,
     pub resume: Option<Resume>,
+    pub note: Option<String>,
+}
+
+pub fn movie_from_list(c: &Connection, source_id: i64, id: i64, note: String) -> rusqlite::Result<Option<MovieDetail>> {
+    c.query_row(
+        "SELECT title, year, quality, cc, poster, rating, genre, plot, coalesce(ext, 'mp4') FROM vod
+         WHERE source_id=? AND kind='movie' AND ext_id=? LIMIT 1",
+        params![source_id, id],
+        |r| {
+            Ok(MovieDetail {
+                source_id,
+                id,
+                title: r.get(0)?,
+                year: r.get(1)?,
+                quality: r.get(2)?,
+                cc: r.get(3)?,
+                poster: r.get(4)?,
+                backdrop: None,
+                plot: r.get(7)?,
+                genre: r.get(6)?,
+                cast: None,
+                director: None,
+                country: None,
+                rating: r.get(5)?,
+                duration: None,
+                trailer: None,
+                ext: r.get(8)?,
+                tech: None,
+                resume: None,
+                note: Some(note.clone()),
+            })
+        },
+    )
+    .optional()
 }
 
 pub fn movie_detail(source_id: i64, id: i64, v: &Value) -> MovieDetail {
@@ -457,6 +491,7 @@ pub fn movie_detail(source_id: i64, id: i64, v: &Value) -> MovieDetail {
         ext: text(data.get("container_extension")).unwrap_or_else(|| "mp4".into()),
         tech: tech(&info),
         resume: None,
+        note: None,
     }
 }
 

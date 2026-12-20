@@ -452,8 +452,14 @@ fn info_json(s: &AppState, source_id: i64, k: vod::Kind, id: i64, refresh: bool)
 
 #[tauri::command(async)]
 fn movie_info(s: State<AppState>, source_id: i64, id: i64, refresh: bool) -> Res<vod::MovieDetail> {
-    let v = info_json(&s, source_id, vod::Kind::Movie, id, refresh)?;
-    let mut d = vod::movie_detail(source_id, id, &v);
+    let mut d = match info_json(&s, source_id, vod::Kind::Movie, id, refresh) {
+        Ok(v) => vod::movie_detail(source_id, id, &v),
+        Err(e) => {
+            let (msg, offline) = split_offline(e.clone());
+            let note = if offline { "Full details are not in the offline data".to_string() } else { format!("Details unavailable: {msg}") };
+            s.db.with(|c| vod::movie_from_list(c, source_id, id, note))?.ok_or(e)?
+        }
+    };
     s.db.with(|c| vod::attach_movie_resume(c, &mut d))?;
     Ok(d)
 }

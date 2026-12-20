@@ -215,6 +215,7 @@ export interface MovieDetail {
   ext: string;
   tech: Tech | null;
   resume: Resume | null;
+  note: string | null;
 }
 
 export interface Episode {

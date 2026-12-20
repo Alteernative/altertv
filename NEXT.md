@@ -17,7 +17,8 @@ Kill processes only by exact PID.
 
 ## Waiting on the user
 1. Real-provider check before the trial expires (`exp_date` in `research/auth.json`): close IPTV Smarters first,
-   then `active_cons`=0 → one live channel ~10 s → 0 → one catchup → 0 → (optional) one movie ~10 s → 0.
+   then `active_cons`=0 → one live channel ~10 s → 0 → one catchup → 0 → (optional) one movie: play ~10 s,
+   one ±30 s seek, close → `active_cons`=0 (seeks open new Range connections; this is where it would fail).
    Only with an explicit yes.
 2. Next phase 2 items: custom groups, EPG matching, parental PIN, VOD favourites, trailer button.
 

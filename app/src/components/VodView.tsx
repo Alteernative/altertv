@@ -251,6 +251,7 @@ function MoviePage({ d }: { d: MovieDetail }) {
           <span>{leftText(r!)}</span>
         </div>
       )}
+      {d.note && <p className="empty-note">{d.note}</p>}
       <p>{d.plot ?? "No description from the provider."}</p>
       <Credits d={d} />
     </>

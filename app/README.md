@@ -91,10 +91,15 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S34 | `src/vod.ts` | Progress saved every 10 s from the 1 Hz stats feed and on close; a crash loses up to 10 s | Uses existing stats | Save on `end-file` from Rust |
 | S35 | `src/vod.ts` | Next episode only from the series page that started playback; Continue watching opens the detail page rather than playing directly | Avoid extra info requests | Keep |
 | S36 | — | No trailer playback, no VOD favourites, no "recently added" across categories | Scope | Phase 2 follow-ups |
+| S37 | `src-tauri/src/lib.rs` | Clicking several categories quickly queues one paced list request each; results for abandoned ones are discarded but the requests still go out | One lock around VOD fetches | Generation check inside the `vod_fetch` lock |
+| S38 | `src-tauri/src/lib.rs` | Movie detail falls back to the list row (no tech info, cast, backdrop) when `get_vod_info` fails or is not cached; Play still works | Offline data has one movie info | Keep |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Not tested yet
 
 Real provider streams (deliberately), display scaling ≠ 100 %, second monitor, M3U from HTTP, HLS live format, HDR
 output on an HDR display, reminders firing, real provider movie/series URLs (`/movie/…`, `/series/…`; only the local
-`vod.mkv` stand-in was played), provider responses with `info: []` or list-shaped `episodes` (unit-tested only).
+`vod.mkv` stand-in was played), provider responses with `info: []` or list-shaped `episodes` (unit-tested only). VOD connection pattern on the
+provider: opening an MKV made 3 back-to-back edge connections locally (header, cues at the end, back to the start) and
+each seek adds one, all reusing the tokenised URL after the 302; never overlapping locally, but whether the token
+survives reuse and whether `active_cons` drops fast enough between Range requests on a 1-connection account is unknown.
