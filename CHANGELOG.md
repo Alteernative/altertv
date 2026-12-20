@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
 ### Added
 - Volume slider and mute on every player (live, catchup, movies, episodes) and on the live preview; `+`/`-`,
   mouse wheel, `M` mute in the player, `F8` mute anywhere; volume and mute remembered across restarts.
