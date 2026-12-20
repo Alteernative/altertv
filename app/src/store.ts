@@ -92,6 +92,9 @@ export interface State {
   menu: { x: number; y: number; items: MenuItem[] } | null;
   vod: VodState;
   detail: Detail;
+  volume: number;
+  muted: boolean;
+  volFlash: number;
 }
 
 let state: State = {
@@ -126,6 +129,9 @@ let state: State = {
   menu: null,
   vod: { kind: "movie", cats: [], cat: null, items: [], shown: 0, sort: "", loading: false, error: null, offline: false, cont: [] },
   detail: null,
+  volume: 100,
+  muted: false,
+  volFlash: 0,
 };
 
 applyLook(state.theme, state.density);

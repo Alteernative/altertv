@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { api, type PlayerStats, type Track } from "../api";
-import { closePlayer, patchPlayer, toast, zapTo } from "../actions";
+import { closePlayer, patchPlayer, setVolume, toast, toggleMute, volumeStep, zapTo } from "../actions";
 import { playNext } from "../vod";
 import { nextAfter, progAt } from "../epg";
 import { pokePlayerUI } from "../keys";
@@ -157,6 +157,53 @@ function Menu({ st }: { st: PlayerStats | null }) {
   );
 }
 
+export function Volume({ compact }: { compact?: boolean }) {
+  const v = useStore(s => s.volume);
+  const m = useStore(s => s.muted);
+  return (
+    <div
+      className={cx("vol", compact && "compact", m && "muted")}
+      onClick={e => e.stopPropagation()}
+      onDoubleClick={e => e.stopPropagation()}
+      onWheel={e => {
+        e.stopPropagation();
+        volumeStep(e.deltaY < 0 ? 1 : -1);
+      }}
+    >
+      <button className="icon-btn" onClick={toggleMute} aria-label={m ? "Unmute (M)" : "Mute (M)"} title={m ? "Unmute (M)" : "Mute (M)"}>
+        <Icon id={m || v === 0 ? "mute" : "volume"} sm={compact} />
+      </button>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={1}
+        value={v}
+        tabIndex={-1}
+        aria-label="Volume"
+        style={{ "--p": `${v}%` } as React.CSSProperties}
+        onChange={e => setVolume(Number(e.target.value), false)}
+        onPointerUp={e => e.currentTarget.blur()}
+      />
+      {!compact && <span className="vn">{m ? "Muted" : v}</span>}
+    </div>
+  );
+}
+
+function VolumeOsd() {
+  const flash = useStore(s => s.volFlash);
+  const v = useStore(s => s.volume);
+  const m = useStore(s => s.muted);
+  if (!flash) return null;
+  return (
+    <div key={flash} className="vol-osd" aria-live="polite">
+      <Icon id={m || v === 0 ? "mute" : "volume"} />
+      <div className="vb"><i style={{ width: `${m ? 0 : v}%` }} /></div>
+      <span>{m ? "Muted" : `${v}%`}</span>
+    </div>
+  );
+}
+
 function seekTo(e: React.MouseEvent<HTMLDivElement>, total: number) {
   e.stopPropagation();
   if (!total) return;
@@ -204,6 +251,7 @@ function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
         <button className="icon-btn" onClick={() => api.command("seek", "30").catch(() => undefined)} aria-label="Forward 30 seconds">
           <span className="skip">+30</span>
         </button>
+        <Volume />
         {v.next && (
           <button className="icon-btn" onClick={() => playNext()} aria-label="Next episode" title="Next episode (N)">
             <Icon id="next" />
@@ -299,7 +347,12 @@ export function Player() {
         if (P.list || P.menu) patchPlayer({ list: false, menu: false });
       }}
       onDoubleClick={() => closePlayer()}
+      onWheel={e => {
+        if ((e.target as HTMLElement).closest(".clist, .menu, .stats")) return;
+        volumeStep(e.deltaY < 0 ? 1 : -1);
+      }}
     >
+      <VolumeOsd />
       {playState === "opening" && <div className="state">{P.vod ? "Opening…" : "Opening stream…"}</div>}
       {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
       {P.ended && P.vod && <Ended P={P} />}
@@ -352,6 +405,7 @@ export function Player() {
                   <Icon id={paused ? "play" : "pause"} />
                 </button>
               )}
+              <Volume />
               {list.length > 0 && (
                 <button className="icon-btn" onClick={() => patchPlayer({ list: !P.list, lf: Math.max(0, list.findIndex(x => x.id === c.id)) })} aria-label="Channels">
                   <Icon id="list" />

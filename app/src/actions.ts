@@ -159,7 +159,7 @@ export async function openCatchup(c: Channel, p: Prog) {
 export async function closePlayer() {
   const p = get().player;
   if (p?.vod) await beforeVodClose();
-  set({ player: null });
+  set({ player: null, volFlash: 0 });
   document.body.classList.remove("player-open");
   await api.setFullscreen(false).catch(() => undefined);
   if (p) await stopPlayback();
@@ -192,6 +192,53 @@ export async function clearReminders(c?: Channel) {
   const n = await api.clearReminders(c ? { sourceId: c.sourceId, key: c.key } : undefined);
   toast(n ? `Cleared ${n} reminder${n === 1 ? "" : "s"}${c ? ` on ${c.dn}` : ""}` : "No reminders to clear");
   await refreshLibrary();
+}
+
+const VOL_STEP = 5;
+let volTimer = 0;
+
+function persistAudio() {
+  clearTimeout(volTimer);
+  volTimer = window.setTimeout(() => {
+    const s = get();
+    api.setSetting("volume", String(s.volume)).catch(() => undefined);
+    api.setSetting("muted", s.muted ? "1" : "0").catch(() => undefined);
+  }, 400);
+}
+
+function announceAudio() {
+  const s = get();
+  set({ volFlash: Date.now() });
+  if (!s.player) toast(s.muted ? "Muted" : `Volume ${s.volume}%`);
+}
+
+export function setVolume(v: number, announce = true) {
+  const volume = Math.max(0, Math.min(100, Math.round(v)));
+  const wasMuted = get().muted;
+  set({ volume, muted: false });
+  api.set("volume", String(volume)).catch(() => undefined);
+  if (wasMuted) api.set("mute", "no").catch(() => undefined);
+  persistAudio();
+  if (announce) announceAudio();
+}
+
+export const volumeStep = (dir: 1 | -1) => setVolume(get().volume + dir * VOL_STEP);
+
+export function toggleMute() {
+  const muted = !get().muted;
+  set({ muted });
+  api.set("mute", muted ? "yes" : "no").catch(() => undefined);
+  persistAudio();
+  announceAudio();
+}
+
+async function restoreAudio() {
+  const [v, m] = await Promise.all([api.getSetting("volume"), api.getSetting("muted")]);
+  const volume = v != null && Number.isFinite(Number(v)) ? Math.max(0, Math.min(100, Number(v))) : 100;
+  const muted = m === "1";
+  set({ volume, muted });
+  await api.set("volume", String(volume)).catch(() => undefined);
+  await api.set("mute", muted ? "yes" : "no").catch(() => undefined);
 }
 
 export function openMenu(e: { clientX: number; clientY: number; preventDefault: () => void; stopPropagation: () => void }, items: MenuItem[]) {
@@ -253,6 +300,7 @@ export async function init() {
   started = true;
   const info = await api.appInfo();
   set({ info });
+  if (info.playerReady) restoreAudio().catch(() => undefined);
   on.importProgress(p => set(s => ({ importing: { ...s.importing, [p.sourceId]: p } })));
   on.importDone(async d => {
     set(s => {

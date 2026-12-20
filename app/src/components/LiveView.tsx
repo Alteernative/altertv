@@ -7,6 +7,7 @@ import { requestScrollToSelection } from "../scroll";
 import { sameGroup, set, useStore } from "../store";
 import { cx, fmt, fmtDay, startOfLocalDay } from "../util";
 import { EpgGrid } from "./EpgGrid";
+import { Volume } from "./Player";
 import { Icon, Logo } from "./Icon";
 
 const descCache = new Map<number, string>();
@@ -66,6 +67,9 @@ function Preview() {
             <button className="max" onClick={() => openLive(playing)} aria-label="Full screen">
               <Icon id="max" sm />
             </button>
+            <div className="pvol">
+              <Volume compact />
+            </div>
             <button className="stop" onClick={() => stopPlayback()} aria-label="Stop (Esc)" title="Stop (Esc)">
               <Icon id="x" sm />
             </button>
