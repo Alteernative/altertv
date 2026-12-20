@@ -184,7 +184,20 @@ export async function toggleReminder(c: Channel, p: Prog) {
 export const hasReminder = (c: Channel, p: Prog) =>
   get().reminders.some(r => r.sourceId === c.sourceId && r.key === c.key && r.start === p[1]);
 
+const ZAP_SETTLE_MS = 500;
+let zapTimer = 0;
+
+export function zapSoon(c: Channel) {
+  const s = get();
+  const r = s.channels.findIndex(x => x.id === c.id);
+  if (r >= 0) set({ row: r, progId: null, ft: s.now });
+  if (s.player) set({ player: { ...s.player, mode: "live", channel: c, prog: null } });
+  clearTimeout(zapTimer);
+  zapTimer = window.setTimeout(() => tune(c), ZAP_SETTLE_MS);
+}
+
 export async function zapTo(c: Channel) {
+  clearTimeout(zapTimer);
   const s = get();
   const r = s.channels.findIndex(x => x.id === c.id);
   if (r >= 0) set({ row: r, progId: null, ft: s.now });

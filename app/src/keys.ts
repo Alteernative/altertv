@@ -1,7 +1,7 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
   closePlayer, cycleTheme, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
-  selected, setTheme, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapTo,
+  selected, setTheme, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection } from "./scroll";
 import { catchupOk } from "./epg";
@@ -109,10 +109,10 @@ function playerKey(e: KeyboardEvent) {
       else closePlayer();
       break;
     case "ArrowUp":
-      if (list.length && P.mode === "live") zapTo(list[(cur - 1 + list.length) % list.length]);
+      if (list.length && P.mode === "live") zapSoon(list[(cur - 1 + list.length) % list.length]);
       break;
     case "ArrowDown":
-      if (list.length && P.mode === "live") zapTo(list[(cur + 1) % list.length]);
+      if (list.length && P.mode === "live") zapSoon(list[(cur + 1) % list.length]);
       break;
     case "ArrowLeft":
       if (P.mode === "live" && list.length) patchPlayer({ list: true, lf: Math.max(0, cur) });

@@ -82,13 +82,12 @@ pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
             Ok(Group { id: r.get(0)?, source_id: r.get(1)?, name: r.get(2)?, dn: r.get(3)?, cc: r.get(4)?, count: r.get(5)? })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0));
-    c.execute("DELETE FROM reminders WHERE start <= ?", [now])?;
+    let count = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0));
     Ok(Groups {
         library: Library {
-            favourites: n("SELECT count(*) FROM favourites")?,
-            recent: n("SELECT count(*) FROM recent")?,
-            reminders: n("SELECT count(*) FROM reminders")?,
+            favourites: count("SELECT count(*) FROM favourites")?,
+            recent: count("SELECT count(*) FROM recent")?,
+            reminders: c.query_row("SELECT count(*) FROM reminders WHERE start > ?", [now], |r| r.get(0))?,
         },
         groups,
     })
@@ -132,7 +131,7 @@ pub fn channels(c: &Connection, g: &GroupRef) -> rusqlite::Result<Vec<Channel>> 
         GroupRef::Reminders => collect(
             c,
             &format!(
-                "SELECT {CHANNEL_COLS} FROM (SELECT source_id, ext_key, min(start) s FROM reminders GROUP BY source_id, ext_key) x
+                "SELECT {CHANNEL_COLS} FROM (SELECT source_id, ext_key, min(start) s FROM reminders WHERE start > unixepoch() GROUP BY source_id, ext_key) x
                  JOIN channels c ON c.source_id=x.source_id AND c.ext_key=x.ext_key ORDER BY x.s, c.sort"
             ),
             [],
@@ -238,10 +237,9 @@ pub struct Reminder {
 }
 
 pub fn reminders(c: &Connection, now: i64) -> rusqlite::Result<Vec<Reminder>> {
-    c.execute("DELETE FROM reminders WHERE start <= ?", [now])?;
-    let mut st = c.prepare("SELECT source_id, ext_key, start, stop, title FROM reminders ORDER BY start")?;
+    let mut st = c.prepare("SELECT source_id, ext_key, start, stop, title FROM reminders WHERE start > ? ORDER BY start")?;
     let v = st
-        .query_map([], |r| Ok(Reminder { source_id: r.get(0)?, key: r.get(1)?, start: r.get(2)?, stop: r.get(3)?, title: r.get(4)? }))?
+        .query_map([now], |r| Ok(Reminder { source_id: r.get(0)?, key: r.get(1)?, start: r.get(2)?, stop: r.get(3)?, title: r.get(4)? }))?
         .collect();
     v
 }

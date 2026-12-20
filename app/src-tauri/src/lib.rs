@@ -118,7 +118,7 @@ fn host_of(url: &str) -> String {
     rest.split(['/', '?']).next().unwrap_or("").to_string()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_sources(s: State<AppState>) -> Res<Vec<SourceInfo>> {
     let busy = s.importing.lock().map(|g| g.clone()).unwrap_or_default();
     s.db.with(|c| {
@@ -171,7 +171,7 @@ struct NewSource {
     epg_url: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn add_source(app: AppHandle, s: State<AppState>, src: NewSource) -> Res<i64> {
     if src.kind != "xtream" && src.kind != "m3u" {
         return Err("kind must be xtream or m3u".into());
@@ -190,7 +190,7 @@ fn add_source(app: AppHandle, s: State<AppState>, src: NewSource) -> Res<i64> {
     Ok(id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_source(s: State<AppState>, id: i64) -> Res<()> {
     s.db.with(|c| {
         c.execute_batch("BEGIN")?;
@@ -240,68 +240,68 @@ fn start_refresh(app: &AppHandle, s: &AppState, id: i64, with_epg: bool) -> Res<
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn refresh_source(app: AppHandle, s: State<AppState>, id: i64, epg: bool) -> Res<()> {
     start_refresh(&app, &s, id, epg)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_groups(s: State<AppState>, now: i64) -> Res<catalog::Groups> {
     s.db.with(|c| catalog::groups(c, now))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_channels(s: State<AppState>, group: GroupRef) -> Res<Vec<catalog::Channel>> {
     s.db.with(|c| catalog::channels(c, &group))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn channel_by_num(s: State<AppState>, num: i64) -> Res<Option<catalog::Channel>> {
     s.db.with(|c| catalog::channel_by_num(c, num))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_epg(s: State<AppState>, keys: Vec<EpgKey>, from: i64, to: i64) -> Res<std::collections::HashMap<String, Vec<catalog::Prog>>> {
     s.db.with(|c| catalog::epg(c, &keys, from, to))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_programme(s: State<AppState>, id: i64) -> Res<Option<catalog::ProgDetail>> {
     s.db.with(|c| catalog::programme(c, id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn epg_range(s: State<AppState>) -> Res<catalog::EpgRange> {
     s.db.with(catalog::epg_range)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn search(s: State<AppState>, q: String, cc: String, now: i64) -> Res<search::Results> {
     let country = s.db.setting("preferred_country").unwrap_or_else(|| "FR".into());
     s.db.with(|c| search::search(c, &q, &cc, now, &search::Prefs { country: &country }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn toggle_favourite(s: State<AppState>, source_id: i64, key: String) -> Res<bool> {
     s.db.with(|c| catalog::toggle_favourite(c, source_id, &key))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_reminders(s: State<AppState>, now: i64) -> Res<Vec<Reminder>> {
     s.db.with(|c| catalog::reminders(c, now))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn toggle_reminder(s: State<AppState>, reminder: Reminder) -> Res<bool> {
     s.db.with(|c| catalog::toggle_reminder(c, &reminder))
 }
 
-#[tauri::command]
-fn get_setting(s: State<AppState>, key: String) -> Option<String> {
-    s.db.setting(&key)
+#[tauri::command(async)]
+fn get_setting(s: State<AppState>, key: String) -> Res<Option<String>> {
+    Ok(s.db.setting(&key))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_setting(s: State<AppState>, key: String, value: String) -> Res<()> {
     s.db.set_setting(&key, &value)
 }
@@ -311,7 +311,7 @@ fn source_addr(s: &AppState, source_id: i64) -> Res<import::SourceRow> {
     import::load_source(&c, source_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn play_channel(s: State<AppState>, id: i64) -> Res<()> {
     let ch = s.db.with(|c| catalog::channel(c, id))?.ok_or("channel not found")?;
     let src = source_addr(&s, ch.source_id)?;
@@ -327,7 +327,7 @@ fn play_channel(s: State<AppState>, id: i64) -> Res<()> {
     s.db.with(|c| catalog::touch_recent(c, ch.source_id, &ch.key))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn play_catchup(s: State<AppState>, id: i64, start: i64, stop: i64, offset: Option<f64>) -> Res<()> {
     let ch = s.db.with(|c| catalog::channel(c, id))?.ok_or("channel not found")?;
     if ch.archive_days <= 0 {
@@ -343,12 +343,12 @@ fn play_catchup(s: State<AppState>, id: i64, start: i64, stop: i64, offset: Opti
     s.player()?.load(&url, offset)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn player_stop(s: State<AppState>) -> Res<()> {
     s.player()?.stop()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn player_command(s: State<AppState>, args: Vec<String>) -> Res<()> {
     let a: Vec<&str> = args.iter().map(|x| x.as_str()).collect();
     if a.first() == Some(&"loadfile") {
@@ -357,17 +357,17 @@ fn player_command(s: State<AppState>, args: Vec<String>) -> Res<()> {
     s.player()?.command(&a)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn player_set(s: State<AppState>, name: String, value: String) -> Res<()> {
     s.player()?.set(&name, &value)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn player_get(s: State<AppState>, name: String) -> Res<Option<String>> {
     Ok(s.player()?.get(&name))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn video_rect(s: State<AppState>, x: f64, y: f64, w: f64, h: f64, cw: f64, ch: f64) -> Res<()> {
     s.player()?.video_rect(x, y, w, h, cw, ch)
 }
@@ -410,6 +410,7 @@ pub fn run() {
                 .unwrap_or(app.path().app_data_dir()?.join("iptv.db"));
             let db = Arc::new(Db::init(&db_path)?);
             println!("[app] database {}", db_path.display());
+            db.with(|c| c.execute("DELETE FROM reminders WHERE stop <= unixepoch()", []))?;
             if let Some(d) = &dev.data_dir {
                 bootstrap_dev_source(&db, d)?;
                 println!("[app] dev data: {}", d.display());

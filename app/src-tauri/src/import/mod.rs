@@ -186,9 +186,10 @@ fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
         let num = e.attr("tvg-chno").and_then(|n| n.parse().ok()).unwrap_or(chans.len() as i64 + 1);
         let days = e.attr("catchup-days").or(e.attr("timeshift")).and_then(|d| d.parse().ok()).unwrap_or(0);
         let name = if e.name.is_empty() { e.attr("tvg-name").unwrap_or("Channel").to_string() } else { e.name.clone() };
+        let ext_key = format!("{}|{}", e.attr("tvg-id").unwrap_or(""), name);
         chans.push(NewChannel {
             group_ext: g,
-            ext_key: e.url.clone(),
+            ext_key,
             stream_id: None,
             num,
             name,

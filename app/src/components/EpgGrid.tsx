@@ -51,7 +51,7 @@ export function EpgGrid() {
     return () => ro.disconnect();
   }, []);
 
-  const groupKey = JSON.stringify(group);
+  const groupKey = `${JSON.stringify(group)}|${W0}`;
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -65,10 +65,16 @@ export function EpgGrid() {
   const t0 = W0 + (vp.left / PPM) * 60 - TIME_MARGIN;
   const t1 = W0 + ((vp.left + vp.w) / PPM) * 60 + TIME_MARGIN;
 
+  const ft = get().ft;
+  const ftHour = Math.floor(ft / 3600);
+  const t0Hour = Math.floor(t0 / 3600);
+  const t1Hour = Math.floor(t1 / 3600);
   useEffect(() => {
     const vis = channels.slice(r0, r1);
-    if (vis.length) ensureEpg(vis, Math.max(W0, t0 - 6 * 3600), Math.min(W1, t1 + 6 * 3600));
-  }, [channels, r0, r1, Math.floor(t0 / 3600), Math.floor(t1 / 3600), W0, W1]);
+    if (!vis.length) return;
+    ensureEpg(vis, Math.max(W0, t0Hour * 3600 - 6 * 3600), Math.min(W1, t1Hour * 3600 + 7 * 3600));
+    ensureEpg(vis, Math.max(W0, ftHour * 3600 - 6 * 3600), Math.min(W1, ftHour * 3600 + 7 * 3600));
+  }, [channels, r0, r1, t0Hour, t1Hour, ftHour, W0, W1]);
 
   const sel = selected();
   useLayoutEffect(() => {

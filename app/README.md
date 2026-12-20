@@ -19,7 +19,7 @@ python ../poc-mpv/media/server.py   # local stand-in stream on :8765
 | `IPTV_DB` | Database path (dev: `dev-data/iptv.db`) |
 | `IPTV_ALLOW_NETWORK=1` | Debug builds refuse provider HTTP and provider streams unless this is set |
 
-Release builds have network enabled and ignore nothing above except `IPTV_DB`.
+Release builds honour the same variables (used to test the release exe offline) but have network enabled unless `IPTV_DEV_DATA` / `IPTV_DEV_STREAM` redirect it.
 
 Tests: `cd src-tauri && cargo test --lib` (unit) and `cargo test --lib -- --ignored --nocapture` (imports the cached
 257 MB XMLTV and runs search timings).
@@ -64,6 +64,12 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S18 | `lib.rs` | User-Agent fixed to `TiviMate/4.7.0` | Provider accepts it | Per-source setting |
 | S19 | `src-tauri/vendor/` | Prebuilt GPL `libmpv-2.dll` | Fastest route | LGPL build before distribution |
 | S20 | `src/components/EpgGrid.tsx` | Hook dependency lint warnings left (deps bucketed by hour on purpose) | Avoids refetch on every scroll pixel | Move fetching into a small scheduler |
+| S22 | `src/actions.ts` | No automatic reconnect: a dropped stream shows "Stream ended" | Single-connection account; a naive retry loop could flood | Reconnect with backoff (≥ 5 s, capped attempts), only after `end-file` |
+| S23 | `import/mod.rs` | M3U channel identity = `tvg-id` + name (favourites survive password changes, but renamed channels lose them) | URL contained credentials | Fuzzy re-match on refresh |
+| S24 | `src/components/*` | `useStore(s => s.x)` calls used only to force re-renders; several hook/purity lint warnings (13 total) | Fast port of the mockup | Derive selection in the store; clean up lint |
+| S25 | `src/components/Icon.tsx` | Logo images bypass the dev network guard (WebView loads them directly) | Logos come from a logo CDN, not the stream server | Route through the logo cache (S12) |
+| S26 | `lib.rs` | DB writes during an import wait on SQLite's busy timeout (up to 30 s), off the UI thread but slow | One writer at a time in SQLite | Queue writes or shorten the import transaction |
+| S27 | `src/actions.ts` | Up/Down zapping in the player waits 500 ms after the last key before opening the stream | Avoid one provider connection per key press | Keep; tune the delay |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Not tested yet
