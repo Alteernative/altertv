@@ -30,8 +30,7 @@ Kill processes only by exact PID.
   (Windows Credential Manager), logo/poster cache, Windows toast reminders, LGPL libmpv build, signing + updater.
 
 ## Provider items before the trial ends (need an explicit yes)
-- One series episode on the real server (`/series/...`), `active_cons` checks around it.
-- Cache a few more movie/series categories and infos for offline work (~10 paced requests).
+- DONE 18:51: 9 categories + 10 infos cached (19 requests). DONE 18:47: real episode played, active_cons back to 0.
 
 ## Small cleanups queued
 - Lint warnings (S24), logo/poster cache (S12/S33), credentials via Windows Credential Manager (S5).

@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Added
+- Offline data: 9 more movie/series categories (~4,500 titles) and 10 more title details (e.g. Friends, District 31
+  with 676 episodes), fetched with `research/fetch_more.py` (19 paced requests); a unit test parses every cached file.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added
