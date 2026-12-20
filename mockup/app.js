@@ -259,7 +259,7 @@ const LIVE_M6 = {
   audio: [{ codec: "aac", profile: "LC", ch: 2, rate: 48000, lang: "fra", title: "Français" }], subs: [], container: "MPEG-TS",
 };
 const MEASURED = {
-  "live:2632": { ...LIVE_M6, kbps: 9190, transport: "HTTP 302 → edge 203.0.113.x", firstByte: "0.53 s", note: "ffprobe of an 8 s sample" },
+  "live:2632": { ...LIVE_M6, kbps: 9190, transport: "HTTP 302 → edge edge.example", firstByte: "0.53 s", note: "ffprobe of an 8 s sample" },
   "catchup:2632": { ...LIVE_M6, kbps: 8558, transport: "HTTP 302 → timeshift.php · edge 185.89.249.x", firstByte: "0.68 s", note: "ffprobe of a catchup sample" },
   "movie:1386014": {
     video: { codec: "h264", profile: "High", w: 3840, h: 1080, fps: 24000 / 1001, bit: 8, hdr: "SDR", primaries: "BT.709", scan: "Progressive", sbs: true },
@@ -270,7 +270,7 @@ const MEASURED = {
     video: { codec: "hevc", profile: "Main 10", w: 3840, h: 2160, fps: 24000 / 1001, bit: 10, hdr: "HDR10", primaries: "BT.2020 · PQ (SMPTE 2084)", scan: "Progressive" },
     audio: [{ codec: "eac3", ch: 6, rate: 48000, lang: "fre", title: "French" }],
     subs: [{ codec: "ass", lang: "fre", title: "French Forced" }, { codec: "ass", lang: "fre", title: "French Full" }],
-    container: "Matroska (MKV)", size: "1.76 GB", kbps: 4401, transport: "HTTP 206 range → edge 203.0.113.x", firstByte: "0.53 s", note: "ffprobe of the first 4 MB" },
+    container: "Matroska (MKV)", size: "1.76 GB", kbps: 4401, transport: "HTTP 206 range → edge edge.example", firstByte: "0.53 s", note: "ffprobe of the first 4 MB" },
 };
 function fromProvider(p) {                     // get_vod_info / get_series_info → info.video/audio/bitrate
   if (!p || !p.vcodec) return null;
