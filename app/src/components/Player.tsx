@@ -360,7 +360,7 @@ export function Player() {
               <button className="icon-btn" onClick={() => patchPlayer({ menu: !P.menu })} aria-label="Audio and subtitles">
                 <Icon id="cc" />
               </button>
-              <button className="icon-btn" onClick={() => closePlayer()} aria-label="Exit full screen">
+              <button className="icon-btn" onClick={() => closePlayer()} aria-label="Stop and close (Esc)">
                 <Icon id="x" />
               </button>
             </div>

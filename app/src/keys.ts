@@ -1,6 +1,6 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
-  closePlayer, cycleTheme, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
+  closePlayer, cycleTheme, stopPlayback, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
   selected, setTheme, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection } from "./scroll";
@@ -357,6 +357,11 @@ export function onKeyDown(e: KeyboardEvent) {
       if (v !== s.view) setView(v);
       return;
     }
+  }
+  if (k === "Escape" && (s.view === "live" || s.view === "guide") && s.playing && s.zone === "grid") {
+    e.preventDefault();
+    stopPlayback();
+    return;
   }
   if (s.view === "live" || s.view === "guide") gridKey(e);
   else if (s.view === "movies" || s.view === "series") vodKey(e);

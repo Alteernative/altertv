@@ -162,7 +162,7 @@ export async function closePlayer() {
   set({ player: null });
   document.body.classList.remove("player-open");
   await api.setFullscreen(false).catch(() => undefined);
-  if (p && p.mode !== "live") await stopPlayback();
+  if (p) await stopPlayback();
   if (p?.vod) await afterVodClose();
 }
 
