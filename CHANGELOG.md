@@ -12,7 +12,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - `IPTV_DEV_CLOCK` development clock so the offline guide keeps working after the saved data goes stale
   (`run-offline.cmd` and `dev.sh` use `auto`).
 
+- AlterTV name and icon (graphite, amber A, red tally light) for the window, exe and installer.
+- Windows installer: `AlterTV_<version>_x64-setup.exe` (NSIS, per-user, no admin), bundles `libmpv-2.dll`;
+  clean silent uninstall verified.
+
 ### Changed
+- Executable renamed `iptv.exe` → `altertv.exe`; app identifier `com.alteernative.altertv` (fresh app-data folder).
 - Audio and subtitle menu in the player moved from `M` to `A` (also `C` and the context-menu key).
 
 ### Fixed

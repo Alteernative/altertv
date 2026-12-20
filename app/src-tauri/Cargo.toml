@@ -1,14 +1,14 @@
 [package]
-name = "iptv"
+name = "altertv"
 version = "0.2.0"
 edition = "2021"
 
 [lib]
-name = "iptv_lib"
+name = "altertv_lib"
 path = "src/lib.rs"
 
 [[bin]]
-name = "iptv"
+name = "altertv"
 path = "src/main.rs"
 
 [build-dependencies]
