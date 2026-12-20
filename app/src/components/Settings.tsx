@@ -1,0 +1,193 @@
+import { useEffect, useState } from "react";
+import { api, type NewSource, type SourceInfo } from "../api";
+import { reloadCatalogue, setLook, toast } from "../actions";
+import { set, useStore } from "../store";
+import { THEMES, type Density } from "../themes";
+import { cx, errText, fmt, fmtDay } from "../util";
+import { Icon } from "./Icon";
+
+const n = (v: number) => v.toLocaleString();
+
+function expiry(info: Record<string, unknown> | null) {
+  const exp = Number(info?.exp_date);
+  if (!exp) return "";
+  const left = exp - Date.now() / 1000;
+  if (left <= 0) return "expired";
+  return left > 86400 * 2 ? `expires ${fmtDay(exp)}` : `expires in ${Math.round(left / 3600)} h`;
+}
+
+function SourceCard({ s }: { s: SourceInfo }) {
+  const progress = useStore(st => st.importing[s.id]);
+  const busy = s.importing || !!progress;
+  const refresh = (epg: boolean) =>
+    api.refreshSource(s.id, epg).then(() => set(st => ({ sources: st.sources.map(x => (x.id === s.id ? { ...x, importing: true } : x)) })), e => toast(errText(e)));
+  const remove = async () => {
+    if (!confirm(`Remove "${s.name}" and its channels, favourites and guide?`)) return;
+    await api.deleteSource(s.id).catch(e => toast(errText(e)));
+    await reloadCatalogue();
+  };
+  const info = s.info;
+  return (
+    <div className="card pcard">
+      <div className="pi"><Icon id="tv" /></div>
+      <div>
+        <b>{s.name}</b> <span className="badge q">{s.kind === "xtream" ? "Xtream Codes" : "M3U"}</span>{" "}
+        {String(info?.is_trial ?? "") === "1" && <span className="badge soon">Trial</span>}
+        <small>
+          {s.host}
+          {info?.status ? ` · ${String(info.status)}` : ""}
+          {expiry(info) ? ` · ${expiry(info)}` : ""}
+          {info?.max_connections ? ` · max ${String(info.max_connections)} connection${String(info.max_connections) === "1" ? "" : "s"}` : ""}
+        </small>
+      </div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button className="btn sm" disabled={busy} onClick={() => refresh(false)} title="Channels only">Refresh channels</button>
+        <button className="btn sm" disabled={busy} onClick={() => refresh(true)} title="Channels and guide">Refresh all</button>
+        <button className="btn sm" disabled={busy} onClick={remove} aria-label="Remove"><Icon id="trash" sm /></button>
+      </div>
+      <div className="stats-row">
+        <div><b>{n(s.channels)}</b>Live channels</div>
+        <div><b>{n(s.groups)}</b>Groups</div>
+        <div><b>{n(s.programmes)}</b>EPG programmes</div>
+        <div><b>{n(s.catchup)}</b>Catchup channels</div>
+        <div><b>{s.lastRefresh ? `${fmtDay(s.lastRefresh)} ${fmt(s.lastRefresh)}` : "never"}</b>Channels updated</div>
+        <div><b>{s.lastEpg ? `${fmtDay(s.lastEpg)} ${fmt(s.lastEpg)}` : "never"}</b>Guide updated</div>
+      </div>
+      {busy && (
+        <div style={{ gridColumn: "1 / -1" }}>
+          <small>{progress?.message ?? "Starting…"}</small>
+          <div className="progress-line"><i /></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AddSource({ kind, onDone }: { kind: "xtream" | "m3u"; onDone: () => void }) {
+  const [f, setF] = useState<NewSource>({ kind, name: "", url: "", username: "", password: "", epgUrl: "" });
+  const [err, setErr] = useState<string | null>(null);
+  const field = (k: keyof NewSource, label: string, type = "text") => (
+    <>
+      <label htmlFor={`f-${k}`}>{label}</label>
+      <input id={`f-${k}`} type={type} value={f[k] ?? ""} onChange={e => setF({ ...f, [k]: e.target.value })} autoComplete="off" spellCheck={false} />
+    </>
+  );
+  const save = async () => {
+    setErr(null);
+    try {
+      await api.addSource({ ...f, name: f.name || (kind === "xtream" ? "Xtream" : "Playlist") });
+      toast("Playlist added · importing");
+      set({ sources: await api.listSources() });
+      onDone();
+    } catch (e) {
+      setErr(errText(e));
+    }
+  };
+  return (
+    <div className="card">
+      <b>{kind === "xtream" ? "Add Xtream Codes account" : "Add M3U playlist"}</b>
+      <div className="form">
+        {field("name", "Name")}
+        {field("url", kind === "xtream" ? "Server URL" : "Playlist URL")}
+        {kind === "xtream" && field("username", "Username")}
+        {kind === "xtream" && field("password", "Password", "password")}
+        {field("epgUrl", kind === "xtream" ? "EPG URL (optional)" : "XMLTV EPG URL")}
+        <div className="actions">
+          <button className="btn sm pri" onClick={save}>Add and import</button>
+          <button className="btn sm" onClick={onDone}>Cancel</button>
+        </div>
+      </div>
+      {err && <div className="err">{err}</div>}
+    </div>
+  );
+}
+
+function Seg<T extends string>({ value, options, onPick }: { value: T; options: [T, string][]; onPick: (v: T) => void }) {
+  return (
+    <div className="seg">
+      {options.map(([v, l]) => (
+        <button key={v} className={cx(value === v && "on")} onClick={() => onPick(v)}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+function useSetting(key: string, def: string): [string, (v: string) => void] {
+  const [v, setV] = useState(def);
+  useEffect(() => {
+    api.getSetting(key).then(x => x != null && setV(x));
+  }, [key]);
+  return [v, (x: string) => { setV(x); api.setSetting(key, x).catch(e => toast(errText(e))); }];
+}
+
+export function Settings() {
+  const sources = useStore(s => s.sources);
+  const theme = useStore(s => s.theme);
+  const density = useStore(s => s.density);
+  const info = useStore(s => s.info);
+  const [adding, setAdding] = useState<"xtream" | "m3u" | null>(null);
+  const [fmtLive, setFmtLive] = useSetting("live_format", "ts");
+  const [readAhead, setReadAhead] = useSetting("read_ahead_mib", "32");
+  const [country, setCountry] = useSetting("preferred_country", "FR");
+  useEffect(() => {
+    const t = window.setInterval(() => api.listSources().then(s => set({ sources: s })), 2000);
+    api.listSources().then(s => set({ sources: s }));
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <section className="view on">
+      <div className="set">
+        <h2>Settings</h2>
+        <h3>Playlists</h3>
+        {sources.map(s => <SourceCard key={s.id} s={s} />)}
+        {adding ? (
+          <AddSource kind={adding} onDone={() => setAdding(null)} />
+        ) : (
+          <div className="card" style={{ display: "flex", gap: 10 }}>
+            <button className="btn sm" onClick={() => setAdding("xtream")}><Icon id="plus" sm /> Xtream Codes</button>
+            <button className="btn sm" onClick={() => setAdding("m3u")}><Icon id="plus" sm /> M3U playlist</button>
+          </div>
+        )}
+        {info && (info.devData || info.streamOverride || !info.allowNetwork) && (
+          <div className="devbar">
+            dev build · {info.devData ? `data from ${info.devData}` : "no cached data"} · {info.streamOverride ? `all playback → ${info.streamOverride}` : "no stream override"} · network {info.allowNetwork ? "allowed" : "blocked"}
+            {info.playerError ? ` · player error: ${info.playerError}` : ""}
+          </div>
+        )}
+        <h3>Appearance</h3>
+        <div className="card">
+          <div className="opt">
+            <div>Theme<small>{THEMES.find(t => t.id === theme)?.desc}</small></div>
+            <Seg value={theme} options={THEMES.map(t => [t.id, t.name])} onPick={t => setLook(t, density)} />
+          </div>
+          <div className="opt">
+            <div>Density<small>Row height in the guide. “TV” is a 10-foot layout</small></div>
+            <Seg<Density> value={density} options={[["compact", "Compact"], ["comfortable", "Comfortable"], ["tv", "TV"]]} onPick={d => setLook(theme, d)} />
+          </div>
+        </div>
+        <h3>Player</h3>
+        <div className="card">
+          <div className="opt">
+            <div>Live format<small>MPEG-TS is lowest latency; HLS allows a short rewind window</small></div>
+            <Seg value={fmtLive} options={[["ts", "MPEG-TS"], ["m3u8", "HLS"]]} onPick={setFmtLive} />
+          </div>
+          <div className="opt">
+            <div>Read-ahead<small>Caps how far ahead VOD and catchup download. Applies after restart</small></div>
+            <Seg value={readAhead} options={[["16", "16 MB"], ["32", "32 MB"], ["128", "128 MB"]]} onPick={setReadAhead} />
+          </div>
+          <div className="opt">
+            <div>Single connection<small>The current stream is always closed before another opens</small></div>
+            <Seg value="on" options={[["on", "Always on"]]} onPick={() => undefined} />
+          </div>
+        </div>
+        <h3>Search</h3>
+        <div className="card">
+          <div className="opt">
+            <div>Preferred country<small>Channels from this country rank first</small></div>
+            <Seg value={country} options={[["FR", "FR"], ["UK", "UK"], ["BE", "BE"], ["DE", "DE"], ["US", "US"]]} onPick={setCountry} />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

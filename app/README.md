@@ -1,0 +1,72 @@
+# IPTV for Windows
+
+Tauri 2 · React 19 + TypeScript · Rust · SQLite (FTS5) · libmpv.
+
+Phase 1 scope: playlists (Xtream Codes, M3U) → live TV with preview, EPG grid, TV guide, search, favourites,
+recently watched, reminders, catchup, full-screen player, 4 themes. Movies and series are phase 2.
+
+## Run (development, no provider traffic)
+
+```
+python ../poc-mpv/media/server.py   # local stand-in stream on :8765
+./dev.sh                            # = npx tauri dev with the env below
+```
+
+| Variable | Effect |
+|---|---|
+| `IPTV_DEV_DATA` | Every import reads the cached responses in that folder (`../research`) instead of the network |
+| `IPTV_DEV_STREAM` | Every playback URL (live and catchup) is replaced by this URL |
+| `IPTV_DB` | Database path (dev: `dev-data/iptv.db`) |
+| `IPTV_ALLOW_NETWORK=1` | Debug builds refuse provider HTTP and provider streams unless this is set |
+
+Release builds have network enabled and ignore nothing above except `IPTV_DB`.
+
+Tests: `cd src-tauri && cargo test --lib` (unit) and `cargo test --lib -- --ignored --nocapture` (imports the cached
+257 MB XMLTV and runs search timings).
+
+## Layout
+
+- `src-tauri/src/player/` — libmpv binding (`mpv.rs`), player with the single-connection guard (`mod.rs`), mpv window z-order (`window.rs`)
+- `src-tauri/src/import/` — `fetch.rs` (cached files / HTTP with 4 s pacing), `xmltv.rs` (streaming), `m3u.rs` (streaming), `mod.rs` (Xtream / M3U / EPG import)
+- `src-tauri/src/db.rs` schema, `catalog.rs` queries, `search.rs` sectioned search, `urls.rs` stream URLs, `names.rs` name cleanup
+- `src/` — React UI; `store.ts` global state, `actions.ts`, `keys.ts` keyboard, `epg.ts` guide cache, `video.ts` video placement
+- `src/styles/` — ported mockup CSS (`base.css`, `themes.css`) + `app.css` (video hole, app-only rules)
+
+## Measured (dev profile, cached data)
+
+- Import: 21,911 channels + 797,233 programmes + FTS indexes in ~16 s; database ~500 MB
+- Search: 1–17 ms typical, fuzzy fallback ~45 ms
+- Rapid zapping: the local test server never saw more than 1 open stream connection
+
+## Shortcuts taken (must be replaced or hardened)
+
+Code is comment-free by convention; every workaround is listed here instead.
+
+| # | Where | Shortcut | Why | Proper fix |
+|---|---|---|---|---|
+| S1 | `player/window.rs` | Finds mpv's video window by its internal class name `"mpv"` and forces it to `HWND_BOTTOM` | Only way found to keep video under the WebView | Re-verify on every libmpv upgrade; fail loudly (already logs) |
+| S2 | `player/window.rs` | Retries 40 × 50 ms to find that window after `video-reconfig` | mpv creates it asynchronously | Hook window creation (`SetWinEventHook`) |
+| S3 | `player/mod.rs` | 1 Hz polling of ~35 properties as strings (+2 parsed as JSON) | Fastest to wire | `mpv_observe_property` with typed formats |
+| S4 | `player/mod.rs` | Single connection = wait for mpv `end-file` (max 5 s) before `loadfile`; refuses to open if it times out | `end-file` is the closest signal to socket close | Verify against the provider's `active_cons` once; the local server showed max 1 |
+| S5 | `db.rs` | Provider credentials stored in plain text in SQLite | Simplest | Windows Credential Manager (DPAPI) |
+| S6 | `lib.rs` | `IPTV_DEV_DATA` / `IPTV_DEV_STREAM` apply to *all* sources and *all* playback | Offline development without touching the provider | Fine for dev; never set in release |
+| S7 | `urls.rs` | Catchup time is formatted in UTC | Provider timezone is UTC (Africa/Dakar) | Convert with `server_info.timezone` |
+| S8 | `import/mod.rs` | M3U: no catchup; VOD entries skipped by URL pattern (`/movie/`, `/series/`) | Phase 1 is live only | Parse `catchup*` attributes; import VOD in phase 2 |
+| S9 | `import/mod.rs` | Each refresh deletes and reinserts the source's rows and rebuilds the *whole* FTS index | Simple and fast enough (~16 s) | Diff by `ext_key`, incremental FTS |
+| S10 | `search.rs` | Channel candidates capped at 2000, programme scan at 400 per section (UI shows "400+") | Bounded latency | Paging when a section is expanded |
+| S11 | `search.rs` | Fuzzy fallback loads all channels and runs Levenshtein each time | Only runs when nothing matched | Cache normalised names in memory |
+| S12 | `src/components/Icon.tsx` | Logos load straight from provider-supplied URLs (logo CDN), no cache | Same as the mockup | Local logo cache in the app data dir |
+| S13 | `src/epg.ts` | Guide cache (6 h chunks) and description cache never evicted | Simple | LRU by chunk |
+| S14 | `src/components/Player.tsx` | Channel list in the player renders the whole group (up to ~1000 rows) | Simple | Virtualise like the grid |
+| S15 | `src/styles/app.css` | Video hole = a 200vmax box-shadow around the preview, clipped by `.top { overflow: hidden }` | No CSS way to punch a hole in a parent background | Keep; document the constraint for layout changes |
+| S16 | `src/components/Settings.tsx` | Read-ahead applies after restart; "Single connection" is display-only (always on) | mpv option set at init | Set `demuxer-max-bytes` at runtime |
+| S17 | `src/actions.ts` | Reminders: toast only, checked every 15 s while the app runs | Phase 2 feature | Windows toast notifications |
+| S18 | `lib.rs` | User-Agent fixed to `TiviMate/4.7.0` | Provider accepts it | Per-source setting |
+| S19 | `src-tauri/vendor/` | Prebuilt GPL `libmpv-2.dll` | Fastest route | LGPL build before distribution |
+| S20 | `src/components/EpgGrid.tsx` | Hook dependency lint warnings left (deps bucketed by hour on purpose) | Avoids refetch on every scroll pixel | Move fetching into a small scheduler |
+| S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
+
+## Not tested yet
+
+Real provider streams (deliberately), display scaling ≠ 100 %, second monitor, M3U from HTTP, HLS live format, HDR
+output on an HDR display, reminders firing.

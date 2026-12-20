@@ -1,0 +1,32 @@
+[package]
+name = "iptv"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "iptv_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "iptv"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libloading = "0.8"
+rusqlite = { version = "0.37", features = ["bundled"] }
+quick-xml = "0.37"
+unicode-normalization = "0.1"
+ureq = "3"
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,0 +1,259 @@
+import { useEffect, useRef, useState } from "react";
+import { api, type GroupRef } from "../api";
+import { hasReminder, NO_PROG, openLive, selectGroup, selected, windowRange } from "../actions";
+import { nextAfter, progAt } from "../epg";
+import { groupItems, statusOf } from "../keys";
+import { requestScrollToSelection } from "../scroll";
+import { sameGroup, set, useStore } from "../store";
+import { cx, fmt, fmtDay, startOfLocalDay } from "../util";
+import { EpgGrid } from "./EpgGrid";
+import { Icon, Logo } from "./Icon";
+
+const descCache = new Map<number, string>();
+
+function useDescription(id: number | undefined) {
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    if (id == null || id === NO_PROG) {
+      setText(null);
+      return;
+    }
+    if (descCache.has(id)) {
+      setText(descCache.get(id)!);
+      return;
+    }
+    setText(null);
+    const t = window.setTimeout(() => {
+      api.programme(id).then(d => {
+        descCache.set(id, d?.descr ?? "");
+        setText(d?.descr ?? "");
+      });
+    }, 90);
+    return () => clearTimeout(t);
+  }, [id]);
+  return text;
+}
+
+function Preview() {
+  const playing = useStore(s => s.playing);
+  const playState = useStore(s => s.playState);
+  const playError = useStore(s => s.playError);
+  const now = useStore(s => s.now);
+  useStore(s => s.epgVersion);
+  const p = playing ? progAt(playing, now) : undefined;
+  return (
+    <div className="preview-wrap">
+      <div className="preview-mask" />
+      <div
+        id="video-hole"
+        className={cx("preview", !playing && "empty")}
+        title="Double-click for full screen"
+        onDoubleClick={() => playing && openLive(playing)}
+      >
+        {!playing ? (
+          <div>
+            <Icon id="tv" />
+            <br />
+            <br />
+            Select a channel and press <kbd>Enter</kbd>
+            <br />
+            to start the preview
+          </div>
+        ) : (
+          <>
+            {playState === "opening" && <div className="state">Opening stream…</div>}
+            {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
+            <button className="max" onClick={() => openLive(playing)} aria-label="Full screen">
+              <Icon id="max" sm />
+            </button>
+            <div className="ov">
+              <span className="badge live">Live</span>
+              <b>
+                {playing.num} {playing.dn}
+              </b>
+              <span className="muted">{p ? p[3] : ""}</span>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Info() {
+  useStore(s => s.row);
+  useStore(s => s.progId);
+  useStore(s => s.ft);
+  useStore(s => s.epgVersion);
+  useStore(s => s.reminders);
+  const now = useStore(s => s.now);
+  const playing = useStore(s => s.playing);
+  const groups = useStore(s => s.groups);
+  const { c, p } = selected();
+  const desc = useDescription(p?.[0]);
+  if (!c) return <div className="info" />;
+  const st = statusOf(c, p, now);
+  const nx = p && p[0] !== NO_PROG ? nextAfter(c, p[2]) : undefined;
+  const group = groups?.groups.find(g => g.id === c.group);
+  const action = {
+    live: playing?.id === c.id ? "Full screen" : "Watch",
+    catch: "Watch from start",
+    soon: p && hasReminder(c, p) ? "Remove reminder" : "Set reminder",
+    past: "Watch live",
+    none: "Watch",
+  }[st.k];
+  return (
+    <div className="info">
+      <div className="row1">
+        <Logo c={c} className="logo chlogo" />
+        <span>
+          <b style={{ color: "var(--tx)" }}>
+            {c.num} · {c.dn}
+          </b>{" "}
+          {c.q && <span className="badge q">{c.q}</span>}
+        </span>
+        <span style={{ color: "var(--tx3)" }}>{group?.name ?? ""}</span>
+        <span className="clock">{fmt(now)}</span>
+      </div>
+      <h1>{p ? p[3] : ""}</h1>
+      <div className="meta">
+        {st.k === "live" && <span className="badge live">Live</span>}
+        {st.k === "catch" && (
+          <span className="badge catch">
+            <Icon id="catchup" sm /> Catchup
+          </span>
+        )}
+        {st.k === "soon" && (
+          <span className="badge soon">
+            In {st.in >= 60 ? `${Math.floor(st.in / 60)}h ` : ""}
+            {st.in % 60} min
+          </span>
+        )}
+        {st.k === "past" && <span className="badge q">Aired</span>}
+        {p && p[0] !== NO_PROG && (
+          <>
+            <span>
+              {fmtDay(p[1])} · {fmt(p[1])} – {fmt(p[2])}
+            </span>
+            <span>· {Math.round((p[2] - p[1]) / 60)} min</span>
+          </>
+        )}
+        {st.k === "live" && <span>· {st.left} min left</span>}
+      </div>
+      {st.k === "live" && (
+        <div className="prog">
+          <i style={{ width: `${(st.pct * 100).toFixed(1)}%` }} />
+        </div>
+      )}
+      <p>
+        {p && p[0] === NO_PROG
+          ? c.epg
+            ? "No guide data for this channel in the current window."
+            : "This channel has no EPG id, so there is no guide for it."
+          : desc === null
+            ? "\u00a0"
+            : desc || "No description."}
+      </p>
+      <div className="next">
+        {nx && (
+          <span>
+            Next <b>{nx[3]}</b> · {fmt(nx[1])}
+          </span>
+        )}
+        <span className="act">
+          <kbd>Enter</kbd> {action} <kbd>F</kbd> {c.fav ? "Unfavourite" : "Favourite"}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function GroupsList() {
+  const groups = useStore(s => s.groups);
+  const group = useStore(s => s.group);
+  const zone = useStore(s => s.zone);
+  const gfocus = useStore(s => s.gfocus);
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (zone === "groups") ref.current?.querySelector(".grp.kfocus")?.scrollIntoView({ block: "nearest" });
+  }, [zone, gfocus]);
+  if (!groups) return <aside className="groups" />;
+  const items = groupItems();
+  const lib = [
+    { dn: "Favourites", ic: "star", count: groups.library.favourites },
+    { dn: "Recently watched", ic: "history", count: groups.library.recent },
+    { dn: "Reminders", ic: "bell", count: groups.library.reminders },
+  ];
+  const button = (ref: GroupRef, i: number, label: React.ReactNode, name: string, count: number) => (
+    <button
+      key={i}
+      className={cx("grp", sameGroup(ref, group) && "on", zone === "groups" && gfocus === i && "kfocus")}
+      onClick={() => {
+        set({ gfocus: i });
+        selectGroup(ref);
+      }}
+    >
+      {label}
+      <span className="nm">{name}</span>
+      <span className="n">{count}</span>
+    </button>
+  );
+  return (
+    <aside className="groups" aria-label="Groups" ref={ref}>
+      <h3>Library</h3>
+      {lib.map((l, i) => button(items[i], i, <Icon id={l.ic} sm />, l.dn, l.count))}
+      <h3>Groups</h3>
+      {groups.groups.length === 0 && <div style={{ padding: "8px 12px", color: "var(--tx3)" }}>No playlist yet. Add one in Settings.</div>}
+      {groups.groups.map((g, j) => button(items[j + 3], j + 3, <span className="flag">{g.cc || "··"}</span>, g.dn, g.count))}
+    </aside>
+  );
+}
+
+function Toolbar() {
+  const now = useStore(s => s.now);
+  const ft = useStore(s => s.ft);
+  useStore(s => s.range);
+  const { W0, W1 } = windowRange();
+  const today = startOfLocalDay(now);
+  const days: number[] = [];
+  for (let d = startOfLocalDay(W0); d < W1; d += 86400) days.push(startOfLocalDay(d + 3600 * 3));
+  const label = (d: number) => (d === today ? "Today" : d === today - 86400 ? "Yesterday" : d === today + 86400 ? "Tomorrow" : fmtDay(d));
+  const sel = startOfLocalDay(ft);
+  const go = (d: number) => {
+    const t = d === today ? now : d + 20 * 3600;
+    requestScrollToSelection();
+    set({ ft: Math.max(W0 + 1, Math.min(W1 - 1, t)), progId: null });
+  };
+  return (
+    <div className="epg-toolbar">
+      <h2>TV Guide</h2>
+      {[...new Set(days)].map(d => (
+        <button key={d} className={cx("chip", d === sel && "on")} onClick={() => go(d)}>
+          {label(d)}
+        </button>
+      ))}
+      <span style={{ marginLeft: "auto", color: "var(--tx3)", fontSize: 12 }}>
+        Guide {fmtDay(W0)} {fmt(W0)} – {fmtDay(W1)} {fmt(W1)}
+      </span>
+    </div>
+  );
+}
+
+export function LiveView({ guide }: { guide: boolean }) {
+  return (
+    <section className={cx("view on live-view", guide && "guide-mode")}>
+      <div className="top">
+        <Preview />
+        <Info />
+      </div>
+      <div className="bottom">
+        <GroupsList />
+        <div className="epg-wrap">
+          {guide && <Toolbar />}
+          <EpgGrid />
+        </div>
+      </div>
+    </section>
+  );
+}
+

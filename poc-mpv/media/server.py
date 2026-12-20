@@ -1,8 +1,18 @@
-import os, re, secrets
+import os, re, secrets, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 TYPES = {".ts": "video/mp2t", ".mkv": "video/x-matroska"}
+LOCK = threading.Lock()
+ACTIVE = {"n": 0, "max": 0}
+
+
+def track(delta):
+    with LOCK:
+        ACTIVE["n"] += delta
+        ACTIVE["max"] = max(ACTIVE["max"], ACTIVE["n"])
+        n, mx = ACTIVE["n"], ACTIVE["max"]
+    print(f"{time.strftime('%H:%M:%S')} edge {'open ' if delta > 0 else 'close'} active={n} max={mx}" + ("  <-- OVERLAP" if n > 1 else ""), flush=True)
 
 
 class H(BaseHTTPRequestHandler):
@@ -37,6 +47,13 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
+        track(1)
+        try:
+            self.stream(path, start, end)
+        finally:
+            track(-1)
+
+    def stream(self, path, start, end):
         with open(path, "rb") as f:
             f.seek(start)
             left = end - start + 1

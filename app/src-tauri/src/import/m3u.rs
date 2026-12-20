@@ -1,0 +1,139 @@
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read};
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Entry {
+    pub name: String,
+    pub url: String,
+    pub attrs: HashMap<String, String>,
+}
+
+impl Entry {
+    pub fn attr(&self, k: &str) -> Option<&str> {
+        self.attrs.get(k).map(|s| s.as_str()).filter(|s| !s.is_empty())
+    }
+
+    pub fn is_vod(&self) -> bool {
+        self.url.contains("/movie/") || self.url.contains("/series/")
+    }
+}
+
+pub fn parse_attrs(s: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let ks = i;
+        while i < b.len() && b[i] != b'=' && !b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let key = &s[ks..i];
+        if i >= b.len() || b[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        let val = if i < b.len() && b[i] == b'"' {
+            i += 1;
+            let vs = i;
+            while i < b.len() && b[i] != b'"' {
+                i += 1;
+            }
+            let v = &s[vs..i.min(b.len())];
+            i += 1;
+            v
+        } else {
+            let vs = i;
+            while i < b.len() && !b[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            &s[vs..i]
+        };
+        if !key.is_empty() {
+            out.insert(key.to_ascii_lowercase(), val.to_string());
+        }
+    }
+    out
+}
+
+fn split_extinf(rest: &str) -> (&str, &str) {
+    let mut in_q = false;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '"' => in_q = !in_q,
+            ',' if !in_q => return (&rest[..i], &rest[i + 1..]),
+            _ => {}
+        }
+    }
+    (rest, "")
+}
+
+pub struct Header {
+    pub epg_url: Option<String>,
+}
+
+pub fn parse<R: Read>(src: R, mut on_entry: impl FnMut(Entry) -> Result<(), String>) -> Result<(Header, u64), String> {
+    let mut rd = BufReader::with_capacity(1 << 20, src);
+    let mut line = String::new();
+    let mut header = Header { epg_url: None };
+    let mut pending: Option<Entry> = None;
+    let mut extgrp: Option<String> = None;
+    let mut count = 0u64;
+    loop {
+        line.clear();
+        let n = rd.read_line(&mut line).map_err(|e| format!("m3u: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        let l = line.trim_start_matches('\u{feff}').trim();
+        if l.is_empty() {
+            continue;
+        }
+        if let Some(rest) = l.strip_prefix("#EXTM3U") {
+            let a = parse_attrs(rest);
+            header.epg_url = a.get("x-tvg-url").or_else(|| a.get("url-tvg")).cloned().filter(|s| !s.is_empty());
+        } else if let Some(rest) = l.strip_prefix("#EXTINF:") {
+            let (meta, name) = split_extinf(rest);
+            let attrs = parse_attrs(meta.split_once(' ').map(|x| x.1).unwrap_or(""));
+            pending = Some(Entry { name: name.trim().to_string(), url: String::new(), attrs });
+            extgrp = None;
+        } else if let Some(g) = l.strip_prefix("#EXTGRP:") {
+            extgrp = Some(g.trim().to_string());
+        } else if l.starts_with('#') {
+            continue;
+        } else if let Some(mut e) = pending.take() {
+            e.url = l.to_string();
+            if let Some(g) = extgrp.take() {
+                e.attrs.entry("group-title".into()).or_insert(g);
+            }
+            count += 1;
+            on_entry(e)?;
+        }
+    }
+    Ok((header, count))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_entries_and_header() {
+        let src = "#EXTM3U x-tvg-url=\"http://e/epg.xml\"\n#EXTINF:-1 tvg-id=\"M6.fr\" tvg-name=\"FR ★ M6, FHD\" tvg-logo=\"http://l/m6.png\" group-title=\"FR ❖ GENERALE\",FR ★ M6 FHD\nhttp://h/u/p/2632\n#EXTINF:-1,No attrs\n#EXTGRP:Misc\nhttp://h/x\n#EXTINF:-1 group-title=\"Films\",Film\nhttp://h/movie/u/p/1.mkv\n";
+        let mut v = vec![];
+        let (h, n) = parse(src.as_bytes(), |e| {
+            v.push(e);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(h.epg_url.as_deref(), Some("http://e/epg.xml"));
+        assert_eq!(v[0].attr("tvg-id"), Some("M6.fr"));
+        assert_eq!(v[0].attr("tvg-name"), Some("FR ★ M6, FHD"));
+        assert_eq!(v[0].name, "FR ★ M6 FHD");
+        assert_eq!(v[1].attr("group-title"), Some("Misc"));
+        assert!(v[2].is_vod());
+    }
+}

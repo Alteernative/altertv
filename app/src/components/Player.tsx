@@ -1,0 +1,303 @@
+import { useEffect, useRef } from "react";
+import { api, type PlayerStats, type Track } from "../api";
+import { closePlayer, patchPlayer, toast, zapTo } from "../actions";
+import { nextAfter, progAt } from "../epg";
+import { pokePlayerUI } from "../keys";
+import { useStore } from "../store";
+import { cx, errText, fmt, hms } from "../util";
+import { Icon, Logo } from "./Icon";
+
+const CODEC: Record<string, string> = {
+  h264: "H.264", hevc: "HEVC", av1: "AV1", mpeg2video: "MPEG-2", aac: "AAC", ac3: "AC3", eac3: "E-AC3", truehd: "TrueHD",
+  dts: "DTS", mp2: "MP2", mp3: "MP3", opus: "Opus", hdmv_pgs_subtitle: "PGS", ass: "ASS", subrip: "SRT", dvb_subtitle: "DVB", dvb_teletext: "Teletext",
+};
+const LANG: Record<string, string> = { fra: "Français", fre: "Français", fr: "Français", eng: "English", en: "English", ger: "Deutsch", deu: "Deutsch", spa: "Español", ita: "Italiano", ara: "العربية" };
+const chTxt = (n?: number) => (n ? ({ 1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1" } as Record<number, string>)[n] ?? `${n} ch` : "");
+const num = (v: unknown) => (v == null || v === "" ? NaN : Number(v));
+const codecName = (c?: string) => (c ? CODEC[c] ?? c.toUpperCase() : "");
+const trackLabel = (t: Track) =>
+  [t.title || (t.lang ? LANG[t.lang] ?? t.lang : `Track ${t.id}`), codecName(t.codec), t.type === "audio" ? chTxt(t["demux-channel-count"]) : ""]
+    .filter(Boolean)
+    .join(" · ");
+
+function resText(w: number, h: number) {
+  if (!w || !h) return "";
+  if (w / h >= 3) return `3D SBS ${w}×${h}`;
+  return w >= 3200 || h >= 2000 ? "2160p" : w >= 1800 || h >= 1000 ? "1080p" : w >= 1200 || h >= 700 ? "720p" : `${h}p`;
+}
+
+function badges(st: PlayerStats | null) {
+  if (!st) return [];
+  const p = st.props;
+  const w = num(p.width), h = num(p.height), fps = num(p["container-fps"]) || num(p["estimated-vf-fps"]);
+  const pix = String(p["video-params/pixelformat"] ?? "");
+  const gamma = String(p["video-params/gamma"] ?? "");
+  const hdr = gamma === "pq" ? "HDR10" : gamma === "hlg" ? "HLG" : "";
+  const vbr = num(p["video-bitrate"]);
+  const tracks = p["track-list"] ?? [];
+  const a = tracks.find(t => t.type === "audio" && t.selected);
+  return [
+    resText(w, h),
+    fps ? `${Math.abs(fps - Math.round(fps)) < 0.01 ? Math.round(fps) : fps.toFixed(3)} fps` : "",
+    codecName(tracks.find(t => t.type === "video" && t.selected)?.codec),
+    /10/.test(pix) ? "10-bit" : "",
+    hdr,
+    a ? `${codecName(a.codec)} ${chTxt(a["demux-channel-count"])}` : "",
+    vbr ? `${(vbr / 1e6).toFixed(1)} Mb/s` : "",
+  ].filter(Boolean);
+}
+
+function Stats({ st }: { st: PlayerStats | null }) {
+  const startRef = useRef(Date.now());
+  const p = st?.props ?? {};
+  const tracks = st?.props["track-list"] ?? [];
+  const v = tracks.find(t => t.type === "video" && t.selected);
+  const a = tracks.find(t => t.type === "audio" && t.selected);
+  const s = tracks.find(t => t.type === "sub" && t.selected);
+  const cache = st?.props["demuxer-cache-state"];
+  const row = (k: string, val: string, cls = "") => (
+    <>
+      <div className="k">{k}</div>
+      <div className={cx("v", cls)}>{val || "—"}</div>
+    </>
+  );
+  const sec = (t: string, rows: React.ReactNode) => (
+    <div className="sg">
+      <div className="sec">{t}</div>
+      <div className="kv">{rows}</div>
+    </div>
+  );
+  const fps = num(p["container-fps"]);
+  const vfps = num(p["estimated-vf-fps"]);
+  const ab = num(p["audio-bitrate"]);
+  const vb = num(p["video-bitrate"]);
+  const speed = num(p["cache-speed"]);
+  return (
+    <div className="stats">
+      <header>
+        <b>Stream info</b>
+        <span className="conf measured" title="Read live from the player">
+          Measured
+        </span>
+        <button className="x" onClick={() => patchPlayer({ stats: false })} aria-label="Close stream info">
+          <Icon id="x" sm />
+        </button>
+      </header>
+      <div className="grid">
+        {sec("Video", <>
+          {row("Resolution", p.width ? `${p.width}×${p.height}` : "")}
+          {row("Frame rate", fps ? `${fps.toFixed(3)} fps${vfps ? ` (shown ${vfps.toFixed(2)})` : ""}` : "")}
+          {row("Codec", codecName(v?.codec))}
+          {row("Colour", [p["video-params/pixelformat"], p["video-params/gamma"], p["video-params/primaries"]].filter(Boolean).join(" · "))}
+        </>)}
+        {sec("Audio", <>
+          {row("Track", a ? `${a.id} / ${tracks.filter(t => t.type === "audio").length} · ${trackLabel(a)}` : "")}
+          {row("Format", [codecName(String(p["audio-codec-name"] ?? "")), chTxt(num(p["audio-params/channel-count"])), p["audio-params/samplerate"] ? `${Math.round(num(p["audio-params/samplerate"]) / 1000)} kHz` : ""].filter(Boolean).join(" · "))}
+        </>)}
+        {sec("Subtitles", row("Track", s ? trackLabel(s) : `Off · ${tracks.filter(t => t.type === "sub").length} available`))}
+        {sec("Network", <>
+          {row("Bitrate", vb ? `${(vb / 1e6).toFixed(2)} Mb/s video${ab ? ` + ${Math.round(ab / 1000)} kb/s audio` : ""}` : "", "live")}
+          {row("Download", speed ? `${((speed * 8) / 1e6).toFixed(1)} Mb/s` : "idle", "live")}
+          {row("Buffer", cache ? `${(cache["cache-duration"] ?? 0).toFixed(1)} s · ${((cache["fw-bytes"] ?? 0) / 1048576).toFixed(1)} MB ahead` : "", "live")}
+        </>)}
+        {sec("Playback", <>
+          {row("Decoder", p["hwdec-current"] && p["hwdec-current"] !== "no" ? `${p["hwdec-current"]} · hardware` : "software")}
+          {row("Output", String(p["current-vo"] ?? ""))}
+          {row("Dropped", `${p["frame-drop-count"] ?? 0} output · ${p["decoder-frame-drop-count"] ?? 0} decoder`, "live")}
+          {row("A/V sync", p.avsync != null ? `${num(p.avsync) >= 0 ? "+" : ""}${num(p.avsync).toFixed(3)} s` : "", "live")}
+          {row("Display", p["display-width"] ? `${p["display-width"]}×${p["display-height"]} @ ${Math.round(num(p["display-fps"]))} Hz` : "")}
+        </>)}
+        {sec("Source", <>
+          {row("Container", String(p["file-format"] ?? ""))}
+          {row("Uptime", hms((Date.now() - startRef.current) / 1000))}
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+function Menu({ st }: { st: PlayerStats | null }) {
+  const tracks = st?.props["track-list"] ?? [];
+  const audio = tracks.filter(t => t.type === "audio");
+  const subs = tracks.filter(t => t.type === "sub");
+  const pick = (prop: "aid" | "sid", id: number | "no") => api.set(prop, String(id)).catch(e => toast(errText(e)));
+  return (
+    <div className="menu" onClick={e => e.stopPropagation()}>
+      <h4>Audio</h4>
+      {audio.length === 0 && <button disabled>No audio tracks yet</button>}
+      {audio.map(t => (
+        <button key={t.id} className={cx(t.selected && "on")} onClick={() => pick("aid", t.id)}>
+          <Icon id="volume" sm /> {trackLabel(t)}
+          <span className="ck">
+            <Icon id="check" sm />
+          </span>
+        </button>
+      ))}
+      <h4>Subtitles</h4>
+      <button className={cx(!subs.some(t => t.selected) && "on")} onClick={() => pick("sid", "no")}>
+        Off
+        <span className="ck">
+          <Icon id="check" sm />
+        </span>
+      </button>
+      {subs.map(t => (
+        <button key={t.id} className={cx(t.selected && "on")} onClick={() => pick("sid", t.id)}>
+          <Icon id="cc" sm /> {trackLabel(t)}
+          <span className="ck">
+            <Icon id="check" sm />
+          </span>
+        </button>
+      ))}
+      <h4>Video</h4>
+      <button onClick={() => patchPlayer({ stats: true, menu: false })}>
+        Stream info <kbd style={{ marginLeft: "auto" }}>I</kbd>
+      </button>
+    </div>
+  );
+}
+
+export function Player() {
+  const P = useStore(s => s.player);
+  const st = useStore(s => s.stats);
+  const now = useStore(s => s.now);
+  const channels = useStore(s => s.channels);
+  const playState = useStore(s => s.playState);
+  const playError = useStore(s => s.playError);
+  useStore(s => s.epgVersion);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (P?.list) listRef.current?.querySelector(".ci.kf")?.scrollIntoView({ block: "nearest" });
+  }, [P?.list, P?.lf]);
+  useEffect(() => {
+    if (P) pokePlayerUI();
+  }, [!!P]);
+  if (!P) return null;
+  const c = P.channel;
+  const list = P.mode === "live" ? channels : [];
+  const p = P.mode === "catchup" ? P.prog ?? undefined : progAt(c, now);
+  const pos = num(st?.props["time-pos"]);
+  const dur = num(st?.props.duration);
+  let pct = 0, l = "", r = "";
+  if (P.mode === "catchup" && p) {
+    const total = dur || p[2] - p[1];
+    pct = pos && total ? pos / total : 0;
+    l = fmt(p[1] + (pos || 0));
+    r = fmt(p[2]);
+  } else if (p) {
+    pct = (now - p[1]) / (p[2] - p[1]);
+    l = fmt(p[1]);
+    r = fmt(p[2]);
+  }
+  const nx = p ? nextAfter(c, p[2]) : undefined;
+  const bs = badges(st);
+  const paused = st?.props.pause === "yes";
+  return (
+    <div
+      className={cx("player", P.ui && "ui", P.list && "list-open")}
+      onMouseMove={pokePlayerUI}
+      onContextMenu={e => {
+        e.preventDefault();
+        patchPlayer({ menu: !P.menu });
+      }}
+      onClick={() => {
+        if (P.list || P.menu) patchPlayer({ list: false, menu: false });
+      }}
+      onDoubleClick={() => closePlayer()}
+    >
+      {playState === "opening" && <div className="state">Opening stream…</div>}
+      {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
+      <div className="ui-layer">
+        <div className="topbar">
+          {bs.map(b => (
+            <span key={b} className={cx("badge q", /HDR|HLG/.test(b) && "hdr")}>
+              {b}
+            </span>
+          ))}
+          <button className="badge q info-btn" onClick={e => { e.stopPropagation(); patchPlayer({ stats: !P.stats }); }} title="Stream info (I)">
+            i
+          </button>
+        </div>
+        <div className="bar" onClick={e => e.stopPropagation()}>
+          <Logo c={c} />
+          <div style={{ minWidth: 0 }}>
+            <div className="chn">
+              <span className="num">{c.num}</span>
+              <span>{c.dn}</span>
+              {P.mode === "catchup" ? (
+                <span className="badge catch">
+                  <Icon id="catchup" sm /> Catchup
+                </span>
+              ) : (
+                <span className="badge live">Live</span>
+              )}
+            </div>
+            <h2>{p ? p[3] : "No programme information"}</h2>
+            <div className="tm">
+              <span>{l}</span>
+              <div className="track">
+                <i style={{ width: `${Math.max(0, Math.min(100, pct * 100)).toFixed(1)}%` }} />
+                {P.mode !== "live" && <span className="knob" style={{ left: `${(pct * 100).toFixed(1)}%` }} />}
+              </div>
+              <span>{r}</span>
+            </div>
+            {nx && (
+              <div className="nx">
+                Next <b>{nx[3]}</b> · {fmt(nx[1])}
+              </div>
+            )}
+          </div>
+          <div className="ctrls">
+            {P.mode !== "live" && (
+              <button className="icon-btn" onClick={() => api.command("cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
+                <Icon id={paused ? "play" : "pause"} />
+              </button>
+            )}
+            {list.length > 0 && (
+              <button className="icon-btn" onClick={() => patchPlayer({ list: !P.list, lf: Math.max(0, list.findIndex(x => x.id === c.id)) })} aria-label="Channels">
+                <Icon id="list" />
+              </button>
+            )}
+            <button className="icon-btn" onClick={() => patchPlayer({ menu: !P.menu })} aria-label="Audio and subtitles">
+              <Icon id="cc" />
+            </button>
+            <button className="icon-btn" onClick={() => closePlayer()} aria-label="Exit full screen">
+              <Icon id="x" />
+            </button>
+          </div>
+        </div>
+      </div>
+      {P.zap && <div className="zap">{P.zap}</div>}
+      {list.length > 0 && (
+        <div className={cx("clist", P.list && "open")} onClick={e => e.stopPropagation()}>
+          <header>
+            <Icon id="list" /> Channels<small>{list.length} channels</small>
+          </header>
+          <div className="items" ref={listRef}>
+            {P.list &&
+              list.map((x, i) => {
+                const xp = progAt(x, now);
+                return (
+                  <button key={x.id} className={cx("ci", x.id === c.id && "on", i === P.lf && "kf")} onClick={() => { patchPlayer({ list: false }); zapTo(x); }}>
+                    <span className="num">{x.num}</span>
+                    <Logo c={x} />
+                    <span style={{ minWidth: 0 }}>
+                      <b>{x.dn}</b>
+                      <small>{xp ? xp[3] : "No information"}</small>
+                      {xp && (
+                        <div className="pb">
+                          <i style={{ width: `${(((now - xp[1]) / (xp[2] - xp[1])) * 100).toFixed(0)}%` }} />
+                        </div>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+      )}
+      {P.menu && <Menu st={st} />}
+      {P.stats && <Stats st={st} />}
+    </div>
+  );
+}
+

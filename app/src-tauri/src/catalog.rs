@@ -1,0 +1,258 @@
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+pub const CHANNEL_COLS: &str = "c.id, c.source_id, c.ext_key, c.num, c.name, c.dn, c.cc, c.quality, c.ini, c.logo, c.epg_id, c.archive_days, c.group_id, \
+    EXISTS(SELECT 1 FROM favourites f WHERE f.source_id=c.source_id AND f.ext_key=c.ext_key), c.nn";
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Channel {
+    pub id: i64,
+    pub source_id: i64,
+    pub key: String,
+    pub num: i64,
+    pub name: String,
+    pub dn: String,
+    pub cc: String,
+    pub q: String,
+    pub ini: String,
+    pub logo: Option<String>,
+    pub epg: Option<String>,
+    pub archive_days: i64,
+    pub group: Option<i64>,
+    pub fav: bool,
+    #[serde(skip)]
+    pub nn: String,
+}
+
+pub fn channel_from_row(r: &Row) -> rusqlite::Result<Channel> {
+    Ok(Channel {
+        id: r.get(0)?,
+        source_id: r.get(1)?,
+        key: r.get(2)?,
+        num: r.get(3)?,
+        name: r.get(4)?,
+        dn: r.get(5)?,
+        cc: r.get(6)?,
+        q: r.get(7)?,
+        ini: r.get(8)?,
+        logo: r.get(9)?,
+        epg: r.get(10)?,
+        archive_days: r.get(11)?,
+        group: r.get(12)?,
+        fav: r.get(13)?,
+        nn: r.get(14)?,
+    })
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Group {
+    pub id: i64,
+    pub source_id: i64,
+    pub name: String,
+    pub dn: String,
+    pub cc: String,
+    pub count: i64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Library {
+    pub favourites: i64,
+    pub recent: i64,
+    pub reminders: i64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Groups {
+    pub library: Library,
+    pub groups: Vec<Group>,
+}
+
+pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
+    let mut st = c.prepare(
+        "SELECT g.id, g.source_id, g.name, g.dn, g.cc, (SELECT count(*) FROM channels c WHERE c.group_id=g.id)
+         FROM groups g ORDER BY g.source_id, g.sort",
+    )?;
+    let groups = st
+        .query_map([], |r| {
+            Ok(Group { id: r.get(0)?, source_id: r.get(1)?, name: r.get(2)?, dn: r.get(3)?, cc: r.get(4)?, count: r.get(5)? })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0));
+    c.execute("DELETE FROM reminders WHERE start <= ?", [now])?;
+    Ok(Groups {
+        library: Library {
+            favourites: n("SELECT count(*) FROM favourites")?,
+            recent: n("SELECT count(*) FROM recent")?,
+            reminders: n("SELECT count(*) FROM reminders")?,
+        },
+        groups,
+    })
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "lowercase", tag = "kind", content = "id")]
+pub enum GroupRef {
+    Favourites,
+    Recent,
+    Reminders,
+    Group(i64),
+}
+
+fn collect(c: &Connection, sql: &str, p: impl rusqlite::Params) -> rusqlite::Result<Vec<Channel>> {
+    let mut st = c.prepare(sql)?;
+    let v = st.query_map(p, channel_from_row)?.collect();
+    v
+}
+
+fn first_per_key(list: Vec<Channel>) -> Vec<Channel> {
+    let mut seen = std::collections::HashSet::new();
+    list.into_iter().filter(|c| seen.insert((c.source_id, c.key.clone()))).collect()
+}
+
+pub fn channels(c: &Connection, g: &GroupRef) -> rusqlite::Result<Vec<Channel>> {
+    match g {
+        GroupRef::Group(id) => collect(c, &format!("SELECT {CHANNEL_COLS} FROM channels c WHERE c.group_id=? ORDER BY c.sort"), [id]),
+        GroupRef::Favourites => collect(
+            c,
+            &format!("SELECT {CHANNEL_COLS} FROM favourites f JOIN channels c ON c.source_id=f.source_id AND c.ext_key=f.ext_key ORDER BY f.added, c.sort"),
+            [],
+        )
+        .map(first_per_key),
+        GroupRef::Recent => collect(
+            c,
+            &format!("SELECT {CHANNEL_COLS} FROM recent x JOIN channels c ON c.source_id=x.source_id AND c.ext_key=x.ext_key ORDER BY x.at DESC, c.sort"),
+            [],
+        )
+        .map(first_per_key),
+        GroupRef::Reminders => collect(
+            c,
+            &format!(
+                "SELECT {CHANNEL_COLS} FROM (SELECT source_id, ext_key, min(start) s FROM reminders GROUP BY source_id, ext_key) x
+                 JOIN channels c ON c.source_id=x.source_id AND c.ext_key=x.ext_key ORDER BY x.s, c.sort"
+            ),
+            [],
+        )
+        .map(first_per_key),
+    }
+}
+
+pub fn channel(c: &Connection, id: i64) -> rusqlite::Result<Option<Channel>> {
+    c.query_row(&format!("SELECT {CHANNEL_COLS} FROM channels c WHERE c.id=?"), [id], channel_from_row).optional()
+}
+
+pub fn channel_by_num(c: &Connection, num: i64) -> rusqlite::Result<Option<Channel>> {
+    c.query_row(&format!("SELECT {CHANNEL_COLS} FROM channels c WHERE c.num=? ORDER BY c.source_id, c.sort LIMIT 1"), [num], channel_from_row)
+        .optional()
+}
+
+pub type Prog = (i64, i64, i64, String);
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct EpgKey {
+    pub source_id: i64,
+    pub epg: String,
+}
+
+pub fn epg(c: &Connection, keys: &[EpgKey], from: i64, to: i64) -> rusqlite::Result<HashMap<String, Vec<Prog>>> {
+    let mut st = c.prepare_cached(
+        "SELECT id, start, stop, title FROM programmes WHERE source_id=? AND epg_id=? AND stop>? AND start<? ORDER BY start",
+    )?;
+    let mut out = HashMap::new();
+    for k in keys {
+        let v = st
+            .query_map(params![k.source_id, k.epg, from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<Vec<Prog>>>()?;
+        out.insert(format!("{}|{}", k.source_id, k.epg), v);
+    }
+    Ok(out)
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgDetail {
+    pub id: i64,
+    pub start: i64,
+    pub stop: i64,
+    pub title: String,
+    pub descr: String,
+}
+
+pub fn programme(c: &Connection, id: i64) -> rusqlite::Result<Option<ProgDetail>> {
+    c.query_row("SELECT id, start, stop, title, descr FROM programmes WHERE id=?", [id], |r| {
+        Ok(ProgDetail { id: r.get(0)?, start: r.get(1)?, stop: r.get(2)?, title: r.get(3)?, descr: r.get(4)? })
+    })
+    .optional()
+}
+
+pub fn now_title(c: &Connection, ch: &Channel, now: i64) -> rusqlite::Result<Option<Prog>> {
+    let Some(e) = &ch.epg else { return Ok(None) };
+    c.prepare_cached("SELECT id, start, stop, title FROM programmes WHERE source_id=? AND epg_id=? AND start<=? AND stop>? LIMIT 1")?
+        .query_row(params![ch.source_id, e, now, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .optional()
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct EpgRange {
+    pub from: i64,
+    pub to: i64,
+}
+
+pub fn epg_range(c: &Connection) -> rusqlite::Result<EpgRange> {
+    c.query_row("SELECT coalesce(min(start),0), coalesce(max(stop),0) FROM programmes", [], |r| {
+        Ok(EpgRange { from: r.get(0)?, to: r.get(1)? })
+    })
+}
+
+pub fn toggle_favourite(c: &Connection, source_id: i64, key: &str) -> rusqlite::Result<bool> {
+    let n = c.execute("DELETE FROM favourites WHERE source_id=? AND ext_key=?", params![source_id, key])?;
+    if n == 0 {
+        c.execute("INSERT INTO favourites(source_id, ext_key, added) VALUES(?,?,unixepoch('subsec')*1000)", params![source_id, key])?;
+    }
+    Ok(n == 0)
+}
+
+pub fn touch_recent(c: &Connection, source_id: i64, key: &str) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO recent(source_id, ext_key, at) VALUES(?,?,unixepoch('subsec')*1000) ON CONFLICT DO UPDATE SET at=excluded.at",
+        params![source_id, key],
+    )?;
+    c.execute("DELETE FROM recent WHERE rowid NOT IN (SELECT rowid FROM recent ORDER BY at DESC LIMIT 30)", [])?;
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Reminder {
+    pub source_id: i64,
+    pub key: String,
+    pub start: i64,
+    pub stop: i64,
+    pub title: String,
+}
+
+pub fn reminders(c: &Connection, now: i64) -> rusqlite::Result<Vec<Reminder>> {
+    c.execute("DELETE FROM reminders WHERE start <= ?", [now])?;
+    let mut st = c.prepare("SELECT source_id, ext_key, start, stop, title FROM reminders ORDER BY start")?;
+    let v = st
+        .query_map([], |r| Ok(Reminder { source_id: r.get(0)?, key: r.get(1)?, start: r.get(2)?, stop: r.get(3)?, title: r.get(4)? }))?
+        .collect();
+    v
+}
+
+pub fn toggle_reminder(c: &Connection, r: &Reminder) -> rusqlite::Result<bool> {
+    let n = c.execute("DELETE FROM reminders WHERE source_id=? AND ext_key=? AND start=?", params![r.source_id, r.key, r.start])?;
+    if n == 0 {
+        c.execute(
+            "INSERT INTO reminders(source_id, ext_key, start, stop, title) VALUES(?,?,?,?,?)",
+            params![r.source_id, r.key, r.start, r.stop, r.title],
+        )?;
+    }
+    Ok(n == 0)
+}
