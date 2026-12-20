@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [Unreleased]
 
 ### Added
+- Custom groups: right-click a group in the guide to rename, move (top/up/down/bottom), hide, or hide a whole
+  country; Settings › Groups lists countries, hidden groups and a reset. Preferences survive playlist refreshes.
 - Offline data: 9 more movie/series categories (~4,500 titles) and 10 more title details (e.g. Friends, District 31
   with 676 episodes), fetched with `research/fetch_more.py` (19 paced requests); a unit test parses every cached file.
 

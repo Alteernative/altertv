@@ -239,7 +239,7 @@ fn add_source(app: AppHandle, s: State<AppState>, src: NewSource) -> Res<i64> {
 fn delete_source(s: State<AppState>, id: i64) -> Res<()> {
     s.db.with(|c| {
         c.execute_batch("BEGIN")?;
-        for t in ["programmes", "channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress"] {
+        for t in ["programmes", "channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress", "group_prefs"] {
             c.execute(&format!("DELETE FROM {t} WHERE source_id=?"), [id])?;
         }
         c.execute("DELETE FROM sources WHERE id=?", [id])?;
@@ -293,6 +293,26 @@ fn refresh_source(app: AppHandle, s: State<AppState>, id: i64, epg: bool) -> Res
 #[tauri::command(async)]
 fn get_groups(s: State<AppState>, now: i64) -> Res<catalog::Groups> {
     s.db.with(|c| catalog::groups(c, now))
+}
+
+#[tauri::command(async)]
+fn set_groups_hidden(s: State<AppState>, source_id: i64, ext_ids: Vec<String>, hidden: bool) -> Res<usize> {
+    s.db.with(|c| catalog::set_groups_hidden(c, source_id, &ext_ids, hidden))
+}
+
+#[tauri::command(async)]
+fn rename_group(s: State<AppState>, source_id: i64, ext_id: String, name: Option<String>) -> Res<()> {
+    s.db.with(|c| catalog::rename_group(c, source_id, &ext_id, name.as_deref()))
+}
+
+#[tauri::command(async)]
+fn set_group_order(s: State<AppState>, source_id: i64, ext_ids: Vec<String>) -> Res<()> {
+    s.db.with(|c| catalog::set_group_order(c, source_id, &ext_ids))
+}
+
+#[tauri::command(async)]
+fn reset_groups(s: State<AppState>, source_id: i64) -> Res<usize> {
+    s.db.with(|c| catalog::reset_groups(c, source_id))
 }
 
 #[tauri::command(async)]
@@ -650,7 +670,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info, list_sources, add_source, delete_source, refresh_source,
-            get_groups, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
+            get_groups, set_groups_hidden, rename_group, set_group_order, reset_groups, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
             toggle_favourite, list_reminders, toggle_reminder, clear_reminders, get_setting, set_setting,
             play_channel, play_catchup, player_stop,
             vod_categories, vod_items, movie_info, series_info, play_vod, save_progress, set_watched,

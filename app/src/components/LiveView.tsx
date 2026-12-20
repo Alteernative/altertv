@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type GroupRef } from "../api";
-import { hasReminder, NO_PROG, openLive, openMenu, reminderMenu, selectGroup, selected, stopPlayback, windowRange } from "../actions";
+import { api, type Group, type GroupRef } from "../api";
+import { groupMenu, hasReminder, NO_PROG, openLive, openMenu, reminderMenu, renameGroup, selectGroup, selected, stopPlayback, windowRange } from "../actions";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
 import { requestScrollToSelection } from "../scroll";
@@ -180,6 +180,7 @@ function GroupsList() {
   const group = useStore(s => s.group);
   const zone = useStore(s => s.zone);
   const gfocus = useStore(s => s.gfocus);
+  const renaming = useStore(s => s.renaming);
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     if (zone === "groups") ref.current?.querySelector(".grp.kfocus")?.scrollIntoView({ block: "nearest" });
@@ -191,7 +192,27 @@ function GroupsList() {
     { dn: "Recently watched", ic: "history", count: groups.library.recent },
     { dn: "Reminders", ic: "bell", count: groups.library.reminders },
   ];
-  const button = (ref: GroupRef, i: number, label: React.ReactNode, name: string, count: number) => (
+  const shown = groups.groups.filter(g => !g.hidden);
+  const button = (ref: GroupRef, i: number, label: React.ReactNode, name: string, count: number, g?: Group) =>
+    g && renaming === g.id ? (
+      <div key={i} className="grp on renaming">
+        {label}
+        <input
+          className="grp-rename"
+          defaultValue={g.dn}
+          autoFocus
+          onFocus={e => e.currentTarget.select()}
+          aria-label={`Rename ${g.original}`}
+          onKeyDown={e => {
+            e.stopPropagation();
+            if (e.key === "Enter") renameGroup(g, e.currentTarget.value);
+            else if (e.key === "Escape") set({ renaming: null });
+          }}
+          onBlur={e => renaming === g.id && renameGroup(g, e.currentTarget.value)}
+        />
+        <span className="n">{count}</span>
+      </div>
+    ) : (
     <button
       key={i}
       className={cx("grp", sameGroup(ref, group) && "on", zone === "groups" && gfocus === i && "kfocus")}
@@ -199,7 +220,8 @@ function GroupsList() {
         set({ gfocus: i });
         selectGroup(ref);
       }}
-      onContextMenu={ref.kind === "reminders" ? e => openMenu(e, reminderMenu()) : undefined}
+      onContextMenu={ref.kind === "reminders" ? e => openMenu(e, reminderMenu()) : g ? e => openMenu(e, groupMenu(g)) : undefined}
+      title={g && g.dn !== g.original ? `${g.dn} (${g.original})` : undefined}
     >
       {label}
       <span className="nm">{name}</span>
@@ -212,7 +234,8 @@ function GroupsList() {
       {lib.map((l, i) => button(items[i], i, <Icon id={l.ic} sm />, l.dn, l.count))}
       <h3>Groups</h3>
       {groups.groups.length === 0 && <div style={{ padding: "8px 12px", color: "var(--tx3)" }}>No playlist yet. Add one in Settings.</div>}
-      {groups.groups.map((g, j) => button(items[j + 3], j + 3, <span className="flag">{g.cc || "··"}</span>, g.dn, g.count))}
+      {groups.groups.length > 0 && shown.length === 0 && <div style={{ padding: "8px 12px", color: "var(--tx3)" }}>All groups are hidden. Show them again in Settings › Groups.</div>}
+      {shown.map((g, j) => button(items[j + 3], j + 3, <span className="flag">{g.cc || "··"}</span>, g.dn, g.count, g))}
     </aside>
   );
 }

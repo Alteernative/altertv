@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type NewSource, type SourceInfo } from "../api";
-import { reloadCatalogue, setLook, toast } from "../actions";
+import { hideGroups, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
 import { set, useStore } from "../store";
 import { THEMES, type Density } from "../themes";
 import { cx, errText, fmt, fmtDay } from "../util";
@@ -120,6 +120,62 @@ function useSetting(key: string, def: string): [string, (v: string) => void] {
   return [v, (x: string) => { setV(x); api.setSetting(key, x).catch(e => toast(errText(e))); }];
 }
 
+function GroupsManager() {
+  const groups = useStore(s => s.groups);
+  const sources = useStore(s => s.sources);
+  if (!groups?.groups.length) return null;
+  return (
+    <>
+      {sources.map(src => {
+        const gs = groups.groups.filter(g => g.sourceId === src.id);
+        if (!gs.length) return null;
+        const byCc = new Map<string, typeof gs>();
+        for (const g of gs) byCc.set(g.cc, [...(byCc.get(g.cc) ?? []), g]);
+        const hidden = gs.filter(g => g.hidden);
+        return (
+          <div className="card groups-mgr" key={src.id}>
+            <div className="opt">
+              <div>
+                {src.name}
+                <small>{gs.length - hidden.length} of {gs.length} groups shown · right-click a group in the guide to rename, move or hide it</small>
+              </div>
+              <button className="btn sm" onClick={() => resetGroups(src.id)}>
+                <Icon id="refresh" sm /> Reset order, names and visibility
+              </button>
+            </div>
+            <div className="gm-sec">Countries <small>click to hide or show every group of a country</small></div>
+            <div className="gm-chips">
+              {[...byCc.entries()].map(([cc, list]) => {
+                const vis = list.filter(g => !g.hidden).length;
+                return (
+                  <button key={cc || "-"} className={cx("chip", vis > 0 && "on", vis > 0 && vis < list.length && "part")} onClick={() => hideGroups(list, vis > 0)}>
+                    {cc || "··"} <small>{vis}/{list.length}</small>
+                  </button>
+                );
+              })}
+            </div>
+            {hidden.length > 0 && (
+              <>
+                <div className="gm-sec">
+                  Hidden groups <small>{hidden.length}</small>
+                  <button className="btn sm" onClick={() => hideGroups(hidden, false)}>Show all</button>
+                </div>
+                <div className="gm-chips">
+                  {hidden.map(g => (
+                    <button key={g.id} className="chip" title="Show this group again" onClick={() => hideGroups([g], false)}>
+                      <span className="flag">{g.cc || "··"}</span> {g.dn} <Icon id="plus" sm />
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 export function Settings() {
   const sources = useStore(s => s.sources);
   const theme = useStore(s => s.theme);
@@ -154,6 +210,8 @@ export function Settings() {
             {info.playerError ? ` · player error: ${info.playerError}` : ""}
           </div>
         )}
+        <h3>Groups</h3>
+        <GroupsManager />
         <h3>Appearance</h3>
         <div className="card">
           <div className="opt">

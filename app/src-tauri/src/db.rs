@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS vod_info(source_id INTEGER NOT NULL, kind TEXT NOT NU
 CREATE TABLE IF NOT EXISTS progress(source_id INTEGER NOT NULL, kind TEXT NOT NULL, ext_id INTEGER NOT NULL,
   pos REAL NOT NULL, dur REAL NOT NULL, updated INTEGER NOT NULL, watched INTEGER NOT NULL DEFAULT 0,
   title TEXT NOT NULL, poster TEXT, parent INTEGER, ext TEXT, PRIMARY KEY(source_id, kind, ext_id));
+CREATE TABLE IF NOT EXISTS group_prefs(source_id INTEGER NOT NULL, ext_id TEXT NOT NULL,
+  hidden INTEGER NOT NULL DEFAULT 0, pos INTEGER, name TEXT, PRIMARY KEY(source_id, ext_id));
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS channels_fts USING fts5(nn, tokenize='trigram remove_diacritics 1',
   content='channels', content_rowid='id');

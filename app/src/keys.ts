@@ -41,7 +41,7 @@ export function groupItems(): GroupRef[] {
     { kind: "favourites" },
     { kind: "recent" },
     { kind: "reminders" },
-    ...(g?.groups ?? []).map(x => ({ kind: "group" as const, id: x.id })),
+    ...(g?.groups ?? []).filter(x => !x.hidden).map(x => ({ kind: "group" as const, id: x.id })),
   ];
 }
 

@@ -105,6 +105,8 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S39 | `src/actions.ts` | Volume capped at 100 % (no mpv boost up to 130 %) and applied globally, not per channel | Simple, predictable | Optional boost setting |
 | S40 | `run-real-streams.cmd` | Real-stream launcher still reads the catalogue from the cached research files (`IPTV_DEV_DATA`) | Avoid re-downloading 250 MB of guide on a trial account | Normal first-run import once a permanent account exists |
 | S41 | `src-tauri/tauri.conf.json` | Installer is unsigned (SmartScreen warns on first run) and has no auto-update | No certificate yet | Code-signing certificate, Tauri updater |
+| S42 | `src-tauri/src/catalog.rs` | Group preferences are keyed by the provider's category id (`ext_id`); if a provider renumbers categories, names and order go back to default | Stable across refreshes for Xtream, which is the normal case | Match by name as a fallback |
+| S43 | `src/actions.ts` | Moving a group rewrites the order of the whole source (one request, no animation) | Simple, correct | Fine up to a few thousand groups |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)
