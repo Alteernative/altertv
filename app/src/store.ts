@@ -17,6 +17,13 @@ export interface PlayerUI {
   ui: boolean;
 }
 
+export interface MenuItem {
+  label: string;
+  run: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+}
+
 export interface State {
   view: View;
   theme: ThemeId;
@@ -46,6 +53,7 @@ export interface State {
   stats: PlayerStats | null;
   now: number;
   themePop: boolean;
+  menu: { x: number; y: number; items: MenuItem[] } | null;
 }
 
 let state: State = {
@@ -77,6 +85,7 @@ let state: State = {
   stats: null,
   now: nowS(),
   themePop: false,
+  menu: null,
 };
 
 applyLook(state.theme, state.density);

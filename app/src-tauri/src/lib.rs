@@ -292,6 +292,12 @@ fn list_reminders(s: State<AppState>, now: i64) -> Res<Vec<Reminder>> {
 }
 
 #[tauri::command(async)]
+fn clear_reminders(s: State<AppState>, source_id: Option<i64>, key: Option<String>) -> Res<usize> {
+    let ch = source_id.zip(key);
+    s.db.with(|c| catalog::clear_reminders(c, ch.as_ref().map(|(id, k)| (*id, k.as_str()))))
+}
+
+#[tauri::command(async)]
 fn toggle_reminder(s: State<AppState>, reminder: Reminder) -> Res<bool> {
     s.db.with(|c| catalog::toggle_reminder(c, &reminder))
 }
@@ -438,7 +444,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info, list_sources, add_source, delete_source, refresh_source,
             get_groups, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
-            toggle_favourite, list_reminders, toggle_reminder, get_setting, set_setting,
+            toggle_favourite, list_reminders, toggle_reminder, clear_reminders, get_setting, set_setting,
             play_channel, play_catchup, player_stop, player_command, player_set, player_get,
             video_rect, set_fullscreen
         ])

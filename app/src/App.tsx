@@ -70,6 +70,31 @@ function Hints() {
   );
 }
 
+function ContextMenu() {
+  const menu = useStore(s => s.menu);
+  if (!menu) return null;
+  const x = Math.min(menu.x, window.innerWidth - 280);
+  const y = Math.min(menu.y, window.innerHeight - 16 - menu.items.length * 38);
+  return (
+    <div className="ctx" style={{ left: x, top: y }} role="menu" onMouseDown={e => e.stopPropagation()}>
+      {menu.items.map(it => (
+        <button
+          key={it.label}
+          role="menuitem"
+          className={cx(it.danger && "danger")}
+          disabled={it.disabled}
+          onClick={() => {
+            set({ menu: null });
+            it.run();
+          }}
+        >
+          {it.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function Toast() {
   const t = useStore(s => s.toast);
   return <div className={cx("toast", t && "on")} role="status" aria-live="polite">{t?.text}</div>;
@@ -83,13 +108,20 @@ export default function App() {
     const kd = (e: KeyboardEvent) => onKeyDown(e);
     const click = (e: MouseEvent) => {
       const t = e.target as HTMLElement;
+      if (!t.closest(".ctx")) set({ menu: null });
       if (!t.closest(".theme-pop") && !t.closest(".theme-btn")) set({ themePop: false });
+    };
+    const ctx = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (!t.closest("input, textarea")) e.preventDefault();
     };
     window.addEventListener("keydown", kd);
     window.addEventListener("mousedown", click);
+    window.addEventListener("contextmenu", ctx);
     return () => {
       window.removeEventListener("keydown", kd);
       window.removeEventListener("mousedown", click);
+      window.removeEventListener("contextmenu", ctx);
     };
   }, []);
   return (
@@ -102,6 +134,7 @@ export default function App() {
       </div>
       <Player />
       <Search />
+      <ContextMenu />
       <Toast />
       <Hints />
     </>

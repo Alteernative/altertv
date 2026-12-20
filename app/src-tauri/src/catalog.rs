@@ -244,6 +244,13 @@ pub fn reminders(c: &Connection, now: i64) -> rusqlite::Result<Vec<Reminder>> {
     v
 }
 
+pub fn clear_reminders(c: &Connection, channel: Option<(i64, &str)>) -> rusqlite::Result<usize> {
+    match channel {
+        Some((sid, key)) => c.execute("DELETE FROM reminders WHERE source_id=? AND ext_key=?", params![sid, key]),
+        None => c.execute("DELETE FROM reminders", []),
+    }
+}
+
 pub fn toggle_reminder(c: &Connection, r: &Reminder) -> rusqlite::Result<bool> {
     let n = c.execute("DELETE FROM reminders WHERE source_id=? AND ext_key=? AND start=?", params![r.source_id, r.key, r.start])?;
     if n == 0 {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Channel, Prog } from "../api";
 import { activate } from "../keys";
-import { hasReminder, NO_PROG, rowProgs, selected, tune, windowRange } from "../actions";
+import { hasReminder, NO_PROG, openMenu, reminderMenu, rowProgs, selected, tune, windowRange } from "../actions";
 import { catchupOk, ensureEpg } from "../epg";
 import { get, set, useStore } from "../store";
 import { takeScrollRequest } from "../scroll";
@@ -152,6 +152,7 @@ function Row(props: {
           set({ row: r, progId: null, ft: get().now, zone: "grid" });
           tune(c);
         }}
+        onContextMenu={e => openMenu(e, reminderMenu(c))}
       >
         <span className="num">{c.num}</span>
         <Logo c={c} />
@@ -198,15 +199,19 @@ function Block({ c, p, r, sel, now, X }: { c: Channel; p: Prog; r: number; sel: 
   const onClick = () => {
     set({ row: r, progId: p[0], ft: Math.max(p[1], get().now - 1) + (p[1] < get().now ? 0 : 1), zone: "grid" });
   };
+  const onMenu = (e: React.MouseEvent) => {
+    onClick();
+    openMenu(e, reminderMenu(c, none ? undefined : p));
+  };
   const onDouble = () => {
     onClick();
     activate();
   };
   if (w < 46) {
-    return <div className={cx("pg", cls, "tiny", sel && "sel", remind && "remind")} title={`${p[3]} · ${fmt(p[1])}`} style={style} onClick={onClick} onDoubleClick={onDouble} />;
+    return <div className={cx("pg", cls, "tiny", sel && "sel", remind && "remind")} title={`${p[3]} · ${fmt(p[1])}`} style={style} onClick={onClick} onDoubleClick={onDouble} onContextMenu={onMenu} />;
   }
   return (
-    <div className={cx("pg", cls, sel && "sel")} style={style} onClick={onClick} onDoubleClick={onDouble}>
+    <div className={cx("pg", cls, sel && "sel")} style={style} onClick={onClick} onDoubleClick={onDouble} onContextMenu={onMenu}>
       <div className="t">
         {!none && catchupOk(c, p, now) && <Icon id="catchup" sm />}
         {remind && (

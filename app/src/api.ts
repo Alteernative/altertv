@@ -158,6 +158,8 @@ export const api = {
   search: (q: string, cc: string, now: number) => invoke<SearchResults>("search", { q, cc, now }),
   toggleFavourite: (sourceId: number, key: string) => invoke<boolean>("toggle_favourite", { sourceId, key }),
   reminders: (now: number) => invoke<Reminder[]>("list_reminders", { now }),
+  clearReminders: (channel?: { sourceId: number; key: string }) =>
+    invoke<number>("clear_reminders", { sourceId: channel?.sourceId ?? null, key: channel?.key ?? null }),
   toggleReminder: (reminder: Reminder) => invoke<boolean>("toggle_reminder", { reminder }),
   getSetting: (key: string) => invoke<string | null>("get_setting", { key }),
   setSetting: (key: string, value: string) => invoke<void>("set_setting", { key, value }),

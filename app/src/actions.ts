@@ -1,6 +1,6 @@
 import { api, on, type Channel, type GroupRef, type Prog } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
-import { get, sameGroup, set, type PlayerUI, type View } from "./store";
+import { get, sameGroup, set, type MenuItem, type PlayerUI, type View } from "./store";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
 import { errText, fmt, nowS } from "./util";
 
@@ -179,6 +179,29 @@ export async function toggleReminder(c: Channel, p: Prog) {
   const added = await api.toggleReminder(r);
   toast(`${added ? "Reminder set" : "Reminder removed"}: ${p[3]} · ${fmt(p[1])}`);
   await refreshLibrary();
+}
+
+export async function clearReminders(c?: Channel) {
+  const n = await api.clearReminders(c ? { sourceId: c.sourceId, key: c.key } : undefined);
+  toast(n ? `Cleared ${n} reminder${n === 1 ? "" : "s"}${c ? ` on ${c.dn}` : ""}` : "No reminders to clear");
+  await refreshLibrary();
+}
+
+export function openMenu(e: { clientX: number; clientY: number; preventDefault: () => void; stopPropagation: () => void }, items: MenuItem[]) {
+  e.preventDefault();
+  e.stopPropagation();
+  set({ menu: { x: e.clientX, y: e.clientY, items } });
+}
+
+export function reminderMenu(c?: Channel, p?: Prog): MenuItem[] {
+  const s = get();
+  const total = s.reminders.length;
+  const onChannel = c ? s.reminders.filter(r => r.sourceId === c.sourceId && r.key === c.key).length : 0;
+  const items: MenuItem[] = [];
+  if (c && p && hasReminder(c, p)) items.push({ label: "Remove this reminder", run: () => toggleReminder(c, p) });
+  if (c) items.push({ label: `Clear reminders on ${c.dn} (${onChannel})`, run: () => clearReminders(c), disabled: !onChannel });
+  items.push({ label: `Clear all reminders (${total})`, run: () => clearReminders(), danger: true, disabled: !total });
+  return items;
 }
 
 export const hasReminder = (c: Channel, p: Prog) =>

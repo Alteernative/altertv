@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type GroupRef } from "../api";
-import { hasReminder, NO_PROG, openLive, selectGroup, selected, windowRange } from "../actions";
+import { hasReminder, NO_PROG, openLive, openMenu, reminderMenu, selectGroup, selected, windowRange } from "../actions";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
 import { requestScrollToSelection } from "../scroll";
@@ -192,6 +192,7 @@ function GroupsList() {
         set({ gfocus: i });
         selectGroup(ref);
       }}
+      onContextMenu={ref.kind === "reminders" ? e => openMenu(e, reminderMenu()) : undefined}
     >
       {label}
       <span className="nm">{name}</span>

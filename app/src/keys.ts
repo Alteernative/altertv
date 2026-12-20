@@ -214,6 +214,10 @@ function gridKey(e: KeyboardEvent) {
 
 export function onKeyDown(e: KeyboardEvent) {
   const s = get();
+  if (s.menu) {
+    if (e.key === "Escape") set({ menu: null });
+    return;
+  }
   if (s.search) return;
   if (s.player) return playerKey(e);
   const tag = (e.target as HTMLElement)?.tagName;
