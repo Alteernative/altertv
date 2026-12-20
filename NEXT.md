@@ -16,7 +16,8 @@ Local stream server on a private port so its log is readable: `python poc-mpv/me
 Kill processes only by exact PID.
 
 ## Waiting on the user
-1. Real-provider check before the trial expires (`exp_date` in `research/auth.json`): close IPTV Smarters first,
+1. DONE 18:12: real-provider check passed (live, catchup, movie + seek; active_cons 0 after each). Results in app/README.md.
+   Original plan: Real-provider check before the trial expires (`exp_date` in `research/auth.json`): close IPTV Smarters first,
    then `active_cons`=0 → one live channel ~10 s → 0 → one catchup → 0 → (optional) one movie: play ~10 s,
    one ±30 s seek, close → `active_cons`=0 (seeks open new Range connections; this is where it would fail).
    Only with an explicit yes.

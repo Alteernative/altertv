@@ -95,11 +95,21 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S38 | `src-tauri/src/lib.rs` | Movie detail falls back to the list row (no tech info, cast, backdrop) when `get_vod_info` fails or is not cached; Play still works | Offline data has one movie info | Keep |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
+## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)
+
+One stream at a time, `active_cons` checked before and ~6 s after each stop, ≥ 5 s between provider requests:
+
+| Step | Result | `active_cons` after |
+|---|---|---|
+| Baseline | — | 0 |
+| Live M6 (TS) 12 s | H.264 1920×1080, d3d11va | 0 |
+| Catchup M6, programme 14:35–15:10, offset 300 s | `time-pos` 301.5 s of 2096.7 s; frame shows the expected M6 sitcom (UTC formatting S7 holds) | 0 |
+| Movie 1386014 (MKV) 12 s + one 30 s seek | duration 6817.8 s, position 10.8 → 51.1 s after seek | 0 |
+
 ## Not tested yet
 
-Real provider streams (deliberately), display scaling ≠ 100 %, second monitor, M3U from HTTP, HLS live format, HDR
-output on an HDR display, reminders firing, real provider movie/series URLs (`/movie/…`, `/series/…`; only the local
-`vod.mkv` stand-in was played), provider responses with `info: []` or list-shaped `episodes` (unit-tested only). VOD connection pattern on the
+Display scaling ≠ 100 %, second monitor, M3U from HTTP, HLS live format, HDR
+output on an HDR display, reminders firing, real provider episode URLs (`/series/…`), provider responses with `info: []` or list-shaped `episodes` (unit-tested only). VOD connection pattern on the
 provider: opening an MKV made 3 back-to-back edge connections locally (header, cues at the end, back to the start) and
 each seek adds one, all reusing the tokenised URL after the 302; never overlapping locally, but whether the token
-survives reuse and whether `active_cons` drops fast enough between Range requests on a 1-connection account is unknown.
+survives reuse was confirmed for one movie open + one seek on the provider (above); many rapid seeks are untested.
