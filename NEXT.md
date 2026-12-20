@@ -1,0 +1,25 @@
+# Where we left off (2026-12-20 ~18:10)
+
+## State
+- `app/` committed (`git log`). Release exe: `app/src-tauri/target/release/iptv.exe`.
+- Test offline: double-click `app/run-offline.cmd` (cached data + local live.ts / vod.mkv, no provider traffic).
+- Shortcuts: `app/README.md` → "Shortcuts taken" (S1–S36). Code stays comment-free.
+- Phase 2 started: Movies & Series done (categories, lists on demand, detail pages, resume/watched, continue
+  watching, next-episode prompt, VOD in search). Offline data covers category 8175 (movies), 8709 (series),
+  movie 1386014 and series 33150 only; other categories show "not in the offline data".
+
+## Testing without touching the user's mouse/keyboard
+Launch a separate instance with its own WebView2 folder and DevTools port, then drive it over CDP:
+  WEBVIEW2_USER_DATA_FOLDER=app/dev-data/wv2 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9223 ... iptv.exe
+  node app/dev-data/cdp.mjs "key:m" sleep:1500 "eval:..." "shot:shots/x.jpg"
+Local stream server on a private port so its log is readable: `python poc-mpv/media/server.py 8766`.
+Kill processes only by exact PID.
+
+## Waiting on the user
+1. Real-provider check before the trial expires (`exp_date` in `research/auth.json`): close IPTV Smarters first,
+   then `active_cons`=0 → one live channel ~10 s → 0 → one catchup → 0 → (optional) one movie ~10 s → 0.
+   Only with an explicit yes.
+2. Next phase 2 items: custom groups, EPG matching, parental PIN, VOD favourites, trailer button.
+
+## Small cleanups queued
+- Lint warnings (S24), logo/poster cache (S12/S33), credentials via Windows Credential Manager (S5).

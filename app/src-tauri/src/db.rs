@@ -2,7 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-const SCHEMA: &str = "
+pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sources(
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL,
   username TEXT, password TEXT, epg_url TEXT, info TEXT,
@@ -29,6 +29,22 @@ CREATE TABLE IF NOT EXISTS recent(source_id INTEGER NOT NULL, ext_key TEXT NOT N
   PRIMARY KEY(source_id, ext_key));
 CREATE TABLE IF NOT EXISTS reminders(source_id INTEGER NOT NULL, ext_key TEXT NOT NULL, start INTEGER NOT NULL,
   stop INTEGER NOT NULL, title TEXT NOT NULL, PRIMARY KEY(source_id, ext_key, start));
+CREATE TABLE IF NOT EXISTS vod_categories(
+  id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, kind TEXT NOT NULL, ext_id INTEGER NOT NULL,
+  name TEXT NOT NULL, dn TEXT NOT NULL, cc TEXT NOT NULL, sort INTEGER NOT NULL,
+  fetched INTEGER, items INTEGER, UNIQUE(source_id, kind, ext_id));
+CREATE TABLE IF NOT EXISTS vod(
+  id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, kind TEXT NOT NULL, ext_id INTEGER NOT NULL,
+  cat INTEGER NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, year INTEGER, quality TEXT NOT NULL,
+  cc TEXT NOT NULL, poster TEXT, rating REAL, added INTEGER, ext TEXT, genre TEXT, plot TEXT, nn TEXT NOT NULL,
+  sort INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_vod_cat ON vod(source_id, kind, cat, sort);
+CREATE INDEX IF NOT EXISTS ix_vod_ext ON vod(source_id, kind, ext_id);
+CREATE TABLE IF NOT EXISTS vod_info(source_id INTEGER NOT NULL, kind TEXT NOT NULL, ext_id INTEGER NOT NULL,
+  fetched INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY(source_id, kind, ext_id));
+CREATE TABLE IF NOT EXISTS progress(source_id INTEGER NOT NULL, kind TEXT NOT NULL, ext_id INTEGER NOT NULL,
+  pos REAL NOT NULL, dur REAL NOT NULL, updated INTEGER NOT NULL, watched INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL, poster TEXT, parent INTEGER, ext TEXT, PRIMARY KEY(source_id, kind, ext_id));
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS channels_fts USING fts5(nn, tokenize='trigram remove_diacritics 1',
   content='channels', content_rowid='id');

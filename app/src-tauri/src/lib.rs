@@ -5,6 +5,7 @@ mod names;
 mod player;
 mod search;
 mod urls;
+mod vod;
 #[cfg(test)]
 mod cached_import_test;
 
@@ -24,6 +25,7 @@ const USER_AGENT: &str = "TiviMate/4.7.0";
 struct DevConfig {
     data_dir: Option<PathBuf>,
     stream_override: Option<String>,
+    vod_override: Option<String>,
     allow_network: bool,
 }
 
@@ -33,6 +35,7 @@ impl DevConfig {
         DevConfig {
             data_dir: p("IPTV_DEV_DATA").map(PathBuf::from),
             stream_override: p("IPTV_DEV_STREAM"),
+            vod_override: p("IPTV_DEV_VOD_STREAM"),
             allow_network: !cfg!(debug_assertions) || p("IPTV_ALLOW_NETWORK").as_deref() == Some("1"),
         }
     }
@@ -43,20 +46,31 @@ struct AppState {
     player: OnceLock<Arc<Player>>,
     dev: DevConfig,
     importing: Mutex<HashSet<i64>>,
+    http: OnceLock<Arc<HttpFetch>>,
+    vod_fetch: Mutex<()>,
 }
 
 impl AppState {
-    fn fetcher(&self) -> Result<Box<dyn Fetch>, String> {
+    fn fetcher(&self) -> Result<Arc<dyn Fetch>, String> {
         if let Some(d) = &self.dev.data_dir {
-            return Ok(Box::new(FileFetch { dir: d.clone() }));
+            return Ok(Arc::new(FileFetch { dir: d.clone() }));
         }
         if !self.dev.allow_network {
             return Err("network access is disabled in dev builds (set IPTV_DEV_DATA, or IPTV_ALLOW_NETWORK=1)".into());
         }
-        Ok(Box::new(HttpFetch::new(USER_AGENT)))
+        Ok(self.http.get_or_init(|| Arc::new(HttpFetch::new(USER_AGENT))).clone())
     }
 
     fn playable(&self, url: String) -> Result<String, String> {
+        self.playable_as(url, false)
+    }
+
+    fn playable_as(&self, url: String, vod: bool) -> Result<String, String> {
+        if vod {
+            if let Some(o) = &self.dev.vod_override {
+                return Ok(o.clone());
+            }
+        }
         if let Some(o) = &self.dev.stream_override {
             return Ok(o.clone());
         }
@@ -194,7 +208,7 @@ fn add_source(app: AppHandle, s: State<AppState>, src: NewSource) -> Res<i64> {
 fn delete_source(s: State<AppState>, id: i64) -> Res<()> {
     s.db.with(|c| {
         c.execute_batch("BEGIN")?;
-        for t in ["programmes", "channels", "groups", "favourites", "recent", "reminders"] {
+        for t in ["programmes", "channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress"] {
             c.execute(&format!("DELETE FROM {t} WHERE source_id=?"), [id])?;
         }
         c.execute("DELETE FROM sources WHERE id=?", [id])?;
@@ -350,6 +364,145 @@ fn play_catchup(s: State<AppState>, id: i64, start: i64, stop: i64, offset: Opti
 }
 
 #[tauri::command(async)]
+fn vod_categories(s: State<AppState>, kind: String) -> Res<Vec<vod::Category>> {
+    let k = vod::Kind::parse(&kind)?;
+    let have = s.db.with(|c| vod::categories(c, k))?;
+    if !have.is_empty() {
+        return Ok(have);
+    }
+    let _g = s.vod_fetch.lock().map_err(|_| "lock")?;
+    let ids: Vec<i64> = s.db.with(|c| {
+        let mut st = c.prepare("SELECT id FROM sources WHERE kind='xtream' ORDER BY id")?;
+        let v = st.query_map([], |r| r.get(0))?.collect();
+        v
+    })?;
+    for id in ids {
+        if !s.db.with(|c| vod::categories(c, k))?.iter().any(|x| x.source_id == id) {
+            let src = source_addr(&s, id)?;
+            let cats = s.fetcher().and_then(|f| vod::fetch_categories(f.as_ref(), &src.addr, k)).map_err(|e| split_offline(e).0)?;
+            s.db.with(|c| vod::write_categories(c, id, k, &cats))?;
+        }
+    }
+    s.db.with(|c| vod::categories(c, k))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VodItems {
+    items: Vec<vod::Item>,
+    fetched: Option<i64>,
+    error: Option<String>,
+    offline: bool,
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+fn split_offline(e: String) -> (String, bool) {
+    match e.strip_prefix(import::fetch::OFFLINE) {
+        Some(rest) => (rest.to_string(), true),
+        None => (e, false),
+    }
+}
+
+#[tauri::command(async)]
+fn vod_items(s: State<AppState>, source_id: i64, kind: String, cat: i64, sort: String, refresh: bool) -> Res<VodItems> {
+    let k = vod::Kind::parse(&kind)?;
+    let stale = |f: Option<i64>| refresh || f.is_none_or(|t| now() - t > vod::ITEMS_TTL);
+    let mut error = None;
+    let mut offline = false;
+    if stale(s.db.with(|c| vod::category_fetched(c, source_id, k, cat))?) {
+        let _g = s.vod_fetch.lock().map_err(|_| "lock")?;
+        if stale(s.db.with(|c| vod::category_fetched(c, source_id, k, cat))?) {
+            let src = source_addr(&s, source_id)?;
+            match s.fetcher().and_then(|f| vod::fetch_items(f.as_ref(), &src.addr, k, cat)) {
+                Ok(items) => {
+                    let mut c = db::open(&s.db.path).map_err(|e| e.to_string())?;
+                    vod::write_items(&mut c, source_id, k, cat, &items).map_err(|e| e.to_string())?;
+                }
+                Err(e) => (error, offline) = { let (m, o) = split_offline(e); (Some(m), o) },
+            }
+        }
+    }
+    let fetched = s.db.with(|c| vod::category_fetched(c, source_id, k, cat))?;
+    let items = s.db.with(|c| vod::items(c, source_id, k, cat, &sort))?;
+    Ok(VodItems { items, fetched, error, offline })
+}
+
+fn info_json(s: &AppState, source_id: i64, k: vod::Kind, id: i64, refresh: bool) -> Res<serde_json::Value> {
+    let cached = s.db.with(|c| vod::cached_info(c, source_id, k, id))?;
+    let fresh = |x: &Option<(i64, String)>| !refresh && x.as_ref().is_some_and(|(t, _)| now() - t <= vod::INFO_TTL);
+    if fresh(&cached) {
+        return serde_json::from_str(&cached.unwrap_or_default().1).map_err(|e| e.to_string());
+    }
+    let _g = s.vod_fetch.lock().map_err(|_| "lock")?;
+    let src = source_addr(s, source_id)?;
+    match s.fetcher().and_then(|f| vod::fetch_info(f.as_ref(), &src.addr, k, id)) {
+        Ok(v) => {
+            s.db.with(|c| vod::store_info(c, source_id, k, id, &v))?;
+            Ok(v)
+        }
+        Err(e) => match cached {
+            Some((_, j)) => serde_json::from_str(&j).map_err(|e| e.to_string()),
+            None => Err(e),
+        },
+    }
+}
+
+#[tauri::command(async)]
+fn movie_info(s: State<AppState>, source_id: i64, id: i64, refresh: bool) -> Res<vod::MovieDetail> {
+    let v = info_json(&s, source_id, vod::Kind::Movie, id, refresh)?;
+    let mut d = vod::movie_detail(source_id, id, &v);
+    s.db.with(|c| vod::attach_movie_resume(c, &mut d))?;
+    Ok(d)
+}
+
+#[tauri::command(async)]
+fn series_info(s: State<AppState>, source_id: i64, id: i64, refresh: bool) -> Res<vod::SeriesDetail> {
+    let v = info_json(&s, source_id, vod::Kind::Series, id, refresh)?;
+    let mut d = vod::series_detail(source_id, id, &v);
+    s.db.with(|c| vod::attach_episode_resume(c, &mut d))?;
+    Ok(d)
+}
+
+#[tauri::command(async)]
+fn play_vod(s: State<AppState>, source_id: i64, kind: String, id: i64, ext: String, start: Option<f64>) -> Res<()> {
+    let src = source_addr(&s, source_id)?;
+    if src.kind != "xtream" {
+        return Err("movies and series need an Xtream Codes source".into());
+    }
+    let url = match kind.as_str() {
+        "movie" => urls::xtream_movie(&src.addr, id, &ext),
+        "episode" => urls::xtream_episode(&src.addr, id, &ext),
+        k => return Err(format!("unknown kind {k}")),
+    };
+    let url = s.playable_as(url, true)?;
+    s.player()?.load(&url, start.filter(|t| *t > 1.0))
+}
+
+#[tauri::command(async)]
+fn save_progress(s: State<AppState>, p: vod::ProgressIn) -> Res<()> {
+    s.db.with(|c| vod::save_progress(c, &p))
+}
+
+#[tauri::command(async)]
+fn set_watched(s: State<AppState>, source_id: i64, kind: String, id: i64, watched: bool) -> Res<()> {
+    s.db.with(|c| vod::set_watched(c, source_id, &kind, id, watched))
+}
+
+#[tauri::command(async)]
+fn continue_watching(s: State<AppState>, kind: String) -> Res<Vec<vod::Continue>> {
+    let kinds: &[&str] = if kind == "series" { &["episode"] } else { &["movie"] };
+    s.db.with(|c| vod::continue_watching(c, kinds, 24))
+}
+
+#[tauri::command(async)]
+fn search_vod(s: State<AppState>, q: String) -> Res<Vec<vod::Item>> {
+    s.db.with(|c| vod::search(c, &q, 40))
+}
+
+#[tauri::command(async)]
 fn player_stop(s: State<AppState>) -> Res<()> {
     s.player()?.stop()
 }
@@ -424,7 +577,14 @@ pub fn run() {
             if !dev.allow_network {
                 println!("[app] network disabled (dev build)");
             }
-            let state = AppState { db, player: OnceLock::new(), dev, importing: Mutex::new(HashSet::new()) };
+            let state = AppState {
+                db,
+                player: OnceLock::new(),
+                dev,
+                importing: Mutex::new(HashSet::new()),
+                http: OnceLock::new(),
+                vod_fetch: Mutex::new(()),
+            };
             let win = app.get_webview_window("main").ok_or("main window missing")?;
             let parent = win.hwnd()?.0 as isize;
             let dll = std::env::current_exe()?.with_file_name("libmpv-2.dll");
@@ -445,7 +605,9 @@ pub fn run() {
             app_info, list_sources, add_source, delete_source, refresh_source,
             get_groups, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
             toggle_favourite, list_reminders, toggle_reminder, clear_reminders, get_setting, set_setting,
-            play_channel, play_catchup, player_stop, player_command, player_set, player_get,
+            play_channel, play_catchup, player_stop,
+            vod_categories, vod_items, movie_info, series_info, play_vod, save_progress, set_watched,
+            continue_watching, search_vod, player_command, player_set, player_get,
             video_rect, set_fullscreen
         ])
         .build(tauri::generate_context!())

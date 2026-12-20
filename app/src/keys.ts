@@ -8,6 +8,7 @@ import { catchupOk } from "./epg";
 import { get, sameGroup, set } from "./store";
 import { THEMES } from "./themes";
 import { errText, mins } from "./util";
+import { closeDetail, playNext } from "./vod";
 
 export type Status =
   | { k: "live"; pct: number; left: number }
@@ -74,7 +75,7 @@ function playerKey(e: KeyboardEvent) {
   const P = s.player!;
   pokePlayerUI();
   const list = P.mode === "live" ? s.channels : [];
-  const cur = list.findIndex(c => c.id === P.channel.id);
+  const cur = list.findIndex(c => c.id === P.channel?.id);
   if (P.list) {
     e.preventDefault();
     if (e.key === "ArrowDown") patchPlayer({ lf: Math.min(list.length - 1, P.lf + 1) });
@@ -85,6 +86,13 @@ function playerKey(e: KeyboardEvent) {
       patchPlayer({ list: false });
       if (list[P.lf]) zapTo(list[P.lf]);
     } else if (["Escape", "ArrowRight", "ArrowLeft", "Backspace"].includes(e.key)) patchPlayer({ list: false });
+    return;
+  }
+  if (P.ended) {
+    if (e.key === "Enter" && P.vod?.next) {
+      e.preventDefault();
+      playNext();
+    } else if (e.key === "Escape" || e.key === "Backspace") closePlayer();
     return;
   }
   if (/^\d$/.test(e.key) && P.mode === "live") {
@@ -116,7 +124,10 @@ function playerKey(e: KeyboardEvent) {
       break;
     case "ArrowLeft":
       if (P.mode === "live" && list.length) patchPlayer({ list: true, lf: Math.max(0, cur) });
-      else api.command("seek", "-30").catch(() => undefined);
+      else api.command("seek", P.vod ? "-10" : "-30").catch(() => undefined);
+      break;
+    case "n": case "N":
+      if (P.vod?.next) playNext();
       break;
     case "ArrowRight":
       if (P.mode !== "live") api.command("seek", "30").catch(() => undefined);
@@ -125,7 +136,8 @@ function playerKey(e: KeyboardEvent) {
       if (P.mode !== "live") api.command("cycle", "pause").catch(() => undefined);
       break;
     case "Backspace":
-      if (s.prevPlaying && P.mode === "live") zapTo(s.prevPlaying);
+      if (P.vod) closePlayer();
+      else if (s.prevPlaying && P.mode === "live") zapTo(s.prevPlaying);
       break;
     case "m": case "M": case "ContextMenu":
       patchPlayer({ menu: !P.menu });
@@ -212,6 +224,99 @@ function gridKey(e: KeyboardEvent) {
   }
 }
 
+function focusables(sel: string) {
+  return [...document.querySelectorAll<HTMLElement>(sel)].filter(el => el.offsetParent !== null);
+}
+
+function columns(items: HTMLElement[]) {
+  if (items.length < 2) return 1;
+  const top = items[0].getBoundingClientRect().top;
+  const n = items.findIndex(el => el.getBoundingClientRect().top > top + 4);
+  return n < 0 ? items.length : n;
+}
+
+function moveIn(items: HTMLElement[], i: number, step: number) {
+  const n = Math.max(0, Math.min(items.length - 1, i + step));
+  items[n]?.focus();
+  items[n]?.scrollIntoView({ block: "nearest" });
+  return n !== i;
+}
+
+function detailKey(e: KeyboardEvent) {
+  const k = e.key;
+  if (k === "Escape" || k === "Backspace") {
+    e.preventDefault();
+    closeDetail();
+    document.querySelector<HTMLElement>(".poster:focus, .poster")?.focus({ preventScroll: true });
+    return;
+  }
+  if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(k)) return;
+  e.preventDefault();
+  const items = focusables(".detail .btns .btn, .detail .seasons .chip, .detail .ep");
+  const i = items.indexOf(document.activeElement as HTMLElement);
+  if (i < 0) return items[0]?.focus();
+  const cur = items[i];
+  const sameRow = (a: HTMLElement) => a.parentElement === cur.parentElement && !a.classList.contains("ep");
+  if (k === "ArrowRight" || k === "ArrowLeft") {
+    if (!cur.classList.contains("ep")) {
+      const row = items.filter(sameRow);
+      moveIn(row, row.indexOf(cur), k === "ArrowRight" ? 1 : -1);
+      if (cur.parentElement?.classList.contains("seasons")) (document.activeElement as HTMLElement)?.click();
+    }
+    return;
+  }
+  const down = k === "ArrowDown";
+  let j = i;
+  do j += down ? 1 : -1;
+  while (j >= 0 && j < items.length && !cur.classList.contains("ep") && items[j].parentElement === cur.parentElement);
+  if (j >= 0 && j < items.length) {
+    const target = items[j].parentElement?.classList.contains("seasons") ? items.find(x => x.classList.contains("chip") && x.classList.contains("on")) ?? items[j] : items[j];
+    target.focus();
+    target.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function vodKey(e: KeyboardEvent) {
+  const k = e.key;
+  if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(k)) return;
+  e.preventDefault();
+  const active = document.activeElement as HTMLElement | null;
+  const cats = focusables(".vod-cats .grp");
+  const ci = cats.indexOf(active!);
+  if (ci >= 0) {
+    if (k === "ArrowDown" || k === "ArrowUp") moveIn(cats, ci, k === "ArrowDown" ? 1 : -1);
+    else if (k === "ArrowRight") {
+      if (!active!.classList.contains("on")) active!.click();
+      else focusables(".vod-grid [data-vod]")[0]?.focus();
+    }
+    return;
+  }
+  const cont = focusables(".vod-grid .cwc");
+  const posters = focusables(".vod-grid .poster");
+  const ki = cont.indexOf(active!);
+  const pi = posters.indexOf(active!);
+  if (ki >= 0) {
+    if (k === "ArrowRight") moveIn(cont, ki, 1);
+    else if (k === "ArrowLeft") (ki === 0 ? cats.find(x => x.classList.contains("on")) : cont[ki - 1])?.focus();
+    else if (k === "ArrowDown") posters[0]?.focus();
+    return;
+  }
+  if (pi >= 0) {
+    const cols = columns(posters);
+    if (k === "ArrowRight") moveIn(posters, pi, 1);
+    else if (k === "ArrowLeft") {
+      if (pi % cols === 0) cats.find(x => x.classList.contains("on"))?.focus();
+      else moveIn(posters, pi, -1);
+    } else if (k === "ArrowDown") moveIn(posters, pi, cols);
+    else if (k === "ArrowUp") {
+      if (pi < cols) (cont[0] ?? posters[0])?.focus();
+      else moveIn(posters, pi, -cols);
+    }
+    return;
+  }
+  (posters[0] ?? cont[0] ?? cats.find(x => x.classList.contains("on")) ?? cats[0])?.focus();
+}
+
 export function onKeyDown(e: KeyboardEvent) {
   const s = get();
   if (s.menu) {
@@ -223,6 +328,11 @@ export function onKeyDown(e: KeyboardEvent) {
   const tag = (e.target as HTMLElement)?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   const k = e.key;
+  if (s.detail) {
+    if (k === "/" || k === "Escape" || k === "Backspace" || k.startsWith("Arrow")) {
+      if (k !== "/") return detailKey(e);
+    } else if (!"lgms,tT".includes(k) || e.ctrlKey || e.altKey) return;
+  }
   if (k === "/" || (k.toLowerCase() === "k" && e.ctrlKey)) {
     e.preventDefault();
     set({ search: true });
@@ -241,7 +351,7 @@ export function onKeyDown(e: KeyboardEvent) {
     return;
   }
   if (!e.ctrlKey && !e.altKey) {
-    const views: Record<string, "live" | "guide" | "settings"> = { l: "live", g: "guide", ",": "settings" };
+    const views: Record<string, "live" | "guide" | "movies" | "series" | "settings"> = { l: "live", g: "guide", m: "movies", s: "series", ",": "settings" };
     const v = views[k.toLowerCase()];
     if (v) {
       if (v !== s.view) setView(v);
@@ -249,4 +359,5 @@ export function onKeyDown(e: KeyboardEvent) {
     }
   }
   if (s.view === "live" || s.view === "guide") gridKey(e);
+  else if (s.view === "movies" || s.view === "series") vodKey(e);
 }

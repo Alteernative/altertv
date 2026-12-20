@@ -279,6 +279,15 @@ pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch:
         "m3u" => import_m3u(&mut c, &s, fetch, p)?,
         k => return Err(format!("unknown source kind {k}")),
     };
+    if s.kind == "xtream" {
+        for kind in [crate::vod::Kind::Movie, crate::vod::Kind::Series] {
+            p(Progress { source_id, stage: "vod", done: 0, message: format!("Downloading {} categories", kind.as_str()) });
+            match crate::vod::fetch_categories(fetch, &s.addr, kind) {
+                Ok(cats) => crate::vod::write_categories(&c, s.id, kind, &cats).map_err(|e| e.to_string())?,
+                Err(e) => p(Progress { source_id, stage: "vod", done: 0, message: format!("{} categories unavailable: {e}", kind.as_str()) }),
+            }
+        }
+    }
     let (programmes, skipped_programmes) = if with_epg { import_epg(&mut c, &s, fetch, p)? } else { (0, 0) };
     c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").map_err(|e| e.to_string())?;
     let sum = Summary { groups, channels, programmes, skipped_programmes, seconds: t0.elapsed().as_secs_f64() };

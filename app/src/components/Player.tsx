@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
 import { api, type PlayerStats, type Track } from "../api";
 import { closePlayer, patchPlayer, toast, zapTo } from "../actions";
+import { playNext } from "../vod";
 import { nextAfter, progAt } from "../epg";
 import { pokePlayerUI } from "../keys";
-import { useStore } from "../store";
+import { useStore, type PlayerUI } from "../store";
 import { cx, errText, fmt, hms } from "../util";
 import { Icon, Logo } from "./Icon";
 
@@ -14,7 +15,7 @@ const CODEC: Record<string, string> = {
 const LANG: Record<string, string> = { fra: "Français", fre: "Français", fr: "Français", eng: "English", en: "English", ger: "Deutsch", deu: "Deutsch", spa: "Español", ita: "Italiano", ara: "العربية" };
 const chTxt = (n?: number) => (n ? ({ 1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1" } as Record<number, string>)[n] ?? `${n} ch` : "");
 const num = (v: unknown) => (v == null || v === "" ? NaN : Number(v));
-const codecName = (c?: string) => (c ? CODEC[c] ?? c.toUpperCase() : "");
+export const codecName = (c?: string) => (c ? CODEC[c] ?? c.toUpperCase() : "");
 const trackLabel = (t: Track) =>
   [t.title || (t.lang ? LANG[t.lang] ?? t.lang : `Track ${t.id}`), codecName(t.codec), t.type === "audio" ? chTxt(t["demux-channel-count"]) : ""]
     .filter(Boolean)
@@ -156,6 +157,101 @@ function Menu({ st }: { st: PlayerStats | null }) {
   );
 }
 
+function seekTo(e: React.MouseEvent<HTMLDivElement>, total: number) {
+  e.stopPropagation();
+  if (!total) return;
+  const b = e.currentTarget.getBoundingClientRect();
+  const f = Math.max(0, Math.min(1, (e.clientX - b.left) / b.width));
+  api.command("seek", String(Math.floor(f * total)), "absolute").catch(() => undefined);
+}
+
+function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
+  const v = P.vod!;
+  const dur = num(st?.props.duration) || 0;
+  const pos = P.ended ? dur : num(st?.props["time-pos"]) || 0;
+  const pct = dur ? pos / dur : P.ended ? 1 : 0;
+  const paused = st?.props.pause === "yes";
+  return (
+    <div className="bar vod-bar" onClick={e => e.stopPropagation()}>
+      {v.poster ? <img className="thumb" src={v.poster} alt="" onError={e => e.currentTarget.remove()} /> : <span className="thumb" />}
+      <div style={{ minWidth: 0 }}>
+        <div className="chn">
+          <span className="badge q">{v.kind === "movie" ? "Movie" : "Episode"}</span>
+          <span>{v.sub}</span>
+        </div>
+        <h2>{v.title}</h2>
+        <div className="tm">
+          <span>{hms(pos)}</span>
+          <div className="track seekable" onClick={e => seekTo(e, dur)}>
+            <i style={{ width: `${(Math.max(0, Math.min(1, pct)) * 100).toFixed(2)}%` }} />
+            <span className="knob" style={{ left: `${(Math.max(0, Math.min(1, pct)) * 100).toFixed(2)}%` }} />
+          </div>
+          <span>{dur ? `-${hms(dur - pos)}` : ""}</span>
+        </div>
+        {v.next && (
+          <div className="nx">
+            Next <b>{`S${v.next.season} E${v.next.num} · ${v.next.title}`}</b>
+          </div>
+        )}
+      </div>
+      <div className="ctrls">
+        <button className="icon-btn" onClick={() => api.command("seek", "-10").catch(() => undefined)} aria-label="Back 10 seconds">
+          <span className="skip">-10</span>
+        </button>
+        <button className="icon-btn" onClick={() => api.command("cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
+          <Icon id={paused ? "play" : "pause"} />
+        </button>
+        <button className="icon-btn" onClick={() => api.command("seek", "30").catch(() => undefined)} aria-label="Forward 30 seconds">
+          <span className="skip">+30</span>
+        </button>
+        {v.next && (
+          <button className="icon-btn" onClick={() => playNext()} aria-label="Next episode" title="Next episode (N)">
+            <Icon id="next" />
+          </button>
+        )}
+        <button className="icon-btn" onClick={() => patchPlayer({ menu: !P.menu })} aria-label="Audio and subtitles">
+          <Icon id="cc" />
+        </button>
+        <button className="icon-btn" onClick={() => closePlayer()} aria-label="Close player">
+          <Icon id="x" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Ended({ P }: { P: PlayerUI }) {
+  const v = P.vod!;
+  return (
+    <div className="ended" onClick={e => e.stopPropagation()}>
+      {v.next ? (
+        <>
+          <small>Up next</small>
+          <b>{`S${v.next.season} E${v.next.num} · ${v.next.title}`}</b>
+          <div className="btns">
+            <button className="btn pri" autoFocus onClick={() => playNext()}>
+              <Icon id="play" sm /> Play next <kbd>Enter</kbd>
+            </button>
+            <button className="btn" onClick={() => closePlayer()}>
+              Close <kbd>Esc</kbd>
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <small>Finished</small>
+          <b>{v.title}</b>
+          <div className="btns">
+            <button className="btn" autoFocus onClick={() => closePlayer()}>
+              Close <kbd>Esc</kbd>
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function Player() {
   const P = useStore(s => s.player);
   const st = useStore(s => s.stats);
@@ -174,12 +270,12 @@ export function Player() {
   if (!P) return null;
   const c = P.channel;
   const list = P.mode === "live" ? channels : [];
-  const p = P.mode === "catchup" ? P.prog ?? undefined : progAt(c, now);
+  const p = !c ? undefined : P.mode === "catchup" ? P.prog ?? undefined : progAt(c, now);
   const pos = num(st?.props["time-pos"]);
   const dur = num(st?.props.duration);
-  let pct = 0, l = "", r = "";
+  let pct = 0, l = "", r = "", total = 0;
   if (P.mode === "catchup" && p) {
-    const total = dur || p[2] - p[1];
+    total = dur || p[2] - p[1];
     pct = pos && total ? pos / total : 0;
     l = fmt(p[1] + (pos || 0));
     r = fmt(p[2]);
@@ -188,12 +284,12 @@ export function Player() {
     l = fmt(p[1]);
     r = fmt(p[2]);
   }
-  const nx = p ? nextAfter(c, p[2]) : undefined;
+  const nx = c && p ? nextAfter(c, p[2]) : undefined;
   const bs = badges(st);
   const paused = st?.props.pause === "yes";
   return (
     <div
-      className={cx("player", P.ui && "ui", P.list && "list-open")}
+      className={cx("player", (P.ui || P.ended) && "ui", P.list && "list-open")}
       onMouseMove={pokePlayerUI}
       onContextMenu={e => {
         e.preventDefault();
@@ -204,8 +300,9 @@ export function Player() {
       }}
       onDoubleClick={() => closePlayer()}
     >
-      {playState === "opening" && <div className="state">Opening stream…</div>}
+      {playState === "opening" && <div className="state">{P.vod ? "Opening…" : "Opening stream…"}</div>}
       {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
+      {P.ended && P.vod && <Ended P={P} />}
       <div className="ui-layer">
         <div className="topbar">
           {bs.map(b => (
@@ -217,57 +314,61 @@ export function Player() {
             i
           </button>
         </div>
-        <div className="bar" onClick={e => e.stopPropagation()}>
-          <Logo c={c} />
-          <div style={{ minWidth: 0 }}>
-            <div className="chn">
-              <span className="num">{c.num}</span>
-              <span>{c.dn}</span>
-              {P.mode === "catchup" ? (
-                <span className="badge catch">
-                  <Icon id="catchup" sm /> Catchup
-                </span>
-              ) : (
-                <span className="badge live">Live</span>
+        {P.vod ? (
+          <VodBar P={P} st={st} />
+        ) : c ? (
+          <div className="bar" onClick={e => e.stopPropagation()}>
+            <Logo c={c} />
+            <div style={{ minWidth: 0 }}>
+              <div className="chn">
+                <span className="num">{c.num}</span>
+                <span>{c.dn}</span>
+                {P.mode === "catchup" ? (
+                  <span className="badge catch">
+                    <Icon id="catchup" sm /> Catchup
+                  </span>
+                ) : (
+                  <span className="badge live">Live</span>
+                )}
+              </div>
+              <h2>{p ? p[3] : "No programme information"}</h2>
+              <div className="tm">
+                <span>{l}</span>
+                <div className={cx("track", P.mode === "catchup" && "seekable")} onClick={P.mode === "catchup" ? e => seekTo(e, total) : undefined}>
+                  <i style={{ width: `${Math.max(0, Math.min(100, pct * 100)).toFixed(1)}%` }} />
+                  {P.mode !== "live" && <span className="knob" style={{ left: `${(pct * 100).toFixed(1)}%` }} />}
+                </div>
+                <span>{r}</span>
+              </div>
+              {nx && (
+                <div className="nx">
+                  Next <b>{nx[3]}</b> · {fmt(nx[1])}
+                </div>
               )}
             </div>
-            <h2>{p ? p[3] : "No programme information"}</h2>
-            <div className="tm">
-              <span>{l}</span>
-              <div className="track">
-                <i style={{ width: `${Math.max(0, Math.min(100, pct * 100)).toFixed(1)}%` }} />
-                {P.mode !== "live" && <span className="knob" style={{ left: `${(pct * 100).toFixed(1)}%` }} />}
-              </div>
-              <span>{r}</span>
+            <div className="ctrls">
+              {P.mode !== "live" && (
+                <button className="icon-btn" onClick={() => api.command("cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
+                  <Icon id={paused ? "play" : "pause"} />
+                </button>
+              )}
+              {list.length > 0 && (
+                <button className="icon-btn" onClick={() => patchPlayer({ list: !P.list, lf: Math.max(0, list.findIndex(x => x.id === c.id)) })} aria-label="Channels">
+                  <Icon id="list" />
+                </button>
+              )}
+              <button className="icon-btn" onClick={() => patchPlayer({ menu: !P.menu })} aria-label="Audio and subtitles">
+                <Icon id="cc" />
+              </button>
+              <button className="icon-btn" onClick={() => closePlayer()} aria-label="Exit full screen">
+                <Icon id="x" />
+              </button>
             </div>
-            {nx && (
-              <div className="nx">
-                Next <b>{nx[3]}</b> · {fmt(nx[1])}
-              </div>
-            )}
           </div>
-          <div className="ctrls">
-            {P.mode !== "live" && (
-              <button className="icon-btn" onClick={() => api.command("cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
-                <Icon id={paused ? "play" : "pause"} />
-              </button>
-            )}
-            {list.length > 0 && (
-              <button className="icon-btn" onClick={() => patchPlayer({ list: !P.list, lf: Math.max(0, list.findIndex(x => x.id === c.id)) })} aria-label="Channels">
-                <Icon id="list" />
-              </button>
-            )}
-            <button className="icon-btn" onClick={() => patchPlayer({ menu: !P.menu })} aria-label="Audio and subtitles">
-              <Icon id="cc" />
-            </button>
-            <button className="icon-btn" onClick={() => closePlayer()} aria-label="Exit full screen">
-              <Icon id="x" />
-            </button>
-          </div>
-        </div>
+        ) : null}
       </div>
       {P.zap && <div className="zap">{P.zap}</div>}
-      {list.length > 0 && (
+      {list.length > 0 && c && (
         <div className={cx("clist", P.list && "open")} onClick={e => e.stopPropagation()}>
           <header>
             <Icon id="list" /> Channels<small>{list.length} channels</small>
@@ -300,4 +401,3 @@ export function Player() {
     </div>
   );
 }
-

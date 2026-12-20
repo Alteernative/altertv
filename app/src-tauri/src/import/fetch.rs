@@ -10,7 +10,15 @@ pub enum Resource {
     LiveStreams,
     Xmltv,
     Playlist,
+    VodCategories,
+    SeriesCategories,
+    VodStreams(i64),
+    SeriesList(i64),
+    VodInfo(i64),
+    SeriesInfo(i64),
 }
+
+pub const OFFLINE: &str = "offline:";
 
 pub struct SourceAddr {
     pub url: String,
@@ -30,13 +38,35 @@ pub struct FileFetch {
 impl Fetch for FileFetch {
     fn open(&self, _src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, String> {
         let name = match what {
-            Resource::Account => "auth.json",
-            Resource::LiveCategories => "get_live_categories.json",
-            Resource::LiveStreams => "get_live_streams.json",
-            Resource::Xmltv => "xmltv.xml",
-            Resource::Playlist => "playlist.m3u",
+            Resource::Account => "auth.json".to_string(),
+            Resource::LiveCategories => "get_live_categories.json".into(),
+            Resource::LiveStreams => "get_live_streams.json".into(),
+            Resource::Xmltv => "xmltv.xml".into(),
+            Resource::Playlist => "playlist.m3u".into(),
+            Resource::VodCategories => "get_vod_categories.json".into(),
+            Resource::SeriesCategories => "get_series_categories.json".into(),
+            Resource::VodStreams(c) => format!("vod_streams_{c}.json"),
+            Resource::SeriesList(c) => format!("series_{c}.json"),
+            Resource::VodInfo(i) => format!("vod_info_{i}.json"),
+            Resource::SeriesInfo(i) => format!("series_info_{i}.json"),
         };
-        let p = self.dir.join(name);
+        let mut p = self.dir.join(&name);
+        if !p.exists() {
+            let legacy = match what {
+                Resource::VodStreams(8175) => Some("vod_streams_cat.json"),
+                Resource::SeriesList(8709) => Some("series_cat.json"),
+                Resource::VodInfo(1386014) => Some("vod_info.json"),
+                Resource::SeriesInfo(33150) => Some("series_info.json"),
+                _ => None,
+            };
+            match legacy {
+                Some(l) => p = self.dir.join(l),
+                None if matches!(what, Resource::VodStreams(_) | Resource::SeriesList(_) | Resource::VodInfo(_) | Resource::SeriesInfo(_)) => {
+                    return Err(format!("{OFFLINE}{name} is not in the offline data"));
+                }
+                None => {}
+            }
+        }
         let f = std::fs::File::open(&p).map_err(|e| format!("{}: {e}", p.display()))?;
         Ok(Box::new(std::io::BufReader::with_capacity(1 << 20, f)))
     }
@@ -84,6 +114,12 @@ impl HttpFetch {
                 .clone()
                 .unwrap_or_else(|| format!("{base}/xmltv.php?username={}&password={}", src.username, src.password)),
             Resource::Playlist => src.url.clone(),
+            Resource::VodCategories => api("get_vod_categories"),
+            Resource::SeriesCategories => api("get_series_categories"),
+            Resource::VodStreams(c) => api(&format!("get_vod_streams&category_id={c}")),
+            Resource::SeriesList(c) => api(&format!("get_series&category_id={c}")),
+            Resource::VodInfo(i) => api(&format!("get_vod_info&vod_id={i}")),
+            Resource::SeriesInfo(i) => api(&format!("get_series_info&series_id={i}")),
         }
     }
 }

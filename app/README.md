@@ -2,8 +2,16 @@
 
 Tauri 2 · React 19 + TypeScript · Rust · SQLite (FTS5) · libmpv.
 
-Phase 1 scope: playlists (Xtream Codes, M3U) → live TV with preview, EPG grid, TV guide, search, favourites,
-recently watched, reminders, catchup, full-screen player, 4 themes. Movies and series are phase 2.
+Phase 1: playlists (Xtream Codes, M3U) → live TV with preview, EPG grid, TV guide, search, favourites,
+recently watched, reminders, catchup, full-screen player, 4 themes.
+
+Phase 2 (in progress): movies and series (Xtream) — categories, per-category lists, detail pages with provider tech
+info, resume / watched state, continue watching, next-episode prompt, search over saved lists.
+
+Provider traffic for movies and series is on demand only: category names at refresh (2 requests), one list request
+when a category is opened (cached 12 h, Refresh button forces it), one info request when a detail page opens
+(cached 24 h). Nothing is fetched while scrolling, hovering or moving the keyboard focus through categories; all
+requests share one 4 s pacing gate and run one at a time.
 
 ## Run (development, no provider traffic)
 
@@ -16,6 +24,7 @@ python ../poc-mpv/media/server.py   # local stand-in stream on :8765
 |---|---|
 | `IPTV_DEV_DATA` | Every import reads the cached responses in that folder (`../research`) instead of the network |
 | `IPTV_DEV_STREAM` | Every playback URL (live and catchup) is replaced by this URL |
+| `IPTV_DEV_VOD_STREAM` | Movie and episode URLs are replaced by this URL (`run-offline.cmd` uses the local `vod.mkv`) |
 | `IPTV_DB` | Database path (dev: `dev-data/iptv.db`) |
 | `IPTV_ALLOW_NETWORK=1` | Debug builds refuse provider HTTP and provider streams unless this is set |
 
@@ -28,8 +37,9 @@ Tests: `cd src-tauri && cargo test --lib` (unit) and `cargo test --lib -- --igno
 
 - `src-tauri/src/player/` — libmpv binding (`mpv.rs`), player with the single-connection guard (`mod.rs`), mpv window z-order (`window.rs`)
 - `src-tauri/src/import/` — `fetch.rs` (cached files / HTTP with 4 s pacing), `xmltv.rs` (streaming), `m3u.rs` (streaming), `mod.rs` (Xtream / M3U / EPG import)
+- `src-tauri/src/vod.rs` — movie/series categories, lists, info parsing (`movie_detail`, `series_detail`), progress
 - `src-tauri/src/db.rs` schema, `catalog.rs` queries, `search.rs` sectioned search, `urls.rs` stream URLs, `names.rs` name cleanup
-- `src/` — React UI; `store.ts` global state, `actions.ts`, `keys.ts` keyboard, `epg.ts` guide cache, `video.ts` video placement
+- `src/` — React UI; `store.ts` global state, `actions.ts`, `vod.ts` movies/series actions, `keys.ts` keyboard, `epg.ts` guide cache, `video.ts` video placement
 - `src/styles/` — ported mockup CSS (`base.css`, `themes.css`) + `app.css` (video hole, app-only rules)
 
 ## Measured (dev profile, cached data)
@@ -37,6 +47,8 @@ Tests: `cd src-tauri && cargo test --lib` (unit) and `cargo test --lib -- --igno
 - Import: 21,911 channels + 797,233 programmes + FTS indexes in ~16 s; database ~500 MB
 - Search: 1–17 ms typical, fuzzy fallback ~45 ms
 - Rapid zapping: the local test server never saw more than 1 open stream connection
+- Movies/series (offline data + local `vod.mkv`): play, ±seek over HTTP Range, resume, end-of-episode prompt, live → movie
+  → episode → live switching: 16 stream connections, never more than 1 open
 
 ## Shortcuts taken (must be replaced or hardened)
 
@@ -51,7 +63,7 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S5 | `db.rs` | Provider credentials stored in plain text in SQLite | Simplest | Windows Credential Manager (DPAPI) |
 | S6 | `lib.rs` | `IPTV_DEV_DATA` / `IPTV_DEV_STREAM` apply to *all* sources and *all* playback | Offline development without touching the provider | Fine for dev; never set in release |
 | S7 | `urls.rs` | Catchup time is formatted in UTC | Provider timezone is UTC (Africa/Dakar) | Convert with `server_info.timezone` |
-| S8 | `import/mod.rs` | M3U: no catchup; VOD entries skipped by URL pattern (`/movie/`, `/series/`) | Phase 1 is live only | Parse `catchup*` attributes; import VOD in phase 2 |
+| S8 | `import/mod.rs` | M3U: no catchup; VOD entries skipped by URL pattern (`/movie/`, `/series/`); movies/series need Xtream | Phase 1 is live only | Parse `catchup*` attributes; import M3U VOD into the `vod` table |
 | S9 | `import/mod.rs` | Each refresh deletes and reinserts the source's rows and rebuilds the *whole* FTS index | Simple and fast enough (~16 s) | Diff by `ext_key`, incremental FTS |
 | S10 | `search.rs` | Channel candidates capped at 2000, programme scan at 400 per section (UI shows "400+") | Bounded latency | Paging when a section is expanded |
 | S11 | `search.rs` | Fuzzy fallback loads all channels and runs Levenshtein each time | Only runs when nothing matched | Cache normalised names in memory |
@@ -66,13 +78,23 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S20 | `src/components/EpgGrid.tsx` | Hook dependency lint warnings left (deps bucketed by hour on purpose) | Avoids refetch on every scroll pixel | Move fetching into a small scheduler |
 | S22 | `src/actions.ts` | No automatic reconnect: a dropped stream shows "Stream ended" | Single-connection account; a naive retry loop could flood | Reconnect with backoff (≥ 5 s, capped attempts), only after `end-file` |
 | S23 | `import/mod.rs` | M3U channel identity = `tvg-id` + name (favourites survive password changes, but renamed channels lose them) | URL contained credentials | Fuzzy re-match on refresh |
-| S24 | `src/components/*` | `useStore(s => s.x)` calls used only to force re-renders; several hook/purity lint warnings (13 total) | Fast port of the mockup | Derive selection in the store; clean up lint |
+| S24 | `src/components/*` | `useStore(s => s.x)` calls used only to force re-renders; several hook/purity lint warnings (11 total) | Fast port of the mockup | Derive selection in the store; clean up lint |
 | S25 | `src/components/Icon.tsx` | Logo images bypass the dev network guard (WebView loads them directly) | Logos come from a logo CDN, not the stream server | Route through the logo cache (S12) |
 | S26 | `lib.rs` | DB writes during an import wait on SQLite's busy timeout (up to 30 s), off the UI thread but slow | One writer at a time in SQLite | Queue writes or shorten the import transaction |
 | S27 | `src/actions.ts` | Up/Down zapping in the player waits 500 ms after the last key before opening the stream | Avoid one provider connection per key press | Keep; tune the delay |
+| S28 | `src-tauri/src/import/fetch.rs` | Offline data: four cached files are mapped by fixed id (`vod_streams_cat.json` = category 8175, etc.); anything else returns `offline:` | Research cache used one file per resource | Name new cached files `vod_streams_{cat}.json`, `series_info_{id}.json` |
+| S29 | `src-tauri/src/vod.rs` | Movie/series search is a `LIKE` scan over lists already saved (opened categories only) | Never download the full 128k-movie list | FTS5 table over `vod`, optional full-list sync with user consent |
+| S30 | `src-tauri/src/vod.rs` | List TTL 12 h, info TTL 24 h, fixed | Bounded provider traffic | Per-source setting |
+| S31 | `src-tauri/src/vod.rs` | Watched at ≥ 90 %; a replay stopped under 30 s keeps the watched mark, later progress replaces it | Matches common players | Setting |
+| S32 | `src/components/VodView.tsx` | Poster grid renders 120 at a time, more on scroll (not windowed) | Largest cached category is 865 | Window like the EPG grid if categories reach many thousands |
+| S33 | `src/components/VodView.tsx` | Posters, backdrops and stills load straight from TMDB URLs given by the provider | Same as logos (S12) | Image cache |
+| S34 | `src/vod.ts` | Progress saved every 10 s from the 1 Hz stats feed and on close; a crash loses up to 10 s | Uses existing stats | Save on `end-file` from Rust |
+| S35 | `src/vod.ts` | Next episode only from the series page that started playback; Continue watching opens the detail page rather than playing directly | Avoid extra info requests | Keep |
+| S36 | — | No trailer playback, no VOD favourites, no "recently added" across categories | Scope | Phase 2 follow-ups |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Not tested yet
 
 Real provider streams (deliberately), display scaling ≠ 100 %, second monitor, M3U from HTTP, HLS live format, HDR
-output on an HDR display, reminders firing.
+output on an HDR display, reminders firing, real provider movie/series URLs (`/movie/…`, `/series/…`; only the local
+`vod.mkv` stand-in was played), provider responses with `info: []` or list-shaped `episodes` (unit-tested only).

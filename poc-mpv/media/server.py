@@ -69,5 +69,7 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print("serving on http://127.0.0.1:8765", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", 8765), H).serve_forever()
+    import sys
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+    print(f"serving on http://127.0.0.1:{port}", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()

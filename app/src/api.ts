@@ -140,6 +140,147 @@ export interface PlayerStats {
   };
 }
 
+export type VodKind = "movie" | "series";
+
+export interface VodCategory {
+  sourceId: number;
+  id: number;
+  name: string;
+  dn: string;
+  cc: string;
+  items: number | null;
+  fetched: number | null;
+}
+
+export interface VodItem {
+  sourceId: number;
+  kind: VodKind;
+  id: number;
+  title: string;
+  year: number | null;
+  quality: string;
+  cc: string;
+  poster: string | null;
+  rating: number | null;
+  added: number | null;
+  ext: string | null;
+  genre: string | null;
+  progress: number | null;
+  watched: boolean;
+}
+
+export interface VodItems {
+  items: VodItem[];
+  fetched: number | null;
+  error: string | null;
+  offline: boolean;
+}
+
+export interface Tech {
+  vcodec?: string;
+  profile?: string;
+  width?: number;
+  height?: number;
+  hdr?: string;
+  stereo?: string;
+  acodec?: string;
+  channels?: string;
+  alang?: string;
+  kbps?: number;
+}
+
+export interface Resume {
+  pos: number;
+  dur: number;
+  watched: boolean;
+}
+
+export interface MovieDetail {
+  sourceId: number;
+  id: number;
+  title: string;
+  year: number | null;
+  quality: string;
+  cc: string;
+  poster: string | null;
+  backdrop: string | null;
+  plot: string | null;
+  genre: string | null;
+  cast: string | null;
+  director: string | null;
+  country: string | null;
+  rating: number | null;
+  duration: number | null;
+  trailer: string | null;
+  ext: string;
+  tech: Tech | null;
+  resume: Resume | null;
+}
+
+export interface Episode {
+  id: number;
+  season: number;
+  num: number;
+  title: string;
+  plot: string | null;
+  duration: number | null;
+  still: string | null;
+  aired: string | null;
+  ext: string;
+  tech: Tech | null;
+  resume: Resume | null;
+}
+
+export interface Season {
+  num: number;
+  name: string;
+  cover: string | null;
+  episodes: Episode[];
+}
+
+export interface SeriesDetail {
+  sourceId: number;
+  id: number;
+  title: string;
+  year: number | null;
+  quality: string;
+  cc: string;
+  poster: string | null;
+  backdrop: string | null;
+  plot: string | null;
+  genre: string | null;
+  cast: string | null;
+  director: string | null;
+  rating: number | null;
+  trailer: string | null;
+  seasons: Season[];
+}
+
+export interface ContinueItem {
+  sourceId: number;
+  kind: "movie" | "episode";
+  id: number;
+  title: string;
+  poster: string | null;
+  parent: number | null;
+  ext: string | null;
+  pos: number;
+  dur: number;
+  updated: number;
+}
+
+export interface ProgressIn {
+  sourceId: number;
+  kind: "movie" | "episode";
+  id: number;
+  pos: number;
+  dur: number;
+  title: string;
+  poster: string | null;
+  parent: number | null;
+  ext: string | null;
+}
+
 export const epgKey = (c: { sourceId: number; epg: string | null }) => `${c.sourceId}|${c.epg}`;
 
 export const api = {
@@ -166,6 +307,18 @@ export const api = {
   playChannel: (id: number) => invoke<void>("play_channel", { id }),
   playCatchup: (id: number, start: number, stop: number, offset?: number) =>
     invoke<void>("play_catchup", { id, start, stop, offset }),
+  vodCategories: (kind: VodKind) => invoke<VodCategory[]>("vod_categories", { kind }),
+  vodItems: (sourceId: number, kind: VodKind, cat: number, sort: string, refresh: boolean) =>
+    invoke<VodItems>("vod_items", { sourceId, kind, cat, sort, refresh }),
+  movieInfo: (sourceId: number, id: number, refresh = false) => invoke<MovieDetail>("movie_info", { sourceId, id, refresh }),
+  seriesInfo: (sourceId: number, id: number, refresh = false) => invoke<SeriesDetail>("series_info", { sourceId, id, refresh }),
+  playVod: (sourceId: number, kind: "movie" | "episode", id: number, ext: string, start?: number) =>
+    invoke<void>("play_vod", { sourceId, kind, id, ext, start: start ?? null }),
+  saveProgress: (p: ProgressIn) => invoke<void>("save_progress", { p }),
+  setWatched: (sourceId: number, kind: "movie" | "episode", id: number, watched: boolean) =>
+    invoke<void>("set_watched", { sourceId, kind, id, watched }),
+  continueWatching: (kind: VodKind) => invoke<ContinueItem[]>("continue_watching", { kind }),
+  searchVod: (q: string) => invoke<VodItem[]>("search_vod", { q }),
   stop: () => invoke<void>("player_stop"),
   command: (...args: string[]) => invoke<void>("player_command", { args }),
   set: (name: string, value: string) => invoke<void>("player_set", { name, value }),

@@ -3,6 +3,7 @@ import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
 import { get, sameGroup, set, type MenuItem, type PlayerUI, type View } from "./store";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
 import { errText, fmt, nowS } from "./util";
+import { afterVodClose, beforeVodClose, onVodEnded, onVodStats, openVodView } from "./vod";
 
 export const NO_PROG = -1;
 const END_EOF = 0;
@@ -92,7 +93,11 @@ export async function reloadCatalogue() {
 }
 
 export function setView(view: View) {
-  set({ view, zone: "grid" });
+  if (view === "movies" || view === "series") {
+    openVodView(view === "movies" ? "movie" : "series");
+    return;
+  }
+  set({ view, zone: "grid", detail: null });
 }
 
 export function setLook(theme: ThemeId, density: Density) {
@@ -129,7 +134,7 @@ export async function stopPlayback() {
 }
 
 const freshPlayer = (mode: PlayerUI["mode"], channel: Channel, prog: Prog | null): PlayerUI => ({
-  mode, channel, prog, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true,
+  mode, channel, vod: null, ended: false, prog, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true,
 });
 
 export async function openLive(c: Channel) {
@@ -153,10 +158,12 @@ export async function openCatchup(c: Channel, p: Prog) {
 
 export async function closePlayer() {
   const p = get().player;
+  if (p?.vod) await beforeVodClose();
   set({ player: null });
   document.body.classList.remove("player-open");
   await api.setFullscreen(false).catch(() => undefined);
-  if (p?.mode === "catchup") await stopPlayback();
+  if (p && p.mode !== "live") await stopPlayback();
+  if (p?.vod) await afterVodClose();
 }
 
 export function patchPlayer(patch: Partial<PlayerUI>) {
@@ -214,7 +221,7 @@ export function zapSoon(c: Channel) {
   const s = get();
   const r = s.channels.findIndex(x => x.id === c.id);
   if (r >= 0) set({ row: r, progId: null, ft: s.now });
-  if (s.player) set({ player: { ...s.player, mode: "live", channel: c, prog: null } });
+  if (s.player) set({ player: { ...s.player, mode: "live", channel: c, prog: null, vod: null, ended: false } });
   clearTimeout(zapTimer);
   zapTimer = window.setTimeout(() => tune(c), ZAP_SETTLE_MS);
 }
@@ -224,7 +231,7 @@ export async function zapTo(c: Channel) {
   const s = get();
   const r = s.channels.findIndex(x => x.id === c.id);
   if (r >= 0) set({ row: r, progId: null, ft: s.now });
-  if (s.player) set({ player: { ...s.player, mode: "live", channel: c, prog: null } });
+  if (s.player) set({ player: { ...s.player, mode: "live", channel: c, prog: null, vod: null, ended: false } });
   await tune(c);
 }
 
@@ -261,13 +268,21 @@ export async function init() {
   });
   on.playerEnded(e => {
     const s = get();
+    if (s.player?.vod) {
+      if (e.reason === END_EOF) onVodEnded();
+      else if (e.reason === END_ERROR) set({ playState: "error", playError: "This title could not be opened" });
+      return;
+    }
     if (e.reason === END_ERROR && s.playState !== "idle") {
       set({ playState: "error", playError: "Stream could not be opened" });
     } else if (e.reason === END_EOF && s.playing) {
       set({ playState: "error", playError: "Stream ended" });
     }
   });
-  on.playerStats(st => set({ stats: st }));
+  on.playerStats(st => {
+    set({ stats: st });
+    onVodStats(st);
+  });
   window.setInterval(() => {
     set({ now: nowS() });
     checkReminders();

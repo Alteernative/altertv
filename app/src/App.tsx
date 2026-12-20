@@ -5,6 +5,7 @@ import { LiveView } from "./components/LiveView";
 import { Player } from "./components/Player";
 import { Search } from "./components/Search";
 import { Settings } from "./components/Settings";
+import { Detail, VodView } from "./components/VodView";
 import { onKeyDown } from "./keys";
 import { set, useStore, type View } from "./store";
 import { THEMES } from "./themes";
@@ -14,6 +15,8 @@ import { useVideoPlacement } from "./video";
 const NAV: { view: View; icon: string; label: string; key: string }[] = [
   { view: "live", icon: "tv", label: "Live TV", key: "L" },
   { view: "guide", icon: "guide", label: "TV Guide", key: "G" },
+  { view: "movies", icon: "film", label: "Movies", key: "M" },
+  { view: "series", icon: "layers", label: "Series", key: "S" },
 ];
 
 function Rail() {
@@ -26,8 +29,6 @@ function Rail() {
           <Icon id={n.icon} /><span>{n.label}</span><kbd>{n.key}</kbd>
         </button>
       ))}
-      <button className="nav" disabled title="Phase 2"><Icon id="film" /><span>Movies</span></button>
-      <button className="nav" disabled title="Phase 2"><Icon id="layers" /><span>Series</span></button>
       <button className="nav" onClick={() => set({ search: true })}><Icon id="search" /><span>Search</span><kbd>/</kbd></button>
       <div className="rail-spacer" />
       <button className={cx("nav", view === "settings" && "on")} onClick={() => setView("settings")}>
@@ -44,6 +45,8 @@ function Hints() {
   const h: Record<View, React.ReactNode> = {
     live: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch / catchup / remind</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span><span><kbd>PgUp</kbd><kbd>PgDn</kbd>page</span><span><kbd>L G ,</kbd>views</span></>,
     guide: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch full screen</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span></>,
+    movies: <><span><kbd>↑↓←→</kbd>browse</span><span><kbd>Enter</kbd>open</span><span><kbd>Esc</kbd>back</span><span><kbd>/</kbd>search</span><span><kbd>L G M S</kbd>views</span></>,
+    series: <><span><kbd>↑↓←→</kbd>browse</span><span><kbd>Enter</kbd>open</span><span><kbd>Esc</kbd>back</span><span><kbd>/</kbd>search</span><span><kbd>L G M S</kbd>views</span></>,
     settings: <span>Theme and density apply immediately</span>,
   };
   return (
@@ -129,9 +132,10 @@ export default function App() {
       <div id="app">
         <Rail />
         <main id="main">
-          {view === "settings" ? <Settings /> : <LiveView guide={view === "guide"} />}
+          {view === "settings" ? <Settings /> : view === "movies" || view === "series" ? <VodView /> : <LiveView guide={view === "guide"} />}
         </main>
       </div>
+      <Detail />
       <Player />
       <Search />
       <ContextMenu />

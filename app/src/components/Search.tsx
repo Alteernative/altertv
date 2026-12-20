@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Channel, type Hit, type SearchResults } from "../api";
+import { api, type Channel, type Hit, type SearchResults, type VodItem } from "../api";
 import { loadChannels, setView, tune } from "../actions";
+import { openDetail, openVodView } from "../vod";
 import { requestScrollToSelection } from "../scroll";
 import { get, set, useStore } from "../store";
 import { cx, errText, fmt, fmtDay, fold } from "../util";
@@ -27,8 +28,15 @@ function Hl({ text, q }: { text: string; q: string }) {
   return <>{text}</>;
 }
 
-async function openHit(h: Hit) {
+type SHit = Hit | { type: "vod"; item: VodItem };
+
+async function openHit(h: SHit) {
   set({ search: false });
+  if (h.type === "vod") {
+    await openVodView(h.item.kind);
+    await openDetail(h.item);
+    return;
+  }
   if (get().view === "settings") setView("live");
   if (h.type === "group") {
     await loadChannels({ kind: "group", id: h.id });
@@ -50,6 +58,7 @@ export function Search() {
   const [q, setQ] = useState("");
   const [cc, setCc] = useState("");
   const [res, setRes] = useState<SearchResults | null>(null);
+  const [vodHits, setVodHits] = useState<VodItem[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [kf, setKf] = useState(0);
   const [recent, setRecent] = useState<Channel[]>([]);
@@ -72,8 +81,10 @@ export function Search() {
     const t = window.setTimeout(() => {
       if (!q.trim()) {
         setRes(null);
+        setVodHits([]);
         return;
       }
+      api.searchVod(q).then(v => id === seq.current && setVodHits(v), () => setVodHits([]));
       api.search(q, cc, now).then(
         r => {
           if (id === seq.current) {
@@ -89,12 +100,17 @@ export function Search() {
   }, [q, cc, open]);
 
   const sections = useMemo(() => {
-    if (q.trim()) return res?.sections.map(s => ({ title: (s.fuzzy ? "Channels · did you mean" : TITLES[s.kind]), total: s.total, more: s.more, items: s.items })) ?? [];
+    if (q.trim()) {
+      const out: { title: string; total: number; more: boolean; items: SHit[] }[] =
+        res?.sections.map(s => ({ title: s.fuzzy ? "Channels · did you mean" : TITLES[s.kind], total: s.total, more: s.more, items: s.items as SHit[] })) ?? [];
+      if (vodHits.length) out.push({ title: "Movies & series", total: vodHits.length, more: false, items: vodHits.map(item => ({ type: "vod" as const, item })) });
+      return out;
+    }
     return [
       { title: "Recent", total: recent.length, more: false, items: recent.map(c => ({ type: "channel" as const, channel: c, now: null })) },
       { title: "Favourites", total: favs.length, more: false, items: favs.map(c => ({ type: "channel" as const, channel: c, now: null })) },
     ].filter(s => s.items.length);
-  }, [q, res, recent, favs]);
+  }, [q, res, recent, favs, vodHits]);
   const flat = sections.flatMap(s => s.items);
 
   useEffect(() => {
@@ -134,7 +150,7 @@ export function Search() {
       <div className="sbox" role="dialog" aria-label="Search" ref={box}>
         <div className="sin">
           <Icon id="search" />
-          <input ref={inp} value={q} onChange={e => setQ(e.target.value)} onKeyDown={onKey} placeholder="Search channels, groups, programmes…" autoComplete="off" spellCheck={false} />
+          <input ref={inp} value={q} onChange={e => setQ(e.target.value)} onKeyDown={onKey} placeholder="Search channels, programmes, movies, series…" autoComplete="off" spellCheck={false} />
           <kbd>Esc</kbd>
         </div>
         <div className="sfil">
@@ -171,7 +187,17 @@ export function Search() {
   );
 }
 
-function Row({ h, kf, q, now, onOpen }: { h: Hit; kf: boolean; q: string; now: number; onOpen: () => void }) {
+function Row({ h, kf, q, now, onOpen }: { h: SHit; kf: boolean; q: string; now: number; onOpen: () => void }) {
+  if (h.type === "vod") {
+    const it = h.item;
+    return (
+      <button className={cx("sr vod-sr", kf && "kf")} onClick={onOpen}>
+        {it.poster ? <img className="logo" src={it.poster} alt="" onError={e => (e.currentTarget.style.visibility = "hidden")} /> : <span className="gi"><Icon id={it.kind === "movie" ? "film" : "layers"} sm /></span>}
+        <span style={{ minWidth: 0 }}><b><Hl text={it.title} q={q} /></b><small>{[it.kind === "movie" ? "Movie" : "Series", it.year, it.genre?.split(",")[0]].filter(Boolean).join(" · ")}</small></span>
+        <span className="r">{it.quality && <span className="badge q">{it.quality}</span>}{it.cc && <span className="flag">{it.cc}</span>}</span>
+      </button>
+    );
+  }
   if (h.type === "group") {
     return (
       <button className={cx("sr", kf && "kf")} onClick={onOpen}>

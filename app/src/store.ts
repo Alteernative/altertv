@@ -1,13 +1,49 @@
 import { useSyncExternalStore } from "react";
-import type { AppInfo, Channel, GroupRef, Groups, ImportProgress, PlayerStats, Prog, Reminder, SourceInfo } from "./api";
+import type {
+  AppInfo, Channel, ContinueItem, Episode, GroupRef, Groups, ImportProgress, MovieDetail, PlayerStats, Prog, Reminder, SeriesDetail,
+  SourceInfo, VodCategory, VodItem, VodKind,
+} from "./api";
 import { applyLook, readDensity, readTheme, type Density, type ThemeId } from "./themes";
 import { nowS } from "./util";
 
-export type View = "live" | "guide" | "settings";
+export type View = "live" | "guide" | "movies" | "series" | "settings";
+
+export interface VodPlay {
+  kind: "movie" | "episode";
+  sourceId: number;
+  id: number;
+  ext: string;
+  title: string;
+  sub: string;
+  poster: string | null;
+  parent: number | null;
+  next: Episode | null;
+}
+
+export interface VodState {
+  kind: VodKind;
+  cats: VodCategory[];
+  cat: { sourceId: number; id: number } | null;
+  items: VodItem[];
+  shown: number;
+  sort: string;
+  loading: boolean;
+  error: string | null;
+  offline: boolean;
+  cont: ContinueItem[];
+}
+
+export type Detail =
+  | { kind: "movie"; data: MovieDetail }
+  | { kind: "series"; data: SeriesDetail; season: number }
+  | { kind: "loading"; title: string }
+  | null;
 
 export interface PlayerUI {
-  mode: "live" | "catchup";
-  channel: Channel;
+  mode: "live" | "catchup" | "movie" | "episode";
+  channel: Channel | null;
+  vod: VodPlay | null;
+  ended: boolean;
   prog: Prog | null;
   list: boolean;
   lf: number;
@@ -54,6 +90,8 @@ export interface State {
   now: number;
   themePop: boolean;
   menu: { x: number; y: number; items: MenuItem[] } | null;
+  vod: VodState;
+  detail: Detail;
 }
 
 let state: State = {
@@ -86,6 +124,8 @@ let state: State = {
   now: nowS(),
   themePop: false,
   menu: null,
+  vod: { kind: "movie", cats: [], cat: null, items: [], shown: 0, sort: "", loading: false, error: null, offline: false, cont: [] },
+  detail: null,
 };
 
 applyLook(state.theme, state.density);
