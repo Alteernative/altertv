@@ -9,6 +9,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   mouse wheel, `M` mute in the player, `F8` mute anywhere; volume and mute remembered across restarts.
 - `app/run-real-streams.cmd`: cached catalogue with real provider streams (refuses to start while IPTV Smarters runs).
 
+- `IPTV_DEV_CLOCK` development clock so the offline guide keeps working after the saved data goes stale
+  (`run-offline.cmd` and `dev.sh` use `auto`).
+
 ### Changed
 - Audio and subtitle menu in the player moved from `M` to `A` (also `C` and the context-menu key).
 

@@ -113,7 +113,7 @@ fn first_per_key(list: Vec<Channel>) -> Vec<Channel> {
     list.into_iter().filter(|c| seen.insert((c.source_id, c.key.clone()))).collect()
 }
 
-pub fn channels(c: &Connection, g: &GroupRef) -> rusqlite::Result<Vec<Channel>> {
+pub fn channels(c: &Connection, g: &GroupRef, now: i64) -> rusqlite::Result<Vec<Channel>> {
     match g {
         GroupRef::Group(id) => collect(c, &format!("SELECT {CHANNEL_COLS} FROM channels c WHERE c.group_id=? ORDER BY c.sort"), [id]),
         GroupRef::Favourites => collect(
@@ -131,10 +131,10 @@ pub fn channels(c: &Connection, g: &GroupRef) -> rusqlite::Result<Vec<Channel>> 
         GroupRef::Reminders => collect(
             c,
             &format!(
-                "SELECT {CHANNEL_COLS} FROM (SELECT source_id, ext_key, min(start) s FROM reminders WHERE start > unixepoch() GROUP BY source_id, ext_key) x
+                "SELECT {CHANNEL_COLS} FROM (SELECT source_id, ext_key, min(start) s FROM reminders WHERE start > ? GROUP BY source_id, ext_key) x
                  JOIN channels c ON c.source_id=x.source_id AND c.ext_key=x.ext_key ORDER BY x.s, c.sort"
             ),
-            [],
+            [now],
         )
         .map(first_per_key),
     }

@@ -27,6 +27,7 @@ struct DevConfig {
     stream_override: Option<String>,
     vod_override: Option<String>,
     allow_network: bool,
+    clock: Option<String>,
 }
 
 impl DevConfig {
@@ -36,6 +37,7 @@ impl DevConfig {
             data_dir: p("IPTV_DEV_DATA").map(PathBuf::from),
             stream_override: p("IPTV_DEV_STREAM"),
             vod_override: p("IPTV_DEV_VOD_STREAM"),
+            clock: p("IPTV_DEV_CLOCK"),
             allow_network: !cfg!(debug_assertions) || p("IPTV_ALLOW_NETWORK").as_deref() == Some("1"),
         }
     }
@@ -48,6 +50,18 @@ struct AppState {
     importing: Mutex<HashSet<i64>>,
     http: OnceLock<Arc<HttpFetch>>,
     vod_fetch: Mutex<()>,
+    clock_offset: i64,
+}
+
+fn clock_offset(spec: Option<&str>, real_now: i64, guide: Option<(i64, i64)>) -> i64 {
+    match spec {
+        None => 0,
+        Some("auto") => match guide {
+            Some((from, to)) if to - from > 86400 && (real_now < from + 43200 || real_now > to - 43200) => (from + to) / 2 - real_now,
+            _ => 0,
+        },
+        Some(t) => t.trim().parse::<i64>().map(|t| t - real_now).unwrap_or(0),
+    }
 }
 
 impl AppState {
@@ -93,11 +107,27 @@ struct AppInfo {
     dev_data: Option<String>,
     stream_override: Option<String>,
     allow_network: bool,
+    clock_offset: i64,
     player_ready: bool,
     player_error: Option<String>,
 }
 
 static PLAYER_ERROR: OnceLock<String> = OnceLock::new();
+
+#[cfg(test)]
+mod clock_tests {
+    use super::clock_offset;
+
+    #[test]
+    fn shifts_only_outside_the_guide() {
+        let g = Some((1_000_000, 1_600_000));
+        assert_eq!(clock_offset(None, 2_000_000, g), 0);
+        assert_eq!(clock_offset(Some("auto"), 1_300_000, g), 0);
+        assert_eq!(clock_offset(Some("auto"), 2_000_000, g), 1_300_000 - 2_000_000);
+        assert_eq!(clock_offset(Some("auto"), 2_000_000, None), 0);
+        assert_eq!(clock_offset(Some("1500000"), 2_000_000, g), -500_000);
+    }
+}
 
 #[tauri::command]
 fn app_info(s: State<AppState>) -> AppInfo {
@@ -105,6 +135,7 @@ fn app_info(s: State<AppState>) -> AppInfo {
         dev_data: s.dev.data_dir.as_ref().map(|d| d.display().to_string()),
         stream_override: s.dev.stream_override.clone(),
         allow_network: s.dev.allow_network,
+        clock_offset: s.clock_offset,
         player_ready: s.player.get().is_some(),
         player_error: PLAYER_ERROR.get().cloned(),
     }
@@ -266,7 +297,8 @@ fn get_groups(s: State<AppState>, now: i64) -> Res<catalog::Groups> {
 
 #[tauri::command(async)]
 fn get_channels(s: State<AppState>, group: GroupRef) -> Res<Vec<catalog::Channel>> {
-    s.db.with(|c| catalog::channels(c, &group))
+    let t = now() + s.clock_offset;
+    s.db.with(|c| catalog::channels(c, &group, t))
 }
 
 #[tauri::command(async)]
@@ -575,7 +607,15 @@ pub fn run() {
                 .unwrap_or(app.path().app_data_dir()?.join("iptv.db"));
             let db = Arc::new(Db::init(&db_path)?);
             println!("[app] database {}", db_path.display());
-            db.with(|c| c.execute("DELETE FROM reminders WHERE stop <= unixepoch()", []))?;
+            let guide: Option<(i64, i64)> = db
+                .with(|c| c.query_row("SELECT min(start), max(stop) FROM programmes", [], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))))
+                .ok()
+                .and_then(|(a, b)| a.zip(b));
+            let offset = if dev.data_dir.is_some() { clock_offset(dev.clock.as_deref(), now(), guide) } else { 0 };
+            if offset != 0 {
+                println!("[app] dev clock shifted by {offset} s");
+            }
+            db.with(|c| c.execute("DELETE FROM reminders WHERE stop <= ?", [now() + offset]))?;
             if let Some(d) = &dev.data_dir {
                 bootstrap_dev_source(&db, d)?;
                 println!("[app] dev data: {}", d.display());
@@ -590,6 +630,7 @@ pub fn run() {
                 importing: Mutex::new(HashSet::new()),
                 http: OnceLock::new(),
                 vod_fetch: Mutex::new(()),
+                clock_offset: offset,
             };
             let win = app.get_webview_window("main").ok_or("main window missing")?;
             let parent = win.hwnd()?.0 as isize;

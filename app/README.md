@@ -25,6 +25,7 @@ python ../poc-mpv/media/server.py   # local stand-in stream on :8765
 | `IPTV_DEV_DATA` | Every import reads the cached responses in that folder (`../research`) instead of the network |
 | `IPTV_DEV_STREAM` | Every playback URL (live and catchup) is replaced by this URL |
 | `IPTV_DEV_VOD_STREAM` | Movie and episode URLs are replaced by this URL (`run-offline.cmd` uses the local `vod.mkv`) |
+| `IPTV_DEV_CLOCK` | `auto`: when today is outside the saved guide, the app clock is shifted to its middle; or a fixed Unix time. Only with `IPTV_DEV_DATA`; never set it with real streams (catchup URLs use the shifted time) |
 | `IPTV_DB` | Database path (dev: `dev-data/iptv.db`) |
 | `IPTV_ALLOW_NETWORK=1` | Debug builds refuse provider HTTP and provider streams unless this is set |
 
