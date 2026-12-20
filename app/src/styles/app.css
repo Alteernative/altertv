@@ -74,3 +74,5 @@ body.player-open #app, body.player-open .hints { visibility: hidden; }
 .player .ended b { display: block; margin: 6px 0 4px; font: 600 20px/1.25 var(--f-display); }
 .player .ended .btns { margin: 16px 0 0; }
 .sr.vod-sr .logo { object-fit: cover; border-radius: var(--r-sm); }
+.preview .stop { position: absolute; top: 10px; right: 48px; padding: 7px; border-radius: var(--r); background: rgba(0,0,0,.5); opacity: 0; transition: opacity var(--t); }
+.preview:hover .stop { opacity: 1; }

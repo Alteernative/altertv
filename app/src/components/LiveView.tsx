@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type GroupRef } from "../api";
-import { hasReminder, NO_PROG, openLive, openMenu, reminderMenu, selectGroup, selected, windowRange } from "../actions";
+import { hasReminder, NO_PROG, openLive, openMenu, reminderMenu, selectGroup, selected, stopPlayback, windowRange } from "../actions";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
 import { requestScrollToSelection } from "../scroll";
@@ -65,6 +65,9 @@ function Preview() {
             {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
             <button className="max" onClick={() => openLive(playing)} aria-label="Full screen">
               <Icon id="max" sm />
+            </button>
+            <button className="stop" onClick={() => stopPlayback()} aria-label="Stop (Esc)" title="Stop (Esc)">
+              <Icon id="x" sm />
             </button>
             <div className="ov">
               <span className="badge live">Live</span>
