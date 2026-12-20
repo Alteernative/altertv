@@ -22,6 +22,7 @@ const PATHS: Record<string, string> = {
   plus: '<path d="M5 12h14M12 5v14"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>',
+  mute: '<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6M16 9l6 6"/>',
   next: '<polygon points="5 4 15 12 5 20 5 4"/><path d="M19 5v14"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',

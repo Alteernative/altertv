@@ -30,6 +30,9 @@ python ../poc-mpv/media/server.py   # local stand-in stream on :8765
 
 Release builds honour the same variables (used to test the release exe offline) but have network enabled unless `IPTV_DEV_DATA` / `IPTV_DEV_STREAM` redirect it.
 
+Launchers (release exe): `run-offline.cmd` (cached catalogue + local test videos, no provider traffic) and
+`run-real-streams.cmd` (cached catalogue + real provider streams, one connection at a time).
+
 Tests: `cd src-tauri && cargo test --lib` (unit) and `cargo test --lib -- --ignored --nocapture` (imports the cached
 257 MB XMLTV and runs search timings).
 
@@ -93,6 +96,8 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S36 | — | No trailer playback, no VOD favourites, no "recently added" across categories | Scope | Phase 2 follow-ups |
 | S37 | `src-tauri/src/lib.rs` | Clicking several categories quickly queues one paced list request each; results for abandoned ones are discarded but the requests still go out | One lock around VOD fetches | Generation check inside the `vod_fetch` lock |
 | S38 | `src-tauri/src/lib.rs` | Movie detail falls back to the list row (no tech info, cast, backdrop) when `get_vod_info` fails or is not cached; Play still works | Offline data has one movie info | Keep |
+| S39 | `src/actions.ts` | Volume capped at 100 % (no mpv boost up to 130 %) and applied globally, not per channel | Simple, predictable | Optional boost setting |
+| S40 | `run-real-streams.cmd` | Real-stream launcher still reads the catalogue from the cached research files (`IPTV_DEV_DATA`) | Avoid re-downloading 250 MB of guide on a trial account | Normal first-run import once a permanent account exists |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)

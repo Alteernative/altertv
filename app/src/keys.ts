@@ -1,6 +1,6 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
-  closePlayer, cycleTheme, stopPlayback, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
+  closePlayer, cycleTheme, stopPlayback, toggleMute, volumeStep, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
   selected, setTheme, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection } from "./scroll";
@@ -139,7 +139,16 @@ function playerKey(e: KeyboardEvent) {
       if (P.vod) closePlayer();
       else if (s.prevPlaying && P.mode === "live") zapTo(s.prevPlaying);
       break;
-    case "m": case "M": case "ContextMenu":
+    case "m": case "M":
+      toggleMute();
+      break;
+    case "+": case "=":
+      volumeStep(1);
+      break;
+    case "-": case "_":
+      volumeStep(-1);
+      break;
+    case "a": case "A": case "c": case "C": case "ContextMenu":
       patchPlayer({ menu: !P.menu });
       break;
     case "i": case "I":
@@ -344,6 +353,14 @@ export function onKeyDown(e: KeyboardEvent) {
   }
   if (k === "Escape" && s.themePop) {
     set({ themePop: false });
+    return;
+  }
+  if ((k === "+" || k === "=" || k === "-" || k === "_") && !e.ctrlKey && !e.altKey) {
+    volumeStep(k === "+" || k === "=" ? 1 : -1);
+    return;
+  }
+  if (k === "F8" || k === "AudioVolumeMute") {
+    toggleMute();
     return;
   }
   if ((k === "t" || k === "T") && !e.ctrlKey && !e.altKey) {

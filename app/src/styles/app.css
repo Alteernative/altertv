@@ -76,3 +76,18 @@ body.player-open #app, body.player-open .hints { visibility: hidden; }
 .sr.vod-sr .logo { object-fit: cover; border-radius: var(--r-sm); }
 .preview .stop { position: absolute; top: 10px; right: 48px; padding: 7px; border-radius: var(--r); background: rgba(0,0,0,.5); opacity: 0; transition: opacity var(--t); }
 .preview:hover .stop { opacity: 1; }
+.vol { display: flex; align-items: center; gap: 4px; }
+.vol input[type="range"] { -webkit-appearance: none; appearance: none; width: 96px; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--ac) var(--p), rgba(255,255,255,.25) var(--p)); cursor: pointer; outline: none; }
+.vol input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); }
+.vol.muted input[type="range"] { opacity: .4; }
+.vol .vn { width: 46px; font: 600 12px/1 var(--f-num); color: var(--tx2); font-variant-numeric: tabular-nums; }
+.vol.compact .icon-btn { width: 30px; height: 30px; }
+.vol.compact input[type="range"] { width: 70px; }
+.preview .pvol { position: absolute; top: 10px; left: 10px; padding: 0 8px 0 0; border-radius: var(--r); background: rgba(0,0,0,.5); opacity: 0; transition: opacity var(--t); }
+.preview:hover .pvol, .preview .pvol:focus-within { opacity: 1; }
+.player .vol-osd { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--ov); border: 1px solid var(--line); border-radius: var(--r-lg); color: var(--tx); font: 600 13px/1 var(--f-num); }
+.player .vol-osd .vb { width: 160px; height: 4px; background: rgba(255,255,255,.2); border-radius: 2px; }
+.player .vol-osd .vb i { display: block; height: 100%; background: var(--ac); border-radius: 2px; }
+.player .vol-osd span { width: 52px; }
+.player .vol-osd { animation: vol-osd 1400ms forwards; pointer-events: none; }
+@keyframes vol-osd { 0%, 75% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }

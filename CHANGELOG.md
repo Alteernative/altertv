@@ -4,6 +4,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Added
+- Volume slider and mute on every player (live, catchup, movies, episodes) and on the live preview; `+`/`-`,
+  mouse wheel, `M` mute in the player, `F8` mute anywhere; volume and mute remembered across restarts.
+- `app/run-real-streams.cmd`: cached catalogue with real provider streams (refuses to start while IPTV Smarters runs).
+
+### Changed
+- Audio and subtitle menu in the player moved from `M` to `A` (also `C` and the context-menu key).
+
+### Fixed
+- Esc on a live channel now stops the stream like movies and episodes; the preview has a stop button and Esc in the
+  guide stops the preview.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added
