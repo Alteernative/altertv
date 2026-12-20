@@ -1,4 +1,4 @@
-# IPTV for Windows
+# AlterTV (app)
 
 Tauri 2 · React 19 + TypeScript · Rust · SQLite (FTS5) · libmpv.
 
@@ -30,6 +30,11 @@ python ../poc-mpv/media/server.py   # local stand-in stream on :8765
 | `IPTV_ALLOW_NETWORK=1` | Debug builds refuse provider HTTP and provider streams unless this is set |
 
 Release builds honour the same variables (used to test the release exe offline) but have network enabled unless `IPTV_DEV_DATA` / `IPTV_DEV_STREAM` redirect it.
+
+Installer: `npx tauri build` → `src-tauri/target/release/bundle/nsis/AlterTV_<version>_x64-setup.exe` (per-user
+install to `%LOCALAPPDATA%\AlterTV`, Start menu shortcut, uninstaller). The installed app has no dev variables:
+empty library, add a playlist in Settings. Icon source: `branding/icon-source.png` (regenerate with
+`npx tauri icon branding/icon-source.png -o src-tauri/icons`, then delete the `android`/`ios` folders).
 
 Launchers (release exe): `run-offline.cmd` (cached catalogue + local test videos, no provider traffic) and
 `run-real-streams.cmd` (cached catalogue + real provider streams, one connection at a time).
@@ -99,6 +104,7 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S38 | `src-tauri/src/lib.rs` | Movie detail falls back to the list row (no tech info, cast, backdrop) when `get_vod_info` fails or is not cached; Play still works | Offline data has one movie info | Keep |
 | S39 | `src/actions.ts` | Volume capped at 100 % (no mpv boost up to 130 %) and applied globally, not per channel | Simple, predictable | Optional boost setting |
 | S40 | `run-real-streams.cmd` | Real-stream launcher still reads the catalogue from the cached research files (`IPTV_DEV_DATA`) | Avoid re-downloading 250 MB of guide on a trial account | Normal first-run import once a permanent account exists |
+| S41 | `src-tauri/tauri.conf.json` | Installer is unsigned (SmartScreen warns on first run) and has no auto-update | No certificate yet | Code-signing certificate, Tauri updater |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)
