@@ -799,7 +799,11 @@ fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Res<()> {
 
 fn window_fullscreen(window: &tauri::WebviewWindow, on: bool) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
-    return window.set_simple_fullscreen(on);
+    {
+        window.set_simple_fullscreen(on)?;
+        // Keep the keyboard on the interface, so Escape works straight away.
+        return window.set_focus();
+    }
     #[cfg(not(target_os = "macos"))]
     window.set_fullscreen(on)
 }
