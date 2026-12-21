@@ -441,11 +441,19 @@ fn play_recording(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
 #[tauri::command(async)]
 fn show_recording_in_folder(s: State<AppState>, id: i64) -> Res<()> {
     let path = recording::file_of(&s, id)?;
-    std::process::Command::new("explorer")
-        .arg(format!("/select,{}", path.replace('/', "\\")))
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(format!("/select,{}", path.replace('/', "\\")));
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg("-R").arg(&path);
+        c
+    };
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -851,8 +859,14 @@ pub fn run() {
                 rec_paused: Mutex::new(false),
             };
             let win = app.get_webview_window("main").ok_or("main window missing")?;
+            #[cfg(windows)]
             let parent = win.hwnd()?.0 as isize;
+            #[cfg(target_os = "macos")]
+            let parent = win.ns_view()? as isize;
+            #[cfg(windows)]
             let dll = std::env::current_exe()?.with_file_name("libmpv-2.dll");
+            #[cfg(target_os = "macos")]
+            let dll = std::env::current_exe()?.with_file_name("../Resources/libmpv.2.dylib");
             let read_ahead = state.db.setting("read_ahead_mib").and_then(|v| v.parse().ok()).unwrap_or(32);
             match Player::start(app.handle(), parent, &dll, &PlayerConfig { user_agent: USER_AGENT.into(), read_ahead_mib: read_ahead }) {
                 Ok(p) => {

@@ -66,7 +66,10 @@ const JSON_PROPS: &[&str] = &["demuxer-cache-state", "track-list"];
 impl Player {
     pub fn start(app: &AppHandle, parent: isize, dll: &std::path::Path, cfg: &PlayerConfig) -> Result<Arc<Self>, String> {
         let m = Arc::new(Mpv::load(dll)?);
+        #[cfg(windows)]
         let wid = (parent as usize as u32).to_string();
+        #[cfg(not(windows))]
+        let wid = (parent as usize).to_string();
         let read_ahead = format!("{}MiB", cfg.read_ahead_mib);
         let options: Vec<(&str, &str)> = vec![
             ("wid", &wid),
