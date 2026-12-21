@@ -65,7 +65,7 @@ Work through these in order and note the result of each.
 3. **Live TV.** Open a channel and check that video appears.
 4. **Video layering.** Video must show *behind* the app's buttons, menus and the guide, in the preview and in full screen. On macOS mpv draws in its own borderless window, attached behind the AlterTV window; if video ever shows in a separate window, report it.
 5. **Player controls:** Esc, full screen, volume, mute, channel list, and the info panel (`I`).
-6. **Picture in picture:** in the player press `W` or the picture-in-picture button. The video moves to a small floating window in the bottom-right corner, above other apps and on every desktop, and the main window hides. Drag it to move it, drag an edge to resize it. Double-click it, or click AlterTV in the Dock, to return.
+6. **Picture in picture:** in the player press `W` or the picture-in-picture button. The video moves to a small floating window in the bottom-right corner, above other apps and on every desktop, and the main window hides. Drag it to move it, drag an edge to resize it. Moving the pointer over it shows controls: back to AlterTV (top left), play/pause, mute and a volume slider (bottom); the scroll wheel also changes the volume. Click the back button, double-click the video, or click AlterTV in the Dock, to return. The controls are drawn by mpv itself, from `src-tauri/mpv-scripts/pip-controls.lua`.
 7. **Movies and episodes:** start one, then stop it.
 8. **Catchup** from a live channel.
 9. **Recording:** start with `R`, pause, resume, stop. Then open the Recordings view and choose **Show in folder**. It runs `open -R`, which should reveal the file in Finder.

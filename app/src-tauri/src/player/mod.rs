@@ -10,6 +10,10 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 const PIP_EXIT_MESSAGE: &str = "altertv-pip-exit";
+/// Tells mpv-scripts/pip-controls.lua to show or hide its controls.
+const PIP_MODE_MESSAGE: &str = "altertv-pip-mode";
+#[cfg(target_os = "macos")]
+const PIP_SCRIPT: &str = "pip-controls.lua";
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 const RECONNECT_WAITS: [u64; 3] = [5, 10, 20];
 const STABLE_SECS: u64 = 30;
@@ -72,6 +76,9 @@ impl Player {
         #[cfg(not(any(windows, target_os = "macos")))]
         let wid = (parent as usize).to_string();
         let read_ahead = format!("{}MiB", cfg.read_ahead_mib);
+        // Picture-in-picture controls, drawn by mpv in its own window (macOS only).
+        #[cfg(target_os = "macos")]
+        let pip_script = dll.with_file_name(PIP_SCRIPT).to_string_lossy().into_owned();
         #[allow(unused_mut)]
         let mut options: Vec<(&str, &str)> = vec![
             ("vo", "gpu-next"),
@@ -111,6 +118,12 @@ impl Player {
             ("native-fs", "no"),
             ("focus-on", "never"),
         ]);
+        #[cfg(target_os = "macos")]
+        if std::path::Path::new(&pip_script).exists() {
+            options.push(("scripts", &pip_script));
+        } else {
+            eprintln!("[player] {PIP_SCRIPT} not found; picture in picture will have no controls");
+        }
         for (k, v) in options {
             m.set_option(k, v)?;
         }
@@ -382,6 +395,7 @@ impl Player {
             }
         }
         window::set_pip(self.parent, on, aspect);
+        let _ = self.mpv.command(&["script-message", PIP_MODE_MESSAGE, if on { "on" } else { "off" }]);
     }
 
     pub fn keep_video_below(&self) {

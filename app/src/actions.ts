@@ -353,6 +353,16 @@ export function toggleMute() {
   announceAudio();
 }
 
+/** Volume and mute can change in picture in picture (mpv's own controls): read them back. */
+async function syncAudioFromPlayer() {
+  const [v, m] = await Promise.all([api.get("volume"), api.get("mute")]).catch(() => [null, null]);
+  const volume = v != null && Number.isFinite(Number(v)) ? Math.max(0, Math.min(100, Math.round(Number(v)))) : get().volume;
+  const muted = m == null ? get().muted : m === "yes";
+  if (volume === get().volume && muted === get().muted) return;
+  set({ volume, muted });
+  persistAudio();
+}
+
 async function restoreAudio() {
   const [v, m] = await Promise.all([api.getSetting("volume"), api.getSetting("muted")]);
   const volume = v != null && Number.isFinite(Number(v)) ? Math.max(0, Math.min(100, Number(v))) : 100;
@@ -540,7 +550,10 @@ export async function init() {
   });
   on.pipChanged(v => {
     set({ pip: v });
-    if (!v) forcePlace();
+    if (!v) {
+      forcePlace();
+      syncAudioFromPlayer();
+    }
   });
   on.appHidden(() => {
     if (get().activeRec != null) return;
