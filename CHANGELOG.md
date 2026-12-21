@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [Unreleased]
 
 ### Added
+- Live channels reconnect when the connection drops after playing: retries after 5, 10 and 20 s, then stop with
+  "Stream could not be opened". Streams that never opened are not retried. Stream info shows the provider's
+  reason in a "Last error" row (e.g. HTTP error 404).
 - AlterTV reopens where you left it: the last live channel starts playing in the preview, in the TV Guide or Live TV
   view and its group. Catchup and movies/series are not restored.
 - Catchup player: a **Live** button (or `L`) jumps back to the live channel.
