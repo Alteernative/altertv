@@ -19,6 +19,8 @@ function expiry(info: Record<string, unknown> | null) {
 function SourceCard({ s }: { s: SourceInfo }) {
   const progress = useStore(st => st.importing[s.id]);
   const busy = s.importing || !!progress;
+  const [editing, setEditing] = useState(false);
+  if (editing) return <AddSource kind={s.kind} editId={s.id} onDone={() => setEditing(false)} />;
   const refresh = (epg: boolean) =>
     api.refreshSource(s.id, epg).then(() => set(st => ({ sources: st.sources.map(x => (x.id === s.id ? { ...x, importing: true } : x)) })), e => toast(errText(e)));
   const remove = async () => {
@@ -43,6 +45,7 @@ function SourceCard({ s }: { s: SourceInfo }) {
       <div style={{ display: "flex", gap: 8 }}>
         <button className="btn sm" disabled={busy} onClick={() => refresh(false)} title="Channels only">Refresh channels</button>
         <button className="btn sm" disabled={busy} onClick={() => refresh(true)} title="Channels and guide">Refresh all</button>
+        <button className="btn sm" disabled={busy} onClick={() => setEditing(true)} title="Change the address, username, password or guide URL">Edit</button>
         <button className="btn sm" disabled={busy} onClick={remove} aria-label="Remove"><Icon id="trash" sm /></button>
       </div>
       <div className="stats-row">
@@ -63,9 +66,23 @@ function SourceCard({ s }: { s: SourceInfo }) {
   );
 }
 
-function AddSource({ kind, onDone }: { kind: "xtream" | "m3u"; onDone: () => void }) {
+function AddSource({ kind, editId, onDone }: { kind: "xtream" | "m3u"; editId?: number; onDone: () => void }) {
   const [f, setF] = useState<NewSource>({ kind, name: "", url: "", username: "", password: "", epgUrl: "" });
   const [err, setErr] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(editId == null);
+  useEffect(() => {
+    if (editId == null) return;
+    api.getSourceForEdit(editId).then(
+      s => {
+        setF({ ...s, epgUrl: s.epgUrl ?? "" });
+        setLoaded(true);
+      },
+      e => {
+        setErr(errText(e));
+        setLoaded(true);
+      },
+    );
+  }, [editId]);
   const field = (k: keyof NewSource, label: string, type = "text") => (
     <>
       <label htmlFor={`f-${k}`}>{label}</label>
@@ -75,17 +92,24 @@ function AddSource({ kind, onDone }: { kind: "xtream" | "m3u"; onDone: () => voi
   const save = async () => {
     setErr(null);
     try {
-      await api.addSource({ ...f, name: f.name || (kind === "xtream" ? "Xtream" : "Playlist") });
-      toast("Playlist added · importing");
+      if (editId != null) {
+        await api.updateSource(editId, f);
+        toast("Playlist saved · refreshing");
+      } else {
+        await api.addSource({ ...f, name: f.name || (kind === "xtream" ? "Xtream" : "Playlist") });
+        toast("Playlist added · importing");
+      }
       set({ sources: await api.listSources() });
       onDone();
     } catch (e) {
       setErr(errText(e));
     }
   };
+  if (!loaded) return <div className="card">Loading…</div>;
+  const title = editId != null ? "Edit playlist" : kind === "xtream" ? "Add Xtream Codes account" : "Add M3U playlist";
   return (
     <div className="card">
-      <b>{kind === "xtream" ? "Add Xtream Codes account" : "Add M3U playlist"}</b>
+      <b>{title}</b>
       <div className="form">
         {field("name", "Name")}
         {field("url", kind === "xtream" ? "Server URL" : "Playlist URL")}
@@ -93,7 +117,7 @@ function AddSource({ kind, onDone }: { kind: "xtream" | "m3u"; onDone: () => voi
         {kind === "xtream" && field("password", "Password", "password")}
         {field("epgUrl", kind === "xtream" ? "EPG URL (optional)" : "XMLTV EPG URL")}
         <div className="actions">
-          <button className="btn sm pri" onClick={save}>Add and import</button>
+          <button className="btn sm pri" onClick={save}>{editId != null ? "Save and refresh" : "Add and import"}</button>
           <button className="btn sm" onClick={onDone}>Cancel</button>
         </div>
       </div>
