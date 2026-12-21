@@ -301,6 +301,7 @@ export const api = {
   setGroupOrder: (sourceId: number, extIds: string[]) => invoke<void>("set_group_order", { sourceId, extIds }),
   resetGroups: (sourceId: number) => invoke<number>("reset_groups", { sourceId }),
   channels: (group: GroupRef) => invoke<Channel[]>("get_channels", { group }),
+  channelByKey: (sourceId: number, key: string) => invoke<Channel | null>("channel_by_key", { sourceId, key }),
   channelByNum: (num: number) => invoke<Channel | null>("channel_by_num", { num }),
   epg: (keys: { sourceId: number; epg: string }[], from: number, to: number) =>
     invoke<Record<string, Prog[]>>("get_epg", { keys, from, to }),

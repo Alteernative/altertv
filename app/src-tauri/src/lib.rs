@@ -322,6 +322,11 @@ fn get_channels(s: State<AppState>, group: GroupRef) -> Res<Vec<catalog::Channel
 }
 
 #[tauri::command(async)]
+fn channel_by_key(s: State<AppState>, source_id: i64, key: String) -> Res<Option<catalog::Channel>> {
+    s.db.with(|c| catalog::channel_by_key(c, source_id, &key))
+}
+
+#[tauri::command(async)]
 fn channel_by_num(s: State<AppState>, num: i64) -> Res<Option<catalog::Channel>> {
     s.db.with(|c| catalog::channel_by_num(c, num))
 }
@@ -670,7 +675,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info, list_sources, add_source, delete_source, refresh_source,
-            get_groups, set_groups_hidden, rename_group, set_group_order, reset_groups, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
+            get_groups, set_groups_hidden, channel_by_key, rename_group, set_group_order, reset_groups, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
             toggle_favourite, list_reminders, toggle_reminder, clear_reminders, get_setting, set_setting,
             play_channel, play_catchup, player_stop,
             vod_categories, vod_items, movie_info, series_info, play_vod, save_progress, set_watched,
