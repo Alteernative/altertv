@@ -26,12 +26,12 @@ function Rail() {
   return (
     <nav className="rail" aria-label="Main">
       <div className="brand" aria-hidden="true"><span className="brand-dot" /></div>
+      <button className="nav" onClick={() => set({ search: true })}><Icon id="search" /><span>Search</span><kbd>/</kbd></button>
       {NAV.map(n => (
         <button key={n.view} className={cx("nav", view === n.view && "on")} onClick={() => setView(n.view)}>
           <Icon id={n.icon} /><span>{n.label}</span><kbd>{n.key}</kbd>
         </button>
       ))}
-      <button className="nav" onClick={() => set({ search: true })}><Icon id="search" /><span>Search</span><kbd>/</kbd></button>
       <div className="rail-spacer" />
       <button className={cx("nav", view === "settings" && "on")} onClick={() => setView("settings")}>
         <Icon id="sliders" /><span>Settings</span><kbd>,</kbd>

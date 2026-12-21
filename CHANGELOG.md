@@ -46,6 +46,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   clean silent uninstall verified.
 
 ### Changed
+- Sidebar: Search is the first item.
 - Settings: "Minimize to tray when closing" is an On/Off switch (replaces the tray/quit choice).
 - Régie theme: removed the "//" decoration in front of section headings.
 - Sidebar: Library and Groups headings have icons; TV Guide moved to the end of the navigation.
