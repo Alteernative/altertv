@@ -343,7 +343,9 @@ export const on = {
   importProgress: (f: (p: ImportProgress) => void): Promise<UnlistenFn> => listen<ImportProgress>("import-progress", e => f(e.payload)),
   importDone: (f: (p: ImportDone) => void): Promise<UnlistenFn> => listen<ImportDone>("import-done", e => f(e.payload)),
   playerEvent: (f: (name: string) => void): Promise<UnlistenFn> => listen<string>("player-event", e => f(e.payload)),
-  playerEnded: (f: (p: { reason: number; error: number }) => void): Promise<UnlistenFn> =>
-    listen<{ reason: number; error: number }>("player-ended", e => f(e.payload)),
+  playerEnded: (f: (p: { reason: number; error: number; detail?: string | null }) => void): Promise<UnlistenFn> =>
+    listen<{ reason: number; error: number; detail?: string | null }>("player-ended", e => f(e.payload)),
+  playerReconnecting: (f: (p: { attempt: number; max: number; wait: number; detail?: string | null }) => void): Promise<UnlistenFn> =>
+    listen<{ attempt: number; max: number; wait: number; detail?: string | null }>("player-reconnecting", e => f(e.payload)),
   playerStats: (f: (s: PlayerStats) => void): Promise<UnlistenFn> => listen<PlayerStats>("player-stats", e => f(e.payload)),
 };

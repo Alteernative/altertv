@@ -185,7 +185,7 @@ export function cycleTheme() {
 export async function tune(c: Channel) {
   const s = get();
   if (s.playing?.id === c.id && !s.playingCatchup && s.playState !== "error") return;
-  set({ playingCatchup: false, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, playState: "opening", playError: null, stats: null });
+  set({ playingCatchup: false, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, playState: "opening", playError: null, playDetail: null, stats: null });
   try {
     await api.playChannel(c.id);
     api.setSetting("last_channel", JSON.stringify({ sourceId: c.sourceId, key: c.key })).catch(() => undefined);
@@ -419,10 +419,17 @@ export async function init() {
       return;
     }
     if (e.reason === END_ERROR && s.playState !== "idle") {
-      set({ playState: "error", playError: "Stream could not be opened" });
+      set({ playState: "error", playError: "Stream could not be opened", playDetail: e.detail ?? null });
     } else if (e.reason === END_EOF && s.playing) {
-      set({ playState: "error", playError: "Stream ended" });
+      set({ playState: "error", playError: "Stream ended", playDetail: e.detail ?? null });
     }
+  });
+  on.playerReconnecting(e => {
+    set({
+      playState: "reconnecting",
+      playError: `Connection lost · reconnecting in ${e.wait} s (try ${e.attempt} of ${e.max})`,
+      playDetail: e.detail ?? null,
+    });
   });
   on.playerStats(st => {
     const pt = netPoint(st);

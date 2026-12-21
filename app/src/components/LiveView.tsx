@@ -63,6 +63,7 @@ function Preview() {
         ) : (
           <>
             {playState === "opening" && <div className="state">Opening stream…</div>}
+            {playState === "reconnecting" && <div className="state">{playError}</div>}
             {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
             <button className="max" onClick={() => openLive(playing)} aria-label="Full screen">
               <Icon id="max" sm />

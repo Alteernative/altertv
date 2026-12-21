@@ -400,7 +400,7 @@ fn play_channel(s: State<AppState>, id: i64) -> Res<()> {
         _ => return Err("channel has no stream URL".into()),
     };
     let url = s.playable(url)?;
-    s.player()?.load(&url, None)?;
+    s.player()?.load_live(&url)?;
     s.db.with(|c| catalog::touch_recent(c, ch.source_id, &ch.key))
 }
 

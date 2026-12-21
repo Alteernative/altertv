@@ -85,8 +85,9 @@ export interface State {
   playing: Channel | null;
   playingCatchup: boolean;
   prevPlaying: Channel | null;
-  playState: "idle" | "opening" | "playing" | "error";
+  playState: "idle" | "opening" | "playing" | "reconnecting" | "error";
   playError: string | null;
+  playDetail: string | null;
   player: PlayerUI | null;
   search: boolean;
   reminders: Reminder[];
@@ -126,6 +127,7 @@ let state: State = {
   prevPlaying: null,
   playState: "idle",
   playError: null,
+  playDetail: null,
   player: null,
   search: false,
   reminders: [],

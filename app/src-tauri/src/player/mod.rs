@@ -4,12 +4,26 @@ mod window;
 pub use mpv::Event;
 use mpv::Mpv;
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+const RECONNECT_WAITS: [u64; 3] = [5, 10, 20];
+const STABLE_SECS: u64 = 30;
+
+#[derive(Default)]
+struct Retry {
+    attempts: usize,
+    was_playing: bool,
+    playing_since: Option<Instant>,
+}
+
+fn is_problem(line: &str) -> bool {
+    let l = line.to_ascii_lowercase();
+    ["error", "failed", "http", "refused", "timed out", "forbidden", "unavailable"].iter().any(|k| l.contains(k))
+}
 
 pub struct PlayerConfig {
     pub user_agent: String,
@@ -27,6 +41,10 @@ pub struct Player {
     load_lock: Mutex<()>,
     running: Arc<AtomicBool>,
     parent: isize,
+    gen: AtomicU64,
+    live_url: Mutex<Option<String>>,
+    retry: Mutex<Retry>,
+    log_tail: Mutex<Option<String>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -85,6 +103,10 @@ impl Player {
             load_lock: Mutex::new(()),
             running: Arc::new(AtomicBool::new(true)),
             parent,
+            gen: AtomicU64::new(0),
+            live_url: Mutex::new(None),
+            retry: Mutex::new(Retry::default()),
+            log_tail: Mutex::new(None),
         });
         p.spawn_event_thread(app.clone());
         p.spawn_stats_thread(app.clone());
@@ -96,11 +118,44 @@ impl Player {
         std::thread::spawn(move || loop {
             let ev = me.mpv.wait_event(0.5);
             match &ev {
-                Event::Log(l) => println!("[mpv] {l}"),
-                Event::StartFile => me.set_open(true),
+                Event::Log(l) => {
+                    println!("[mpv] {l}");
+                    if is_problem(l) && !l.starts_with("[ytdl") {
+                        let text = l.split_once("] ").map(|x| x.1).unwrap_or(l).to_string();
+                        if let Ok(mut t) = me.log_tail.lock() {
+                            if text.contains("HTTP error") || t.is_none() {
+                                *t = Some(text);
+                            }
+                        }
+                    }
+                }
+                Event::StartFile => {
+                    me.set_open(true);
+                    if let Ok(mut t) = me.log_tail.lock() {
+                        *t = None;
+                    }
+                }
+                Event::FileLoaded => {
+                    if let Ok(mut r) = me.retry.lock() {
+                        r.was_playing = true;
+                        r.playing_since = Some(Instant::now());
+                    }
+                }
+                Event::PlaybackRestart => {
+                    if let Ok(mut r) = me.retry.lock() {
+                        if r.was_playing && r.playing_since.is_none() {
+                            r.playing_since = Some(Instant::now());
+                        }
+                    }
+                }
                 Event::EndFile { reason, error } => {
                     me.set_open(false);
-                    let _ = app.emit("player-ended", serde_json::json!({ "reason": reason, "error": error }));
+                    let detail = me.log_tail.lock().ok().and_then(|mut t| t.take());
+                    if me.should_reconnect(*reason) {
+                        me.schedule_reconnect(&app, detail);
+                    } else {
+                        let _ = app.emit("player-ended", serde_json::json!({ "reason": reason, "error": error, "detail": detail }));
+                    }
                 }
                 Event::VideoReconfig => window::keep_video_below(me.parent),
                 _ => {}
@@ -159,8 +214,85 @@ impl Player {
         Ok(())
     }
 
+    fn should_reconnect(&self, reason: i32) -> bool {
+        let dropped = reason == 0 || reason == 4;
+        let live = self.live_url.lock().map(|u| u.is_some()).unwrap_or(false);
+        let was_playing = self.retry.lock().map(|r| r.was_playing).unwrap_or(false);
+        dropped && live && was_playing
+    }
+
+    fn schedule_reconnect(self: &Arc<Self>, app: &AppHandle, detail: Option<String>) {
+        let next = {
+            let mut r = match self.retry.lock() {
+                Ok(r) => r,
+                Err(_) => return,
+            };
+            if r.playing_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(STABLE_SECS)) {
+                r.attempts = 0;
+            }
+            if r.attempts >= RECONNECT_WAITS.len() {
+                None
+            } else {
+                r.attempts += 1;
+                Some((r.attempts, RECONNECT_WAITS[r.attempts - 1]))
+            }
+        };
+        let Some((attempt, wait)) = next else {
+            if let Ok(mut u) = self.live_url.lock() {
+                *u = None;
+            }
+            let detail = Some(format!("gave up after {} attempts{}", RECONNECT_WAITS.len(), detail.map(|d| format!(" · {d}")).unwrap_or_default()));
+            let _ = app.emit("player-ended", serde_json::json!({ "reason": 4, "error": -1, "detail": detail }));
+            return;
+        };
+        let gen = self.gen.load(Ordering::SeqCst);
+        let Some(url) = self.live_url.lock().ok().and_then(|u| u.clone()) else { return };
+        let _ = app.emit("player-reconnecting", serde_json::json!({ "attempt": attempt, "max": RECONNECT_WAITS.len(), "wait": wait, "detail": detail }));
+        let me = self.clone();
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(wait));
+            if let Err(e) = me.open_if_current(&url, gen) {
+                let _ = app.emit("player-ended", serde_json::json!({ "reason": 4, "error": -1, "detail": e }));
+            }
+        });
+    }
+
     pub fn load(&self, url: &str, start: Option<f64>) -> Result<(), String> {
+        self.gen.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut u) = self.live_url.lock() {
+            *u = None;
+        }
+        self.reset_retry();
+        let gen = self.gen.load(Ordering::SeqCst);
+        self.open_if_current_with(url, start, gen)
+    }
+
+    pub fn load_live(&self, url: &str) -> Result<(), String> {
+        self.gen.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut u) = self.live_url.lock() {
+            *u = Some(url.to_string());
+        }
+        self.reset_retry();
+        let gen = self.gen.load(Ordering::SeqCst);
+        self.open_if_current_with(url, None, gen)
+    }
+
+    fn reset_retry(&self) {
+        if let Ok(mut r) = self.retry.lock() {
+            *r = Retry::default();
+        }
+    }
+
+    fn open_if_current(&self, url: &str, gen: u64) -> Result<(), String> {
+        self.open_if_current_with(url, None, gen)
+    }
+
+    fn open_if_current_with(&self, url: &str, start: Option<f64>, gen: u64) -> Result<(), String> {
         let _guard = self.load_lock.lock().map_err(|_| "lock")?;
+        if self.gen.load(Ordering::SeqCst) != gen {
+            return Ok(());
+        }
         if self.is_open() {
             self.mpv.command(&["stop"])?;
             self.wait_closed()?;
@@ -178,6 +310,10 @@ impl Player {
     }
 
     pub fn stop(&self) -> Result<(), String> {
+        self.gen.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut u) = self.live_url.lock() {
+            *u = None;
+        }
         let _guard = self.load_lock.lock().map_err(|_| "lock")?;
         if self.is_open() {
             self.mpv.command(&["stop"])?;

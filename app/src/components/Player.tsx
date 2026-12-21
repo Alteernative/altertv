@@ -93,6 +93,7 @@ function NetChart() {
 
 function Stats({ st }: { st: PlayerStats | null }) {
   const startRef = useRef(Date.now());
+  const detail = useStore(s => s.playDetail);
   const p = st?.props ?? {};
   const tracks = st?.props["track-list"] ?? [];
   const v = tracks.find(t => t.type === "video" && t.selected);
@@ -158,6 +159,7 @@ function Stats({ st }: { st: PlayerStats | null }) {
         {sec("Source", <>
           {row("Container", String(p["file-format"] ?? ""))}
           {row("Uptime", hms((Date.now() - startRef.current) / 1000))}
+          {row("Last error", detail ?? "", "live")}
         </>)}
       </div>
     </div>
@@ -401,6 +403,7 @@ export function Player() {
     >
       <VolumeOsd />
       {playState === "opening" && <div className="state">{P.vod ? "Opening…" : "Opening stream…"}</div>}
+      {playState === "reconnecting" && <div className="state">{playError}</div>}
       {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
       {P.ended && P.vod && <Ended P={P} />}
       <div className="ui-layer">
