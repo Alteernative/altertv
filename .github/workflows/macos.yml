@@ -30,7 +30,7 @@ jobs:
         run: |
           mkdir -p src-tauri/vendor-macos
           cp "$(brew --prefix mpv)/lib/libmpv.2.dylib" src-tauri/vendor-macos/
-          dylibbundler -od -b -x src-tauri/vendor-macos/libmpv.2.dylib \
+          dylibbundler -b -x src-tauri/vendor-macos/libmpv.2.dylib \
             -d src-tauri/vendor-macos/ -p @loader_path/
           codesign --force -s - src-tauri/vendor-macos/*.dylib
           ls -la src-tauri/vendor-macos
