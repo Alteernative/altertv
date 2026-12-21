@@ -7,6 +7,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [0.4.0] - 2026-12-21
 
 ### Added
+- Only one AlterTV runs at a time: opening it again brings the open window back (restored and maximized).
+- Settings › Playlists › Edit: change the address, username, password or guide URL of a playlist without re-entering
+  everything. Favourites and reminders are kept.
 - Settings › Player › Audio order: original version, English or French first (applies to the next title or channel).
 - Closing the window minimizes AlterTV to the system tray (Settings › When I close the window; "Quit" closes it).
   Scheduled recordings keep running while it's hidden, and the window reopens by itself for the 10-second warning.

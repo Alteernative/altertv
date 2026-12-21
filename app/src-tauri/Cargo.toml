@@ -26,6 +26,7 @@ ureq = "3"
 windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 tauri-plugin-dialog = "2"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+tauri-plugin-single-instance = "2"
 
 [profile.dev]
 opt-level = 1

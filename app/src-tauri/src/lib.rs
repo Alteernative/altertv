@@ -210,7 +210,7 @@ fn list_sources(s: State<AppState>) -> Res<Vec<SourceInfo>> {
     })
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct NewSource {
     kind: String,
@@ -238,6 +238,47 @@ fn add_source(app: AppHandle, s: State<AppState>, src: NewSource) -> Res<i64> {
     })?;
     start_refresh(&app, &s, id, true)?;
     Ok(id)
+}
+
+#[tauri::command(async)]
+fn get_source_for_edit(s: State<AppState>, id: i64) -> Res<NewSource> {
+    s.db.with(|c| {
+        c.query_row(
+            "SELECT kind, name, url, coalesce(username, ''), coalesce(password, ''), coalesce(epg_url, '') FROM sources WHERE id=?",
+            [id],
+            |r| {
+                Ok(NewSource {
+                    kind: r.get(0)?,
+                    name: r.get(1)?,
+                    url: r.get(2)?,
+                    username: Some(r.get(3)?),
+                    password: Some(r.get(4)?),
+                    epg_url: Some(r.get(5)?),
+                })
+            },
+        )
+    })
+}
+
+#[tauri::command(async)]
+fn update_source(app: AppHandle, s: State<AppState>, id: i64, src: NewSource) -> Res<()> {
+    if src.url.trim().is_empty() {
+        return Err("URL is required".into());
+    }
+    s.db.with(|c| {
+        c.execute(
+            "UPDATE sources SET name=?, url=?, username=?, password=?, epg_url=? WHERE id=?",
+            params![
+                if src.name.trim().is_empty() { "Playlist" } else { src.name.trim() },
+                src.url.trim(),
+                src.username.filter(|v| !v.is_empty()),
+                src.password.filter(|v| !v.is_empty()),
+                src.epg_url.filter(|u| !u.trim().is_empty()),
+                id
+            ],
+        )
+    })?;
+    start_refresh(&app, &s, id, true)
 }
 
 #[tauri::command(async)]
@@ -733,6 +774,14 @@ fn bootstrap_dev_source(db: &Db, dir: &std::path::Path) -> Res<()> {
 pub fn run() {
     let dev = DevConfig::from_env();
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.maximize();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
             if window.label() != "main" {
@@ -822,7 +871,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            app_info, list_sources, add_source, delete_source, refresh_source,
+            app_info, list_sources, add_source, get_source_for_edit, update_source, delete_source, refresh_source,
             schedule_recording, list_recordings, cancel_recording, delete_recording, record_now, stop_recording, play_recording, show_recording_in_folder,
             get_groups, set_groups_hidden, channel_by_key, rename_group, set_group_order, reset_groups, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
             toggle_favourite, list_reminders, toggle_reminder, clear_reminders, get_setting, set_setting,
