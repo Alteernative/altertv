@@ -120,6 +120,8 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S54 | `src/keys.ts` | The player's channel list swallows other keys while it is open (Enter opens it); pressing Enter twice from the guide can open it | Shared key handling | Close the list on any non-navigation key |
 | S55 | `src-tauri/src/recording.rs` | A scheduled show whose start time passed while the app was closed is marked "failed: missed" after its end time | No background service (see S50) | Catch up on start-up |
 | S56 | `src/components/RecordingsView.tsx` | Play opens the saved file through the player with a fake progress key (source -1), so its progress is not stored | Keeps saved progress for streams separate | Store progress for files too |
+| S57 | `src/keys.ts` | Enter in full screen opens the channel list (by design); Enter again selects a channel. Other keys close the list | Keeps the list reachable from the keyboard | Use a dedicated key for the list |
+| S58 | `src/components/LiveView.tsx` | Preview buttons are removed from the tab order; the cause of the one-off "preview went empty" on the real stream is not confirmed | Could not reproduce offline | Log the playback stop reason and check it on the next occurrence |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)

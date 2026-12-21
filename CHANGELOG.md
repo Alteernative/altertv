@@ -47,6 +47,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - Audio and subtitle menu in the player moved from `M` to `A` (also `C` and the context-menu key).
 
 ### Fixed
+- Player channel list: keys other than the list's own navigation now close it and act normally (M mutes, R records).
+  Keyboard Enter no longer activates the hidden preview buttons.
+- Lists refresh on their own: the sidebar's favourite, recent and reminder counts every 5 s, and Movies' continue
+  watching every 5 s while open.
 - Search: a live channel or programme found while in Movies or Series now opens the Live TV or guide view.
 - Sidebar opened over a movie or series detail page is drawn above it, so its labels are no longer cut off.
 - TV guide: scrolling to the bottom now shows the last channel fully, above the key-hints bar.

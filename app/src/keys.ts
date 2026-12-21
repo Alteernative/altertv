@@ -77,16 +77,20 @@ function playerKey(e: KeyboardEvent) {
   const list = P.mode === "live" ? s.channels : [];
   const cur = list.findIndex(c => c.id === P.channel?.id);
   if (P.list) {
-    e.preventDefault();
-    if (e.key === "ArrowDown") patchPlayer({ lf: Math.min(list.length - 1, P.lf + 1) });
-    else if (e.key === "ArrowUp") patchPlayer({ lf: Math.max(0, P.lf - 1) });
-    else if (e.key === "PageDown") patchPlayer({ lf: Math.min(list.length - 1, P.lf + 10) });
-    else if (e.key === "PageUp") patchPlayer({ lf: Math.max(0, P.lf - 10) });
-    else if (e.key === "Enter") {
-      patchPlayer({ list: false });
-      if (list[P.lf]) zapTo(list[P.lf]);
-    } else if (["Escape", "ArrowRight", "ArrowLeft", "Backspace"].includes(e.key)) patchPlayer({ list: false });
-    return;
+    const nav = ["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Enter", "Escape", "ArrowRight", "ArrowLeft", "Backspace"];
+    if (nav.includes(e.key)) {
+      e.preventDefault();
+      if (e.key === "ArrowDown") patchPlayer({ lf: Math.min(list.length - 1, P.lf + 1) });
+      else if (e.key === "ArrowUp") patchPlayer({ lf: Math.max(0, P.lf - 1) });
+      else if (e.key === "PageDown") patchPlayer({ lf: Math.min(list.length - 1, P.lf + 10) });
+      else if (e.key === "PageUp") patchPlayer({ lf: Math.max(0, P.lf - 10) });
+      else if (e.key === "Enter") {
+        patchPlayer({ list: false });
+        if (list[P.lf]) zapTo(list[P.lf]);
+      } else patchPlayer({ list: false });
+      return;
+    }
+    patchPlayer({ list: false });
   }
   if (P.ended) {
     if (e.key === "Enter" && P.vod?.next) {
@@ -339,7 +343,10 @@ export function onKeyDown(e: KeyboardEvent) {
     return;
   }
   if (s.search) return;
-  if (s.player) return playerKey(e);
+  if (s.player) {
+    if (["Enter", " ", "Escape", "Backspace"].includes(e.key)) e.preventDefault();
+    return playerKey(e);
+  }
   const tag = (e.target as HTMLElement)?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   const k = e.key;

@@ -65,13 +65,13 @@ function Preview() {
             {playState === "opening" && <div className="state">Opening stream…</div>}
             {playState === "reconnecting" && <div className="state">{playError}</div>}
             {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
-            <button className="max" onClick={() => openLive(playing)} aria-label="Full screen">
+            <button className="max" tabIndex={-1} onClick={() => openLive(playing)} aria-label="Full screen">
               <Icon id="max" sm />
             </button>
             <div className="pvol">
               <Volume compact />
             </div>
-            <button className="stop" onClick={() => stopPlayback()} aria-label="Stop (Esc)" title="Stop (Esc)">
+            <button className="stop" tabIndex={-1} onClick={() => stopPlayback()} aria-label="Stop (Esc)" title="Stop (Esc)">
               <Icon id="x" sm />
             </button>
             <div className="ov">
