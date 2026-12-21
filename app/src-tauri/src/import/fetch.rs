@@ -149,7 +149,7 @@ impl Fetch for HttpFetch {
         let resp = ureq::get(&url)
             .header("User-Agent", &self.user_agent)
             .call()
-            .map_err(|e| format!("{what:?}: {e}"))?;
+            .map_err(|e| crate::redact::redact(&format!("{what:?}: {e}")))?;
         Ok(Box::new(resp.into_body().into_reader()))
     }
 

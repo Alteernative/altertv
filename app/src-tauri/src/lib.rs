@@ -7,6 +7,7 @@ mod names;
 mod player;
 mod search;
 mod urls;
+mod redact;
 mod vod;
 mod vod_sync;
 #[cfg(test)]

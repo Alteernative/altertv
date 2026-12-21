@@ -200,11 +200,12 @@ impl Mpv {
                 EV_SHUTDOWN => Event::Shutdown,
                 EV_LOG_MESSAGE if !ev.data.is_null() => {
                     let m = &*(ev.data as *const RawLogMessage);
-                    Event::Log(format!(
+                    // mpv prints the URLs it opens; mask the login in them.
+                    Event::Log(crate::redact::redact(&format!(
                         "[{}] {}",
                         CStr::from_ptr(m.prefix).to_string_lossy(),
                         CStr::from_ptr(m.text).to_string_lossy().trim_end()
-                    ))
+                    )))
                 }
                 EV_START_FILE => Event::StartFile,
                 EV_END_FILE => {
