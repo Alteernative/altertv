@@ -8,6 +8,20 @@ use chrono::TimeZone;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const WARN_SECS: i64 = 10;
+pub const MAX_LIVE_SECS: i64 = 6 * 3600;
+
+#[derive(Clone, Debug)]
+pub struct Playing {
+    pub source_id: i64,
+    pub channel_id: i64,
+    pub catchup: bool,
+}
+
+pub fn set_playing(s: &AppState, p: Option<Playing>) {
+    if let Ok(mut g) = s.now_playing.lock() {
+        *g = p;
+    }
+}
 pub const DIR_KEY: &str = "recordings_dir";
 
 #[derive(Serialize, Clone, Debug)]
@@ -149,6 +163,52 @@ fn release_active(app: &AppHandle, s: &AppState, status: &str, error: Option<&st
     let _ = app.emit("recording-changed", id);
 }
 
+pub fn stop_active(app: &AppHandle, s: &AppState) -> Res<()> {
+    let active = s.active_rec.lock().map_err(|_| "lock")?.is_some();
+    if !active {
+        return Err("nothing is being recorded".into());
+    }
+    release_active(app, s, "done", None);
+    Ok(())
+}
+
+pub fn record_now(app: &AppHandle, s: &AppState, title: &str, start: i64, stop: i64) -> Res<i64> {
+    let playing = s.now_playing.lock().map_err(|_| "lock")?.clone().ok_or("nothing is playing")?;
+    if !s.player()?.is_open() {
+        return Err("nothing is playing".into());
+    }
+    if s.active_rec.lock().map_err(|_| "lock")?.is_some() {
+        return Err("already recording".into());
+    }
+    let t = now();
+    let (start, stop) = if playing.catchup { (start, stop) } else { (t, t + MAX_LIVE_SECS) };
+    let (c_dir, channel_name, id) = {
+        let c = s.db.conn.lock().map_err(|_| "lock")?;
+        let c_dir = dir(&c).map_err(|e| e.to_string())?.ok_or("NO_DIR")?;
+        let ch = catalog::channel(&c, playing.channel_id).map_err(|e| e.to_string())?.ok_or("channel not found")?;
+        c.execute(
+            "INSERT INTO recordings(source_id, channel_id, channel_name, title, start, stop, status, catchup)
+             VALUES(?,?,?,?,?,?,'recording',?)",
+            params![playing.source_id, playing.channel_id, ch.dn, title, start, stop, playing.catchup as i64],
+        )
+        .map_err(|e| e.to_string())?;
+        (c_dir, ch.dn, c.last_insert_rowid())
+    };
+    let path = file_for(&c_dir, &channel_name, title, start);
+    if let Err(e) = s.player()?.set("stream-record", &path.to_string_lossy()) {
+        if let Ok(c) = s.db.conn.lock() {
+            let _ = set_status(&c, id, "failed", Some(&e), None);
+        }
+        return Err(e);
+    }
+    if let Ok(c) = s.db.conn.lock() {
+        let _ = set_status(&c, id, "recording", None, Some(&path.to_string_lossy()));
+    }
+    *s.active_rec.lock().map_err(|_| "lock")? = Some(id);
+    let _ = app.emit("recording-changed", id);
+    Ok(id)
+}
+
 pub fn release_for_playback(app: &AppHandle, s: &AppState) {
     release_active(app, s, "done", Some("stopped: the connection was used for something else"));
 }
@@ -202,6 +262,7 @@ fn start_live(app: &AppHandle, s: &AppState, c_dir: &PathBuf, r: &Rec) -> Result
     let path = file_for(c_dir, &r.channel, &r.title, r.start);
     let player = s.player()?;
     player.load_live(&url)?;
+    set_playing(s, Some(Playing { source_id: r.source_id, channel_id: r.channel_id, catchup: false }));
     player.set("stream-record", &path.to_string_lossy())?;
     mark_started(app, s, r, &path)
 }
@@ -213,6 +274,7 @@ fn start_catchup(app: &AppHandle, s: &AppState, c_dir: &PathBuf, r: &Rec) -> Res
     let path = file_for(c_dir, &r.channel, &r.title, r.start);
     let player = s.player()?;
     player.load(&url, None)?;
+    set_playing(s, Some(Playing { source_id: r.source_id, channel_id: r.channel_id, catchup: true }));
     player.set("stream-record", &path.to_string_lossy())?;
     mark_started(app, s, r, &path)
 }
@@ -245,7 +307,7 @@ fn tick(app: &AppHandle, warned: &mut HashSet<i64>) {
 
     if let Some(id) = active {
         if let Some(r) = rows.iter().find(|r| r.id == id) {
-            if t >= r.stop {
+            if !r.catchup && t >= r.stop {
                 release_active(app, &s, "done", None);
                 if let Ok(p) = s.player() {
                     let _ = p.stop();

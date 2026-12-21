@@ -1,6 +1,6 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
-  closePlayer, cycleTheme, stopPlayback, toggleMute, volumeStep, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
+  closePlayer, cycleTheme, stopPlayback, toggleMute, toggleRecord, volumeStep, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
   selected, setTheme, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection } from "./scroll";
@@ -144,6 +144,9 @@ function playerKey(e: KeyboardEvent) {
       break;
     case "l": case "L":
       if (P.mode === "catchup" && P.channel) openLive(P.channel);
+      break;
+    case "r": case "R":
+      toggleRecord();
       break;
     case "+": case "=":
       volumeStep(1);

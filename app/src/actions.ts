@@ -416,6 +416,41 @@ async function restoreLast() {
   await tune(get().channels[row]);
 }
 
+export async function toggleRecord() {
+  const s = get();
+  if (s.activeRec != null) {
+    await api.stopRecording().catch(e => toast(errText(e)));
+    set({ activeRec: null });
+    toast("Recording stopped");
+    return;
+  }
+  const P = s.player;
+  const c = P?.channel ?? s.playing;
+  if (!c) return toast("Nothing is playing");
+  let title: string;
+  let start: number;
+  let stop: number;
+  if (P?.mode === "catchup" && P.prog) {
+    const pr = P.prog;
+    title = pr[3];
+    start = pr[1];
+    stop = pr[2];
+  } else {
+    const p = progAt(c, s.now);
+    title = p ? p[3] : c.dn;
+    start = s.now;
+    stop = 0;
+  }
+  if (!(await api.getSetting("recordings_dir")) && !(await chooseRecordingsFolder())) return;
+  try {
+    const id = await api.recordNow(title, start, stop);
+    set({ activeRec: id });
+    toast(`Recording: ${title}`);
+  } catch (e) {
+    toast(errText(e));
+  }
+}
+
 export async function cancelRecordingWarning(id: number) {
   set({ recWarn: null });
   await api.cancelRecording(id).catch(e => toast(errText(e)));
@@ -447,6 +482,9 @@ export async function init() {
     await reloadCatalogue();
   });
   on.recordingWarning(w => set({ recWarn: { ...w, at: Date.now() } }));
+  on.recordingChanged(id => {
+    if (get().activeRec === id) set({ activeRec: null });
+  });
   on.recordingStarted(r => {
     set({ recWarn: null });
     toast(`Recording: ${r.title} · ${r.channel}`);
