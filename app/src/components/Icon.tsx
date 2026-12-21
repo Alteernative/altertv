@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { imgSrc } from "../util";
 
 const PATHS: Record<string, string> = {
   tv: '<rect width="20" height="15" x="2" y="7" rx="2"/><polyline points="17 2 12 7 7 2"/>',
@@ -46,7 +47,7 @@ export function Logo({ c, className = "logo" }: { c: { ini: string; logo: string
   const [failed, setFailed] = useState<string | null>(null);
   return (
     <span className={className} data-i={c.ini}>
-      {c.logo && c.logo !== failed ? <img loading="lazy" src={c.logo} alt="" onError={() => setFailed(c.logo)} /> : null}
+      {c.logo && c.logo !== failed ? <img loading="lazy" src={imgSrc(c.logo)} alt="" onError={() => setFailed(c.logo)} /> : null}
     </span>
   );
 }

@@ -1,6 +1,7 @@
 mod catalog;
 mod recording;
 mod db;
+mod images;
 mod import;
 mod names;
 mod player;
@@ -869,6 +870,10 @@ fn bootstrap_dev_source(db: &Db, dir: &std::path::Path) -> Res<()> {
 pub fn run() {
     let dev = DevConfig::from_env();
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol(images::SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || responder.respond(images::serve(&app, request.uri(), USER_AGENT)));
+        })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
@@ -901,6 +906,8 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            let h = app.handle().clone();
+            std::thread::spawn(move || images::prune(&h));
             let db_path = std::env::var("IPTV_DB")
                 .map(PathBuf::from)
                 .unwrap_or(app.path().app_data_dir()?.join("iptv.db"));
