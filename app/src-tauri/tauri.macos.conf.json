@@ -13,7 +13,8 @@
     ],
     "resources": {
       "vendor-macos/*.dylib": "./",
-      "vendor-macos/MoltenVK_icd.json": "./MoltenVK_icd.json"
+      "vendor-macos/MoltenVK_icd.json": "./MoltenVK_icd.json",
+      "mpv-scripts/pip-controls.lua": "./pip-controls.lua"
     },
     "macOS": {
       "minimumSystemVersion": "11.0"
