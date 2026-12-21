@@ -281,6 +281,7 @@ fn start_live(app: &AppHandle, s: &AppState, c_dir: &PathBuf, r: &Rec) -> Result
     let url = s.playable(urls::xtream_live(&src.addr, sid, "ts"))?;
     let path = file_for(c_dir, &r.channel, &r.title, r.start);
     let player = s.player()?;
+    crate::apply_audio_order(s);
     player.load_live(&url)?;
     set_playing(s, Some(Playing { source_id: r.source_id, channel_id: r.channel_id, catchup: false }));
     player.set("stream-record", &path.to_string_lossy())?;
@@ -293,6 +294,7 @@ fn start_catchup(app: &AppHandle, s: &AppState, c_dir: &PathBuf, r: &Rec) -> Res
     let url = s.playable(urls::xtream_catchup(&src.addr, sid, r.start, r.stop))?;
     let path = file_for(c_dir, &r.channel, &r.title, r.start);
     let player = s.player()?;
+    crate::apply_audio_order(s);
     player.load(&url, None)?;
     set_playing(s, Some(Playing { source_id: r.source_id, channel_id: r.channel_id, catchup: true }));
     player.set("stream-record", &path.to_string_lossy())?;
@@ -348,7 +350,8 @@ fn tick(app: &AppHandle, warned: &mut HashSet<i64>) {
     }
     for r in rows.iter().filter(|r| r.status == "scheduled") {
         if !r.catchup && r.start - t <= WARN_SECS && r.start - t > -60 && warned.insert(r.id) {
-            let _ = app.emit("recording-warning", Warning { id: r.id, channel: r.channel.clone(), title: r.title.clone(), start: r.start, seconds: (r.start - t).max(0) });
+            crate::show_main(app);
+        let _ = app.emit("recording-warning", Warning { id: r.id, channel: r.channel.clone(), title: r.title.clone(), start: r.start, seconds: (r.start - t).max(0) });
         }
     }
     let c_dir = match s.db.conn.lock().map_err(|_| "lock".to_string()).and_then(|c| dir(&c).map_err(|e| e.to_string())) {

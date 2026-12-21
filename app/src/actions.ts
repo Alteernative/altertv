@@ -507,6 +507,11 @@ export async function init() {
     toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes` : `Refresh failed: ${d.error}`);
     await reloadCatalogue();
   });
+  on.appHidden(() => {
+    if (get().activeRec != null) return;
+    document.body.classList.remove("player-open");
+    set({ player: null, playing: null, playingCatchup: false, playState: "idle", playError: null, stats: null, volFlash: 0 });
+  });
   on.recordingWarning(w => set({ recWarn: { ...w, at: Date.now() } }));
   on.recordingChanged(id => {
     if (get().activeRec === id) set({ activeRec: null });
