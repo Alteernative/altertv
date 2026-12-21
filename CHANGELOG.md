@@ -21,6 +21,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ### Fixed
 - Settings: refresh progress now shows on the playlist card (it always said "Starting…").
+- Player: a channel, movie, episode or recording no longer starts paused because the previous one was paused.
+  Live TV stayed frozen on its first frame, and Space could not unpause it.
+- Recordings: after pausing and resuming a recording, the parts are joined completely and the
+  `(part N).ts` files are removed. Before, the last part was sometimes copied while mpv was still writing it
+  and left behind next to the recording.
 - macOS: Escape and other keys work straight after entering full screen (before, the picture had to be clicked
   first), and mpv's video window no longer takes the keyboard.
 - macOS: the video lines up with the interface: it sat 38 pt too low in full screen (mpv kept its window below
