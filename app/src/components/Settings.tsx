@@ -210,6 +210,8 @@ export function Settings() {
   const [adding, setAdding] = useState<"xtream" | "m3u" | null>(null);
   const [fmtLive, setFmtLive] = useSetting("live_format", "ts");
   const [readAhead, setReadAhead] = useSetting("read_ahead_mib", "32");
+  const [audioOrder, setAudioOrder] = useSetting("audio_order", "french");
+  const [closeMode, setCloseMode] = useSetting("close_to_tray", "tray");
   const [country, setCountry] = useSetting("preferred_country", "FR");
   useEffect(() => {
     const t = window.setInterval(() => api.listSources().then(s => set({ sources: s })), 2000);
@@ -256,6 +258,14 @@ export function Settings() {
           <div className="opt">
             <div>Live format<small>MPEG-TS is lowest latency; HLS allows a short rewind window</small></div>
             <Seg value={fmtLive} options={[["ts", "MPEG-TS"], ["m3u8", "HLS"]]} onPick={setFmtLive} />
+          </div>
+          <div className="opt">
+            <div>When I close the window<small>Minimize to tray keeps scheduled recordings running. Playback stops while the window is hidden</small></div>
+            <Seg value={closeMode} options={[["tray", "Minimize to tray"], ["quit", "Quit"]]} onPick={setCloseMode} />
+          </div>
+          <div className="opt">
+            <div>Audio order<small>Which language plays first when a title has several tracks. Applies to the next thing you start</small></div>
+            <Seg value={audioOrder} options={[["original", "Original first"], ["english", "English first"], ["french", "French first"]]} onPick={setAudioOrder} />
           </div>
           <div className="opt">
             <div>Read-ahead<small>Caps how far ahead VOD and catchup download. Applies after restart</small></div>

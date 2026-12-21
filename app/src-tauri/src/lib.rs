@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 const USER_AGENT: &str = "TiviMate/4.7.0";
 
@@ -440,9 +442,25 @@ pub(crate) fn source_addr(s: &AppState, source_id: i64) -> Res<import::SourceRow
     import::load_source(&c, source_id)
 }
 
+pub(crate) fn audio_languages(order: &str) -> &'static str {
+    match order {
+        "original" => "vo,vost,original,eng,en,english,fre,fra,fr",
+        "english" => "eng,en,english,fre,fra,fr,vo,vost,original",
+        _ => "fre,fra,fr,eng,en,english,vo,vost,original",
+    }
+}
+
+pub(crate) fn apply_audio_order(s: &AppState) {
+    let order = s.db.setting("audio_order").unwrap_or_else(|| "french".into());
+    if let Ok(p) = s.player() {
+        let _ = p.set("alang", audio_languages(&order));
+    }
+}
+
 #[tauri::command(async)]
 fn play_channel(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
     recording::release_for_playback(&app, &s);
+    apply_audio_order(&s);
     let ch = s.db.with(|c| catalog::channel(c, id))?.ok_or("channel not found")?;
     let src = source_addr(&s, ch.source_id)?;
     let fmt = s.db.setting("live_format").unwrap_or_else(|| "ts".into());
@@ -461,6 +479,7 @@ fn play_channel(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
 #[tauri::command(async)]
 fn play_catchup(app: AppHandle, s: State<AppState>, id: i64, start: i64, stop: i64, offset: Option<f64>) -> Res<()> {
     recording::release_for_playback(&app, &s);
+    apply_audio_order(&s);
     let ch = s.db.with(|c| catalog::channel(c, id))?.ok_or("channel not found")?;
     if ch.archive_days <= 0 {
         return Err("catchup is not available on this channel".into());
@@ -589,6 +608,7 @@ fn series_info(s: State<AppState>, source_id: i64, id: i64, refresh: bool) -> Re
 #[tauri::command(async)]
 fn play_vod(app: AppHandle, s: State<AppState>, source_id: i64, kind: String, id: i64, ext: String, start: Option<f64>) -> Res<()> {
     recording::release_for_playback(&app, &s);
+    apply_audio_order(&s);
     let src = source_addr(&s, source_id)?;
     if src.kind != "xtream" {
         return Err("movies and series need an Xtream Codes source".into());
@@ -660,6 +680,32 @@ fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Res<()> {
     window.set_fullscreen(on).map_err(|e| e.to_string())
 }
 
+pub(crate) fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+    let _ = app.emit("app-shown", ());
+}
+
+pub(crate) fn hide_to_tray(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_fullscreen(false);
+        let _ = w.hide();
+    }
+    if let Some(s) = app.try_state::<AppState>() {
+        let recording_now = s.active_rec.lock().map(|a| a.is_some()).unwrap_or(false);
+        if !recording_now {
+            if let Ok(p) = s.player() {
+                let _ = p.stop();
+            }
+            recording::set_playing(&s, None);
+        }
+    }
+    let _ = app.emit("app-hidden", ());
+}
+
 fn bootstrap_dev_source(db: &Db, dir: &std::path::Path) -> Res<()> {
     let n: i64 = db.with(|c| c.query_row("SELECT count(*) FROM sources", [], |r| r.get(0)))?;
     if n > 0 {
@@ -688,6 +734,22 @@ pub fn run() {
     let dev = DevConfig::from_env();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle();
+                let to_tray = app
+                    .try_state::<AppState>()
+                    .map(|s| s.db.setting("close_to_tray").as_deref() != Some("quit"))
+                    .unwrap_or(true);
+                if to_tray {
+                    api.prevent_close();
+                    hide_to_tray(app);
+                }
+            }
+        })
         .setup(move |app| {
             let db_path = std::env::var("IPTV_DB")
                 .map(PathBuf::from)
@@ -736,6 +798,27 @@ pub fn run() {
             }
             app.manage(state);
             recording::spawn(app.handle().clone());
+            let show = MenuItem::with_id(app, "show", "Show AlterTV", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit AlterTV", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let mut tray = TrayIconBuilder::with_id("main")
+                .tooltip("AlterTV")
+                .menu(&menu)
+                .show_menu_on_right_click(true)
+                .on_menu_event(|app, e| match e.id.as_ref() {
+                    "show" => show_main(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, e| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                        show_main(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

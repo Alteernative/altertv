@@ -122,6 +122,9 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S56 | `src/components/RecordingsView.tsx` | Play opens the saved file through the player with a fake progress key (source -1), so its progress is not stored | Keeps saved progress for streams separate | Store progress for files too |
 | S57 | `src/keys.ts` | Enter in full screen opens the channel list (by design); Enter again selects a channel. Other keys close the list | Keeps the list reachable from the keyboard | Use a dedicated key for the list |
 | S58 | `src/components/LiveView.tsx` | Preview buttons are removed from the tab order; the cause of the one-off "preview went empty" on the real stream is not confirmed | Could not reproduce offline | Log the playback stop reason and check it on the next occurrence |
+| S59 | `src-tauri/src/lib.rs` | Hiding to the tray stops live playback (unless a recording is running) to free the connection and decoder; WebView2 stays in memory (about 240 MB hidden vs 300 MB playing) | Keeps the provider connection and the decoder free | Suspend the WebView explicitly to save more memory |
+| S60 | `src-tauri/src/recording.rs` | The window is shown when a scheduled recording's warning starts, even if it was hidden | The warning must be cancellable | Setting to keep it hidden |
+| S61 | `src-tauri/src/lib.rs` | Tray icon position is not verified on screen (Windows hides new icons in the overflow arrow by default) | Checked only through the window state | Check the icon manually once |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)

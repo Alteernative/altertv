@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [Unreleased]
 
 ### Added
+- Settings › Player › Audio order: original version, English or French first (applies to the next title or channel).
+- Closing the window minimizes AlterTV to the system tray (Settings › When I close the window; "Quit" closes it).
+  Scheduled recordings keep running while it's hidden, and the window reopens by itself for the 10-second warning.
+  Tray menu: Show AlterTV, Quit.
 - Recordings view (sidebar, or **D**): recordings now recording, coming up, saved and cancelled or failed, with
   filters, file sizes, Play, Show in folder, Stop, Cancel, and Remove or Delete file. Folder setting stays in Settings.
 - Record while watching: press **R** or the record button in the player (live or catchup) to save the stream you are

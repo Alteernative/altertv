@@ -383,6 +383,7 @@ export interface RecordingStarted {
 }
 
 export const on = {
+  appHidden: (f: () => void): Promise<UnlistenFn> => listen("app-hidden", () => f()),
   recordingWarning: (f: (p: RecordingWarning) => void): Promise<UnlistenFn> =>
     listen<RecordingWarning>("recording-warning", e => f(e.payload)),
   recordingStarted: (f: (p: RecordingStarted) => void): Promise<UnlistenFn> =>
