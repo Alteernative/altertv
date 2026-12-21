@@ -58,7 +58,7 @@ kbd { font: 500 11px/1 var(--f-ui); padding: 3px 6px; border-radius: var(--r-sm)
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 #app { display: grid; grid-template-columns: var(--rail) 1fr; height: 100vh; }
 .rail {
-  position: relative; z-index: 30; width: var(--rail); display: flex; flex-direction: column; gap: 4px;
+  position: relative; z-index: 45; width: var(--rail); display: flex; flex-direction: column; gap: 4px;
   padding: 14px 12px; background: var(--s1); border-right: 1px solid var(--line);
   transition: width 180ms var(--ease), box-shadow 180ms;
 }
