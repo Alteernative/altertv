@@ -181,3 +181,6 @@ body.player-open #app, body.player-open .hints { visibility: hidden; }
 .player .recctl .recbtn-ctl { display: inline-flex; flex-direction: row; align-items: center; }
 .preview .ppause { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); padding: 7px; border-radius: var(--r); background: rgba(0,0,0,.5); opacity: 0; transition: opacity var(--t); }
 .preview:hover .ppause { opacity: 1; }
+.recctl { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; }
+.recctl .recbtn-ctl { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; height: 26px; padding: 0 9px 0 7px; border-radius: var(--r); background: rgba(255,255,255,.08); color: var(--tx); font: 600 11px/1 var(--f-ui); letter-spacing: .03em; }
+.recctl .recbtn-ctl:hover { background: rgba(255,255,255,.18); }
