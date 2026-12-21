@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { api, type PlayerStats, type Track } from "../api";
-import { closePlayer, patchPlayer, setVolume, toast, toggleMute, volumeStep, zapTo } from "../actions";
+import { closePlayer, openLive, patchPlayer, setVolume, toast, toggleMute, volumeStep, zapTo } from "../actions";
 import { playNext } from "../vod";
 import { nextAfter, progAt } from "../epg";
 import { pokePlayerUI } from "../keys";
@@ -447,6 +447,12 @@ export function Player() {
               )}
             </div>
             <div className="ctrls">
+              {P.mode === "catchup" && c && (
+                <button className="icon-btn golive" onClick={() => openLive(c)} aria-label="Go to live (L)" title="Go to live (L)">
+                  <span className="live-dot" />
+                  <span className="lbl">Live</span>
+                </button>
+              )}
               {P.mode !== "live" && (
                 <button className="icon-btn" onClick={() => api.command("cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
                   <Icon id={paused ? "play" : "pause"} />
