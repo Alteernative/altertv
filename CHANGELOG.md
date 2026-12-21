@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [Unreleased]
 
 ### Added
+- Recordings view (sidebar, or **D**): recordings now recording, coming up, saved and cancelled or failed, with
+  filters, file sizes, Play, Show in folder, Stop, Cancel, and Remove or Delete file. Folder setting stays in Settings.
 - Record while watching: press **R** or the record button in the player (live or catchup) to save the stream you are
   watching, with a REC badge while it runs. Live recordings run until you stop them (capped at 6 hours). A catchup
   recording saves the programme as it plays.

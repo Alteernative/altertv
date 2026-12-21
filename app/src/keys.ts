@@ -346,7 +346,7 @@ export function onKeyDown(e: KeyboardEvent) {
   if (s.detail) {
     if (k === "/" || k === "Escape" || k === "Backspace" || k.startsWith("Arrow")) {
       if (k !== "/") return detailKey(e);
-    } else if (!"lgms,tT".includes(k) || e.ctrlKey || e.altKey) return;
+    } else if (!"lgmsd,tT".includes(k) || e.ctrlKey || e.altKey) return;
   }
   if (k === "/" || (k.toLowerCase() === "k" && e.ctrlKey)) {
     e.preventDefault();
@@ -374,7 +374,7 @@ export function onKeyDown(e: KeyboardEvent) {
     return;
   }
   if (!e.ctrlKey && !e.altKey) {
-    const views: Record<string, "live" | "guide" | "movies" | "series" | "settings"> = { l: "live", g: "guide", m: "movies", s: "series", ",": "settings" };
+    const views: Record<string, "live" | "guide" | "movies" | "series" | "recordings" | "settings"> = { l: "live", g: "guide", m: "movies", s: "series", d: "recordings", ",": "settings" };
     const v = views[k.toLowerCase()];
     if (v) {
       if (v !== s.view) setView(v);

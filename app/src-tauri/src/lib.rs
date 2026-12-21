@@ -387,6 +387,24 @@ fn stop_recording(app: AppHandle, s: State<AppState>) -> Res<()> {
 }
 
 #[tauri::command(async)]
+fn play_recording(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
+    let path = recording::file_of(&s, id)?;
+    recording::release_for_playback(&app, &s);
+    recording::set_playing(&s, None);
+    s.player()?.load(&path, None)
+}
+
+#[tauri::command(async)]
+fn show_recording_in_folder(s: State<AppState>, id: i64) -> Res<()> {
+    let path = recording::file_of(&s, id)?;
+    std::process::Command::new("explorer")
+        .arg(format!("/select,{}", path.replace('/', "\\")))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
 fn cancel_recording(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
     recording::cancel(&app, &s, id)
 }
@@ -722,7 +740,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info, list_sources, add_source, delete_source, refresh_source,
-            schedule_recording, list_recordings, cancel_recording, delete_recording, record_now, stop_recording,
+            schedule_recording, list_recordings, cancel_recording, delete_recording, record_now, stop_recording, play_recording, show_recording_in_folder,
             get_groups, set_groups_hidden, channel_by_key, rename_group, set_group_order, reset_groups, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
             toggle_favourite, list_reminders, toggle_reminder, clear_reminders, get_setting, set_setting,
             play_channel, play_catchup, player_stop,

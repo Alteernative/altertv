@@ -3,6 +3,7 @@ import { cancelRecordingWarning, init, setTheme, setView, toast } from "./action
 import { Icon } from "./components/Icon";
 import { LiveView } from "./components/LiveView";
 import { Player } from "./components/Player";
+import { RecordingsView } from "./components/RecordingsView";
 import { Search } from "./components/Search";
 import { Settings } from "./components/Settings";
 import { Detail, VodView } from "./components/VodView";
@@ -17,6 +18,7 @@ const NAV: { view: View; icon: string; label: string; key: string }[] = [
   { view: "guide", icon: "guide", label: "TV Guide", key: "G" },
   { view: "movies", icon: "film", label: "Movies", key: "M" },
   { view: "series", icon: "layers", label: "Series", key: "S" },
+  { view: "recordings", icon: "record", label: "Recordings", key: "D" },
 ];
 
 function Rail() {
@@ -47,6 +49,7 @@ function Hints() {
     guide: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch full screen</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span></>,
     movies: <><span><kbd>↑↓←→</kbd>browse</span><span><kbd>Enter</kbd>open</span><span><kbd>Esc</kbd>back</span><span><kbd>/</kbd>search</span><span><kbd>L G M S</kbd>views</span></>,
     series: <><span><kbd>↑↓←→</kbd>browse</span><span><kbd>Enter</kbd>open</span><span><kbd>Esc</kbd>back</span><span><kbd>/</kbd>search</span><span><kbd>L G M S</kbd>views</span></>,
+    recordings: <><span><kbd>↑↓</kbd>scroll</span><span><kbd>R</kbd>record while watching</span><span><kbd>L G M S D</kbd>views</span></>,
     settings: <span>Theme and density apply immediately</span>,
   };
   return (
@@ -163,7 +166,7 @@ export default function App() {
       <div id="app">
         <Rail />
         <main id="main">
-          {view === "settings" ? <Settings /> : view === "movies" || view === "series" ? <VodView /> : <LiveView guide={view === "guide"} />}
+          {view === "settings" ? <Settings /> : view === "recordings" ? <RecordingsView /> : view === "movies" || view === "series" ? <VodView /> : <LiveView guide={view === "guide"} />}
         </main>
       </div>
       <Detail />

@@ -13,7 +13,7 @@ export interface NetPoint {
   buf: number;
 }
 
-export type View = "live" | "guide" | "movies" | "series" | "settings";
+export type View = "live" | "guide" | "movies" | "series" | "recordings" | "settings";
 
 export interface VodPlay {
   kind: "movie" | "episode";
