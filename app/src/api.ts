@@ -318,6 +318,8 @@ export const api = {
   scheduleRecording: (channelId: number, title: string, start: number, stop: number) =>
     invoke<number>("schedule_recording", { channelId, title, start, stop }),
   listRecordings: () => invoke<RecordingItem[]>("list_recordings"),
+  recordNow: (title: string, start: number, stop: number) => invoke<number>("record_now", { title, start, stop }),
+  stopRecording: () => invoke<void>("stop_recording"),
   cancelRecording: (id: number) => invoke<void>("cancel_recording", { id }),
   deleteRecording: (id: number, removeFile: boolean) => invoke<void>("delete_recording", { id, removeFile }),
   playChannel: (id: number) => invoke<void>("play_channel", { id }),
@@ -380,7 +382,7 @@ export const on = {
     listen<RecordingWarning>("recording-warning", e => f(e.payload)),
   recordingStarted: (f: (p: RecordingStarted) => void): Promise<UnlistenFn> =>
     listen<RecordingStarted>("recording-started", e => f(e.payload)),
-  recordingChanged: (f: () => void): Promise<UnlistenFn> => listen("recording-changed", () => f()),
+  recordingChanged: (f: (id: number) => void): Promise<UnlistenFn> => listen<number>("recording-changed", e => f(e.payload)),
   importProgress: (f: (p: ImportProgress) => void): Promise<UnlistenFn> => listen<ImportProgress>("import-progress", e => f(e.payload)),
   importDone: (f: (p: ImportDone) => void): Promise<UnlistenFn> => listen<ImportDone>("import-done", e => f(e.payload)),
   playerEvent: (f: (name: string) => void): Promise<UnlistenFn> => listen<string>("player-event", e => f(e.payload)),

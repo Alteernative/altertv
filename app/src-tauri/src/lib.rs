@@ -48,6 +48,7 @@ pub(crate) struct AppState {
     pub(crate) db: Arc<Db>,
     player: OnceLock<Arc<Player>>,
     pub(crate) active_rec: Mutex<Option<i64>>,
+    pub(crate) now_playing: Mutex<Option<recording::Playing>>,
     dev: DevConfig,
     importing: Mutex<HashSet<i64>>,
     http: OnceLock<Arc<HttpFetch>>,
@@ -376,6 +377,16 @@ fn list_recordings(s: State<AppState>) -> Res<Vec<recording::Rec>> {
 }
 
 #[tauri::command(async)]
+fn record_now(app: AppHandle, s: State<AppState>, title: String, start: i64, stop: i64) -> Res<i64> {
+    recording::record_now(&app, &s, &title, start, stop)
+}
+
+#[tauri::command(async)]
+fn stop_recording(app: AppHandle, s: State<AppState>) -> Res<()> {
+    recording::stop_active(&app, &s)
+}
+
+#[tauri::command(async)]
 fn cancel_recording(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
     recording::cancel(&app, &s, id)
 }
@@ -425,6 +436,7 @@ fn play_channel(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
     };
     let url = s.playable(url)?;
     s.player()?.load_live(&url)?;
+    recording::set_playing(&s, Some(recording::Playing { source_id: ch.source_id, channel_id: id, catchup: false }));
     s.db.with(|c| catalog::touch_recent(c, ch.source_id, &ch.key))
 }
 
@@ -442,7 +454,9 @@ fn play_catchup(app: AppHandle, s: State<AppState>, id: i64, start: i64, stop: i
         _ => return Err("catchup for M3U playlists is not supported yet".into()),
     };
     let url = s.playable(url)?;
-    s.player()?.load(&url, offset)
+    s.player()?.load(&url, offset)?;
+    recording::set_playing(&s, Some(recording::Playing { source_id: ch.source_id, channel_id: id, catchup: true }));
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -567,6 +581,7 @@ fn play_vod(app: AppHandle, s: State<AppState>, source_id: i64, kind: String, id
         k => return Err(format!("unknown kind {k}")),
     };
     let url = s.playable_as(url, true)?;
+    recording::set_playing(&s, None);
     s.player()?.load(&url, start.filter(|t| *t > 1.0))
 }
 
@@ -594,6 +609,7 @@ fn search_vod(s: State<AppState>, q: String) -> Res<Vec<vod::Item>> {
 #[tauri::command(async)]
 fn player_stop(app: AppHandle, s: State<AppState>) -> Res<()> {
     recording::release_for_playback(&app, &s);
+    recording::set_playing(&s, None);
     s.player()?.stop()
 }
 
@@ -685,6 +701,7 @@ pub fn run() {
                 vod_fetch: Mutex::new(()),
                 clock_offset: offset,
                 active_rec: Mutex::new(None),
+                now_playing: Mutex::new(None),
             };
             let win = app.get_webview_window("main").ok_or("main window missing")?;
             let parent = win.hwnd()?.0 as isize;
@@ -705,7 +722,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info, list_sources, add_source, delete_source, refresh_source,
-            schedule_recording, list_recordings, cancel_recording, delete_recording,
+            schedule_recording, list_recordings, cancel_recording, delete_recording, record_now, stop_recording,
             get_groups, set_groups_hidden, channel_by_key, rename_group, set_group_order, reset_groups, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
             toggle_favourite, list_reminders, toggle_reminder, clear_reminders, get_setting, set_setting,
             play_channel, play_catchup, player_stop,
