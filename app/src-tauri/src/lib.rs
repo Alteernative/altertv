@@ -742,7 +742,7 @@ pub fn run() {
                 let app = window.app_handle();
                 let to_tray = app
                     .try_state::<AppState>()
-                    .map(|s| s.db.setting("close_to_tray").as_deref() != Some("quit"))
+                    .map(|s| !matches!(s.db.setting("close_to_tray").as_deref(), Some("0") | Some("quit")))
                     .unwrap_or(true);
                 if to_tray {
                     api.prevent_close();
