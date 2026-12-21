@@ -9,6 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [0.4.0] - 2026-12-21
 
 ### Added
+- Live preview in the guide: play/pause button at the top of the preview (hover to show).
 - Recordings can be paused and resumed (player: P or the pause button; Recordings view: Pause / Resume) and stopped. A paused
   recording is saved as parts; the parts are joined into one file when the recording stops.
 - Only one AlterTV runs at a time: opening it again brings the open window back (restored and maximized).

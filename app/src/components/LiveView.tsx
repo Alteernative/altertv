@@ -40,8 +40,10 @@ function Preview() {
   const playState = useStore(s => s.playState);
   const playError = useStore(s => s.playError);
   const now = useStore(s => s.now);
+  const stats = useStore(s => s.stats);
   useStore(s => s.epgVersion);
   const p = playing ? progAt(playing, now) : undefined;
+  const paused = stats?.props.pause === "yes";
   return (
     <div className="preview-wrap">
       <div className="preview-mask" />
@@ -67,6 +69,9 @@ function Preview() {
             {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
             <button className="max" tabIndex={-1} onClick={() => openLive(playing)} aria-label="Full screen">
               <Icon id="max" sm />
+            </button>
+            <button className="ppause" tabIndex={-1} onClick={() => api.command("cycle", "pause").catch(() => undefined)} aria-label={paused ? "Play" : "Pause"} title={paused ? "Play" : "Pause"}>
+              <Icon id={paused ? "play" : "pause"} sm />
             </button>
             <div className="pvol">
               <Volume compact />
