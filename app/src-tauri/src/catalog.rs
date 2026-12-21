@@ -237,6 +237,15 @@ pub fn channel(c: &Connection, id: i64) -> rusqlite::Result<Option<Channel>> {
     c.query_row(&format!("SELECT {CHANNEL_COLS} FROM channels c WHERE c.id=?"), [id], channel_from_row).optional()
 }
 
+pub fn channel_by_key(c: &Connection, source_id: i64, key: &str) -> rusqlite::Result<Option<Channel>> {
+    c.query_row(
+        &format!("SELECT {CHANNEL_COLS} FROM channels c WHERE c.source_id=? AND c.ext_key=? ORDER BY c.sort LIMIT 1"),
+        params![source_id, key],
+        channel_from_row,
+    )
+    .optional()
+}
+
 pub fn channel_by_num(c: &Connection, num: i64) -> rusqlite::Result<Option<Channel>> {
     c.query_row(&format!("SELECT {CHANNEL_COLS} FROM channels c WHERE c.num=? ORDER BY c.source_id, c.sort LIMIT 1"), [num], channel_from_row)
         .optional()

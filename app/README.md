@@ -109,6 +109,7 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S43 | `src/actions.ts` | Moving a group rewrites the order of the whole source (one request, no animation) | Simple, correct | Fine up to a few thousand groups |
 | S44 | `src/components/Player.tsx` | Stream-info charts sample the 1 Hz stats feed and keep 150 points (2.5 min); the download scale is 2× the stream bitrate, so the start-up burst is clipped | Simple, no extra polling | Keep |
 | S45 | `src-tauri/src/lib.rs` | `IPTV_DEV_CLOCK=auto` moves the whole app clock (guide, now line, reminders, catchup times) into the saved guide's period when today is outside it | Saved guide is from 17–24 Dec; without this the offline guide is empty | Never set with real streams (catchup times would be wrong). Remove when the dev data is refreshed |
+| S46 | `src/actions.ts` | Last channel is stored as (source, provider channel id) and restored on start, which starts playback automatically (uses the one provider connection on launch) | Quick resume | Setting to choose: restore selection only / restore and play |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)

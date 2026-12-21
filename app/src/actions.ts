@@ -164,6 +164,7 @@ export function setView(view: View) {
     return;
   }
   set({ view, zone: "grid", detail: null });
+  if (view === "live" || view === "guide") api.setSetting("last_view", view).catch(() => undefined);
 }
 
 export function setLook(theme: ThemeId, density: Density) {
@@ -187,6 +188,7 @@ export async function tune(c: Channel) {
   set({ playingCatchup: false, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, playState: "opening", playError: null, stats: null });
   try {
     await api.playChannel(c.id);
+    api.setSetting("last_channel", JSON.stringify({ sourceId: c.sourceId, key: c.key })).catch(() => undefined);
     refreshLibrary();
   } catch (e) {
     set({ playState: "error", playError: errText(e) });
@@ -374,6 +376,20 @@ function checkReminders() {
   }
 }
 
+async function restoreLast() {
+  const [raw, view] = await Promise.all([api.getSetting("last_channel"), api.getSetting("last_view")]);
+  if (view === "guide") set({ view: "guide" });
+  if (!raw) return;
+  const ref = JSON.parse(raw) as { sourceId: number; key: string };
+  const c = await api.channelByKey(ref.sourceId, ref.key).catch(() => null);
+  if (!c || c.group == null) return;
+  await loadChannels({ kind: "group", id: c.group }, { ft: get().now });
+  const row = get().channels.findIndex(x => x.id === c.id);
+  if (row < 0) return;
+  set({ row, progId: null });
+  await tune(get().channels[row]);
+}
+
 let started = false;
 export async function init() {
   if (started) return;
@@ -418,6 +434,7 @@ export async function init() {
     checkReminders();
   }, 15000);
   await reloadCatalogue();
+  await restoreLast();
   const sources = get().sources;
   for (const src of sources) {
     if (!src.lastRefresh && !src.importing) api.refreshSource(src.id, true).catch(e => toast(errText(e)));
