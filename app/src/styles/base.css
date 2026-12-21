@@ -23,8 +23,8 @@
   --r-sm: 5px; --r: 8px; --r-lg: 10px; --r-chip: 15px;
   --glass: blur(18px) saturate(140%);
   --ov: rgba(14,19,26,.86);
-  --brand-bg: linear-gradient(135deg, var(--ac), color-mix(in srgb, var(--ac) 40%, #a855f7));
-  --brand-shadow: 0 0 18px var(--ac-line);
+  --brand-mark: var(--ac);
+  --brand-dot: var(--live);
   --hdr-bg: linear-gradient(90deg, #7C3AED, #DB2777); --hdr-tx: #fff;
   --warn-tx: #FCD34D; --rating: #FCD34D;
   --rail: 72px;
@@ -63,8 +63,13 @@ kbd { font: 500 11px/1 var(--f-ui); padding: 3px 6px; border-radius: var(--r-sm)
   transition: width 180ms var(--ease), box-shadow 180ms;
 }
 .rail:hover { width: 220px; box-shadow: 20px 0 40px rgba(0,0,0,.45); transition: width 260ms var(--ease), box-shadow 260ms; transition-delay: 180ms; }
-.brand { height: 40px; display: grid; place-items: start; padding-left: 12px; margin-bottom: 14px; }
-.brand-dot { width: 24px; height: 24px; border-radius: var(--r); background: var(--brand-bg); box-shadow: var(--brand-shadow); }
+.brand { height: 40px; display: flex; align-items: center; gap: 12px; padding-left: 12px; margin-bottom: 14px; white-space: nowrap; overflow: hidden; }
+.brand-mark { width: 24px; height: 24px; flex: none; }
+.brand-a { fill: var(--brand-mark); }
+.brand-dot { fill: var(--brand-dot); }
+.brand-name { font: 600 18px/1 var(--f-display); letter-spacing: .3px; color: var(--tx); opacity: 0; transition: opacity 90ms; }
+.brand-name b { font-weight: inherit; color: var(--brand-mark); }
+.rail:hover .brand-name { opacity: 1; transition: opacity 180ms; transition-delay: 90ms; }
 .nav {
   display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 12px; border-radius: var(--r-lg);
   color: var(--tx2); white-space: nowrap; overflow: hidden; transition: background var(--t), color var(--t);
