@@ -6,6 +6,11 @@ tasklist /FI "IMAGENAME eq IPTVSmartersPro.exe" | find /I "IPTVSmartersPro.exe" 
   pause
   exit /b 1
 )
+tasklist /FI "IMAGENAME eq altertv.exe" | find /I "altertv.exe" >nul && (
+  echo AlterTV is already running with different settings. Close it first, then start again.
+  pause
+  exit /b 1
+)
 set "IPTV_DEV_DATA=%~dp0..\research"
 set "IPTV_DEV_STREAM="
 set "IPTV_DEV_VOD_STREAM="
