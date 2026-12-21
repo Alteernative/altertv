@@ -219,7 +219,7 @@ export function Volume({ compact }: { compact?: boolean }) {
         volumeStep(e.deltaY < 0 ? 1 : -1);
       }}
     >
-      <button className="icon-btn" onClick={toggleMute} aria-label={m ? "Unmute (M)" : "Mute (M)"} title={m ? "Unmute (M)" : "Mute (M)"}>
+      <button className="icon-btn" tabIndex={compact ? -1 : undefined} onClick={toggleMute} aria-label={m ? "Unmute (M)" : "Mute (M)"} title={m ? "Unmute (M)" : "Mute (M)"}>
         <Icon id={m || v === 0 ? "mute" : "volume"} sm={compact} />
       </button>
       <input

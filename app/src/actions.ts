@@ -548,6 +548,10 @@ export async function init() {
     set({ now: nowS() });
     checkReminders();
   }, 15000);
+  window.setInterval(() => {
+    api.groups(nowS()).then(groups => set({ groups }), () => undefined);
+    api.reminders(nowS()).then(reminders => set({ reminders }), () => undefined);
+  }, 5000);
   await reloadCatalogue();
   await restoreLast();
   const sources = get().sources;

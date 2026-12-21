@@ -4,7 +4,7 @@ import { openMenu } from "../actions";
 import { useStore } from "../store";
 import { cx, hms } from "../util";
 import {
-  closeDetail, epCode, openDetail, playEpisode, playMovie, resumeEpisode, selectCategory, setSeason, setSort, showMore, SORTS, toggleWatched,
+  refreshContinue, closeDetail, epCode, openDetail, playEpisode, playMovie, resumeEpisode, selectCategory, setSeason, setSort, showMore, SORTS, toggleWatched,
 } from "../vod";
 import { Icon } from "./Icon";
 import { codecName } from "./Player";
@@ -123,6 +123,10 @@ function Categories() {
 
 export function VodView() {
   const v = useStore(s => s.vod);
+  useEffect(() => {
+    const t = window.setInterval(() => refreshContinue(), 5000);
+    return () => clearInterval(t);
+  }, []);
   const gridRef = useRef<HTMLDivElement>(null);
   const isM = v.kind === "movie";
   const cat = v.cats.find(c => c.id === v.cat?.id && c.sourceId === v.cat?.sourceId);
