@@ -315,6 +315,11 @@ export const api = {
   toggleReminder: (reminder: Reminder) => invoke<boolean>("toggle_reminder", { reminder }),
   getSetting: (key: string) => invoke<string | null>("get_setting", { key }),
   setSetting: (key: string, value: string) => invoke<void>("set_setting", { key, value }),
+  scheduleRecording: (channelId: number, title: string, start: number, stop: number) =>
+    invoke<number>("schedule_recording", { channelId, title, start, stop }),
+  listRecordings: () => invoke<RecordingItem[]>("list_recordings"),
+  cancelRecording: (id: number) => invoke<void>("cancel_recording", { id }),
+  deleteRecording: (id: number, removeFile: boolean) => invoke<void>("delete_recording", { id, removeFile }),
   playChannel: (id: number) => invoke<void>("play_channel", { id }),
   playCatchup: (id: number, start: number, stop: number, offset?: number) =>
     invoke<void>("play_catchup", { id, start, stop, offset }),
@@ -339,7 +344,43 @@ export const api = {
   setFullscreen: (on: boolean) => invoke<void>("set_fullscreen", { on }),
 };
 
+export interface RecordingItem {
+  id: number;
+  sourceId: number;
+  channelId: number;
+  channel: string;
+  title: string;
+  start: number;
+  stop: number;
+  status: "scheduled" | "queued" | "recording" | "done" | "cancelled" | "failed";
+  file: string | null;
+  error: string | null;
+  catchup: boolean;
+}
+
+export interface RecordingWarning {
+  id: number;
+  channel: string;
+  title: string;
+  start: number;
+  seconds: number;
+}
+
+export interface RecordingStarted {
+  id: number;
+  sourceId: number;
+  key: string;
+  catchup: boolean;
+  title: string;
+  channel: string;
+}
+
 export const on = {
+  recordingWarning: (f: (p: RecordingWarning) => void): Promise<UnlistenFn> =>
+    listen<RecordingWarning>("recording-warning", e => f(e.payload)),
+  recordingStarted: (f: (p: RecordingStarted) => void): Promise<UnlistenFn> =>
+    listen<RecordingStarted>("recording-started", e => f(e.payload)),
+  recordingChanged: (f: () => void): Promise<UnlistenFn> => listen("recording-changed", () => f()),
   importProgress: (f: (p: ImportProgress) => void): Promise<UnlistenFn> => listen<ImportProgress>("import-progress", e => f(e.payload)),
   importDone: (f: (p: ImportDone) => void): Promise<UnlistenFn> => listen<ImportDone>("import-done", e => f(e.payload)),
   playerEvent: (f: (name: string) => void): Promise<UnlistenFn> => listen<string>("player-event", e => f(e.payload)),

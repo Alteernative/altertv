@@ -24,6 +24,8 @@ quick-xml = "0.37"
 unicode-normalization = "0.1"
 ureq = "3"
 windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+tauri-plugin-dialog = "2"
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 
 [profile.dev]
 opt-level = 1

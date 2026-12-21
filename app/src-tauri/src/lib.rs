@@ -1,4 +1,5 @@
 mod catalog;
+mod recording;
 mod db;
 mod import;
 mod names;
@@ -43,9 +44,10 @@ impl DevConfig {
     }
 }
 
-struct AppState {
-    db: Arc<Db>,
+pub(crate) struct AppState {
+    pub(crate) db: Arc<Db>,
     player: OnceLock<Arc<Player>>,
+    pub(crate) active_rec: Mutex<Option<i64>>,
     dev: DevConfig,
     importing: Mutex<HashSet<i64>>,
     http: OnceLock<Arc<HttpFetch>>,
@@ -75,7 +77,7 @@ impl AppState {
         Ok(self.http.get_or_init(|| Arc::new(HttpFetch::new(USER_AGENT))).clone())
     }
 
-    fn playable(&self, url: String) -> Result<String, String> {
+    pub(crate) fn playable(&self, url: String) -> Result<String, String> {
         self.playable_as(url, false)
     }
 
@@ -94,12 +96,12 @@ impl AppState {
         Ok(url)
     }
 
-    fn player(&self) -> Result<&Arc<Player>, String> {
+    pub(crate) fn player(&self) -> Result<&Arc<Player>, String> {
         self.player.get().ok_or_else(|| "player not ready".into())
     }
 }
 
-type Res<T> = Result<T, String>;
+pub(crate) type Res<T> = Result<T, String>;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -363,6 +365,27 @@ fn list_reminders(s: State<AppState>, now: i64) -> Res<Vec<Reminder>> {
 }
 
 #[tauri::command(async)]
+fn schedule_recording(s: State<AppState>, channel_id: i64, title: String, start: i64, stop: i64) -> Res<i64> {
+    let c = s.db.conn.lock().map_err(|_| "lock")?;
+    recording::schedule(&c, channel_id, &title, start, stop)
+}
+
+#[tauri::command(async)]
+fn list_recordings(s: State<AppState>) -> Res<Vec<recording::Rec>> {
+    s.db.with(|c| recording::list(c))
+}
+
+#[tauri::command(async)]
+fn cancel_recording(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
+    recording::cancel(&app, &s, id)
+}
+
+#[tauri::command(async)]
+fn delete_recording(s: State<AppState>, id: i64, remove_file: bool) -> Res<()> {
+    recording::delete(&s, id, remove_file)
+}
+
+#[tauri::command(async)]
 fn clear_reminders(s: State<AppState>, source_id: Option<i64>, key: Option<String>) -> Res<usize> {
     let ch = source_id.zip(key);
     s.db.with(|c| catalog::clear_reminders(c, ch.as_ref().map(|(id, k)| (*id, k.as_str()))))
@@ -383,13 +406,14 @@ fn set_setting(s: State<AppState>, key: String, value: String) -> Res<()> {
     s.db.set_setting(&key, &value)
 }
 
-fn source_addr(s: &AppState, source_id: i64) -> Res<import::SourceRow> {
+pub(crate) fn source_addr(s: &AppState, source_id: i64) -> Res<import::SourceRow> {
     let c = s.db.conn.lock().map_err(|_| "db lock poisoned")?;
     import::load_source(&c, source_id)
 }
 
 #[tauri::command(async)]
-fn play_channel(s: State<AppState>, id: i64) -> Res<()> {
+fn play_channel(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
+    recording::release_for_playback(&app, &s);
     let ch = s.db.with(|c| catalog::channel(c, id))?.ok_or("channel not found")?;
     let src = source_addr(&s, ch.source_id)?;
     let fmt = s.db.setting("live_format").unwrap_or_else(|| "ts".into());
@@ -405,7 +429,8 @@ fn play_channel(s: State<AppState>, id: i64) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn play_catchup(s: State<AppState>, id: i64, start: i64, stop: i64, offset: Option<f64>) -> Res<()> {
+fn play_catchup(app: AppHandle, s: State<AppState>, id: i64, start: i64, stop: i64, offset: Option<f64>) -> Res<()> {
+    recording::release_for_playback(&app, &s);
     let ch = s.db.with(|c| catalog::channel(c, id))?.ok_or("channel not found")?;
     if ch.archive_days <= 0 {
         return Err("catchup is not available on this channel".into());
@@ -452,7 +477,7 @@ struct VodItems {
     offline: bool,
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
@@ -530,7 +555,8 @@ fn series_info(s: State<AppState>, source_id: i64, id: i64, refresh: bool) -> Re
 }
 
 #[tauri::command(async)]
-fn play_vod(s: State<AppState>, source_id: i64, kind: String, id: i64, ext: String, start: Option<f64>) -> Res<()> {
+fn play_vod(app: AppHandle, s: State<AppState>, source_id: i64, kind: String, id: i64, ext: String, start: Option<f64>) -> Res<()> {
+    recording::release_for_playback(&app, &s);
     let src = source_addr(&s, source_id)?;
     if src.kind != "xtream" {
         return Err("movies and series need an Xtream Codes source".into());
@@ -566,7 +592,8 @@ fn search_vod(s: State<AppState>, q: String) -> Res<Vec<vod::Item>> {
 }
 
 #[tauri::command(async)]
-fn player_stop(s: State<AppState>) -> Res<()> {
+fn player_stop(app: AppHandle, s: State<AppState>) -> Res<()> {
+    recording::release_for_playback(&app, &s);
     s.player()?.stop()
 }
 
@@ -626,6 +653,7 @@ fn bootstrap_dev_source(db: &Db, dir: &std::path::Path) -> Res<()> {
 pub fn run() {
     let dev = DevConfig::from_env();
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let db_path = std::env::var("IPTV_DB")
                 .map(PathBuf::from)
@@ -656,6 +684,7 @@ pub fn run() {
                 http: OnceLock::new(),
                 vod_fetch: Mutex::new(()),
                 clock_offset: offset,
+                active_rec: Mutex::new(None),
             };
             let win = app.get_webview_window("main").ok_or("main window missing")?;
             let parent = win.hwnd()?.0 as isize;
@@ -671,10 +700,12 @@ pub fn run() {
                 }
             }
             app.manage(state);
+            recording::spawn(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app_info, list_sources, add_source, delete_source, refresh_source,
+            schedule_recording, list_recordings, cancel_recording, delete_recording,
             get_groups, set_groups_hidden, channel_by_key, rename_group, set_group_order, reset_groups, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
             toggle_favourite, list_reminders, toggle_reminder, clear_reminders, get_setting, set_setting,
             play_channel, play_catchup, player_stop,

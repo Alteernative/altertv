@@ -99,6 +99,7 @@ export interface State {
   now: number;
   themePop: boolean;
   menu: { x: number; y: number; items: MenuItem[] } | null;
+  recWarn: { id: number; channel: string; title: string; start: number; seconds: number; at: number } | null;
   vod: VodState;
   detail: Detail;
   volume: number;
@@ -139,6 +140,7 @@ let state: State = {
   now: nowS(),
   themePop: false,
   menu: null,
+  recWarn: null,
   vod: { kind: "movie", cats: [], cat: null, items: [], shown: 0, sort: "", loading: false, error: null, offline: false, cont: [] },
   detail: null,
   volume: 100,

@@ -1,0 +1,305 @@
+use crate::{catalog, now, source_addr, urls, AppState, Res};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::Duration;
+use chrono::TimeZone;
+use tauri::{AppHandle, Emitter, Manager};
+
+pub const WARN_SECS: i64 = 10;
+pub const DIR_KEY: &str = "recordings_dir";
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Rec {
+    pub id: i64,
+    pub source_id: i64,
+    pub channel_id: i64,
+    pub channel: String,
+    pub title: String,
+    pub start: i64,
+    pub stop: i64,
+    pub status: String,
+    pub file: Option<String>,
+    pub error: Option<String>,
+    pub catchup: bool,
+}
+
+pub fn list(c: &Connection) -> rusqlite::Result<Vec<Rec>> {
+    let mut st = c.prepare(
+        "SELECT id, source_id, channel_id, channel_name, title, start, stop, status, file, error, catchup
+         FROM recordings ORDER BY start DESC LIMIT 300",
+    )?;
+    let v = st
+        .query_map([], |r| {
+            Ok(Rec {
+                id: r.get(0)?,
+                source_id: r.get(1)?,
+                channel_id: r.get(2)?,
+                channel: r.get(3)?,
+                title: r.get(4)?,
+                start: r.get(5)?,
+                stop: r.get(6)?,
+                status: r.get(7)?,
+                file: r.get(8)?,
+                error: r.get(9)?,
+                catchup: r.get::<_, i64>(10)? != 0,
+            })
+        })?
+        .collect();
+    v
+}
+
+pub fn get(c: &Connection, id: i64) -> rusqlite::Result<Option<Rec>> {
+    Ok(list(c)?.into_iter().find(|r| r.id == id))
+}
+
+pub fn set_status(c: &Connection, id: i64, status: &str, error: Option<&str>, file: Option<&str>) -> rusqlite::Result<()> {
+    c.execute(
+        "UPDATE recordings SET status=?, error=coalesce(?, error), file=coalesce(?, file) WHERE id=?",
+        params![status, error, file, id],
+    )?;
+    Ok(())
+}
+
+fn sanitize(s: &str) -> String {
+    let t: String = s
+        .chars()
+        .map(|c| if c.is_alphanumeric() || " -_.,()'".contains(c) { c } else { '_' })
+        .collect();
+    let t = t.trim().trim_matches('.').to_string();
+    if t.is_empty() {
+        "recording".into()
+    } else {
+        t.chars().take(120).collect()
+    }
+}
+
+pub fn dir(c: &Connection) -> rusqlite::Result<Option<PathBuf>> {
+    let v: Option<String> = c.query_row("SELECT v FROM settings WHERE k=?", [DIR_KEY], |r| r.get(0)).optional()?;
+    Ok(v.filter(|s| !s.trim().is_empty()).map(PathBuf::from))
+}
+
+fn file_for(dir: &PathBuf, channel: &str, title: &str, start: i64) -> PathBuf {
+    let stamp = chrono::Local
+        .timestamp_opt(start, 0)
+        .single()
+        .map(|t| t.format("%Y-%m-%d %H-%M").to_string())
+        .unwrap_or_else(|| start.to_string());
+    dir.join(format!("{} {} - {}.ts", sanitize(&stamp), sanitize(channel), sanitize(title)))
+}
+
+pub fn schedule(c: &Connection, channel_id: i64, title: &str, start: i64, stop: i64) -> Res<i64> {
+    if dir(c).map_err(|e| e.to_string())?.is_none() {
+        return Err("NO_DIR".into());
+    }
+    let ch = catalog::channel(c, channel_id).map_err(|e| e.to_string())?.ok_or("channel not found")?;
+    if stop <= start {
+        return Err("programme has no length".into());
+    }
+    let t = now();
+    if start <= t && t < stop {
+        return Err("this show is on now; record it from the guide once it has ended, or pick an upcoming show".into());
+    }
+    let catchup = stop <= t;
+    if catchup {
+        if ch.archive_days <= 0 {
+            return Err("this channel has no catchup, so this show cannot be recorded".into());
+        }
+        if t - start > ch.archive_days * 86400 {
+            return Err("this show is older than the channel's catchup".into());
+        }
+    }
+    let status = if catchup { "queued" } else { "scheduled" };
+    c.execute(
+        "INSERT INTO recordings(source_id, channel_id, channel_name, title, start, stop, status, catchup)
+         VALUES(?,?,?,?,?,?,?,?)",
+        params![ch.source_id, channel_id, ch.dn, title, start, stop, status, catchup as i64],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(c.last_insert_rowid())
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Warning {
+    id: i64,
+    channel: String,
+    title: String,
+    start: i64,
+    seconds: i64,
+}
+
+fn release_active(app: &AppHandle, s: &AppState, status: &str, error: Option<&str>) {
+    let id = {
+        let mut a = match s.active_rec.lock() {
+            Ok(a) => a,
+            Err(_) => return,
+        };
+        a.take()
+    };
+    let Some(id) = id else { return };
+    if let Ok(p) = s.player() {
+        let _ = p.set("stream-record", "");
+    }
+    if let Ok(c) = s.db.conn.lock() {
+        let _ = set_status(&c, id, status, error, None);
+    }
+    let _ = app.emit("recording-changed", id);
+}
+
+pub fn release_for_playback(app: &AppHandle, s: &AppState) {
+    release_active(app, s, "done", Some("stopped: the connection was used for something else"));
+}
+
+pub fn cancel(app: &AppHandle, s: &AppState, id: i64) -> Res<()> {
+    let active = s.active_rec.lock().map_err(|_| "lock")?.map_or(false, |a| a == id);
+    if active {
+        release_active(app, s, "done", Some("stopped by you"));
+        if let Ok(p) = s.player() {
+            let _ = p.stop();
+        }
+        return Ok(());
+    }
+    let c = s.db.conn.lock().map_err(|_| "lock")?;
+    let r = get(&c, id).map_err(|e| e.to_string())?.ok_or("not found")?;
+    if r.status == "scheduled" || r.status == "queued" {
+        set_status(&c, id, "cancelled", None, None).map_err(|e| e.to_string())?;
+    }
+    drop(c);
+    let _ = app.emit("recording-changed", id);
+    Ok(())
+}
+
+pub fn delete(s: &AppState, id: i64, remove_file: bool) -> Res<()> {
+    let c = s.db.conn.lock().map_err(|_| "lock")?;
+    let r = get(&c, id).map_err(|e| e.to_string())?.ok_or("not found")?;
+    if r.status == "recording" {
+        return Err("stop the recording before deleting it".into());
+    }
+    if remove_file {
+        if let Some(f) = &r.file {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+    c.execute("DELETE FROM recordings WHERE id=?", [id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn stream_id(s: &AppState, channel_id: i64) -> Result<i64, String> {
+    let sid: Option<i64> = {
+        let c = s.db.conn.lock().map_err(|_| "lock")?;
+        c.query_row("SELECT stream_id FROM channels WHERE id=?", [channel_id], |x| x.get(0)).map_err(|e| e.to_string())?
+    };
+    sid.ok_or_else(|| "channel has no stream id".to_string())
+}
+
+fn start_live(app: &AppHandle, s: &AppState, c_dir: &PathBuf, r: &Rec) -> Result<(), String> {
+    let sid = stream_id(s, r.channel_id)?;
+    let src = source_addr(s, r.source_id)?;
+    let url = s.playable(urls::xtream_live(&src.addr, sid, "ts"))?;
+    let path = file_for(c_dir, &r.channel, &r.title, r.start);
+    let player = s.player()?;
+    player.load_live(&url)?;
+    player.set("stream-record", &path.to_string_lossy())?;
+    mark_started(app, s, r, &path)
+}
+
+fn start_catchup(app: &AppHandle, s: &AppState, c_dir: &PathBuf, r: &Rec) -> Result<(), String> {
+    let sid = stream_id(s, r.channel_id)?;
+    let src = source_addr(s, r.source_id)?;
+    let url = s.playable(urls::xtream_catchup(&src.addr, sid, r.start, r.stop))?;
+    let path = file_for(c_dir, &r.channel, &r.title, r.start);
+    let player = s.player()?;
+    player.load(&url, None)?;
+    player.set("stream-record", &path.to_string_lossy())?;
+    mark_started(app, s, r, &path)
+}
+
+fn mark_started(app: &AppHandle, s: &AppState, r: &Rec, path: &PathBuf) -> Result<(), String> {
+    {
+        let c = s.db.conn.lock().map_err(|_| "lock")?;
+        set_status(&c, r.id, "recording", None, Some(&path.to_string_lossy())).map_err(|e| e.to_string())?;
+    }
+    *s.active_rec.lock().map_err(|_| "lock")? = Some(r.id);
+    let key: String = s
+        .db
+        .with(|c| c.query_row("SELECT ext_key FROM channels WHERE id=?", [r.channel_id], |x| x.get(0)))
+        .unwrap_or_default();
+    let _ = app.emit(
+        "recording-started",
+        serde_json::json!({ "id": r.id, "sourceId": r.source_id, "key": key, "catchup": r.catchup, "title": r.title, "channel": r.channel }),
+    );
+    Ok(())
+}
+
+fn tick(app: &AppHandle, warned: &mut HashSet<i64>) {
+    let s = app.state::<AppState>();
+    let t = now();
+    let rows = match s.db.conn.lock().map_err(|_| "lock".to_string()).and_then(|c| list(&c).map_err(|e| e.to_string())) {
+        Ok(r) => r,
+        Err(_) => return,
+    };
+    let active = s.active_rec.lock().ok().and_then(|a| *a);
+
+    if let Some(id) = active {
+        if let Some(r) = rows.iter().find(|r| r.id == id) {
+            if t >= r.stop {
+                release_active(app, &s, "done", None);
+                if let Ok(p) = s.player() {
+                    let _ = p.stop();
+                }
+            } else if s.player().map(|p| !p.is_open()).unwrap_or(true) {
+                let finished = t >= r.stop - 30;
+                release_active(app, &s, "done", if finished { None } else { Some("stopped early (connection lost or changed)") });
+            }
+        }
+        return;
+    }
+
+    for r in rows.iter().filter(|r| r.status == "scheduled") {
+        if !r.catchup && r.start - t <= WARN_SECS && r.start - t > -60 && warned.insert(r.id) {
+            let _ = app.emit("recording-warning", Warning { id: r.id, channel: r.channel.clone(), title: r.title.clone(), start: r.start, seconds: (r.start - t).max(0) });
+        }
+    }
+    let c_dir = match s.db.conn.lock().map_err(|_| "lock".to_string()).and_then(|c| dir(&c).map_err(|e| e.to_string())) {
+        Ok(Some(d)) => d,
+        _ => return,
+    };
+    let due = rows.iter().find(|r| r.status == "scheduled" && !r.catchup && r.start <= t && t < r.stop);
+    if let Some(r) = due {
+        if let Err(e) = start_live(app, &s, &c_dir, r) {
+            if let Ok(c) = s.db.conn.lock() {
+                let _ = set_status(&c, r.id, "failed", Some(&e), None);
+            }
+            let _ = app.emit("recording-changed", r.id);
+        }
+        return;
+    }
+    let player_busy = s.player().map(|p| p.is_open()).unwrap_or(true);
+    if player_busy {
+        return;
+    }
+    if let Some(r) = rows.iter().find(|r| r.status == "queued") {
+        if let Err(e) = start_catchup(app, &s, &c_dir, r) {
+            if let Ok(c) = s.db.conn.lock() {
+                let _ = set_status(&c, r.id, "failed", Some(&e), None);
+            }
+            let _ = app.emit("recording-changed", r.id);
+        }
+    }
+}
+
+pub fn spawn(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut warned = HashSet::new();
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            if app.try_state::<AppState>().is_none() {
+                continue;
+            }
+            tick(&app, &mut warned);
+        }
+    });
+}
