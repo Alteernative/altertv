@@ -118,6 +118,8 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S52 | `src-tauri/src/recording.rs` | File names use the local start time; no re-encoding, the stream is saved as MPEG-TS as received | Keeps the stream intact | Optional MKV remux |
 | S53 | `src-tauri/src/recording.rs` | A manual live recording starts at the moment you press R (the buffer before that is not saved) and stops after 6 hours at most | The stream can't be rewound | Offer a "record from buffer" option |
 | S54 | `src/keys.ts` | The player's channel list swallows other keys while it is open (Enter opens it); pressing Enter twice from the guide can open it | Shared key handling | Close the list on any non-navigation key |
+| S55 | `src-tauri/src/recording.rs` | A scheduled show whose start time passed while the app was closed is marked "failed: missed" after its end time | No background service (see S50) | Catch up on start-up |
+| S56 | `src/components/RecordingsView.tsx` | Play opens the saved file through the player with a fake progress key (source -1), so its progress is not stored | Keeps saved progress for streams separate | Store progress for files too |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)

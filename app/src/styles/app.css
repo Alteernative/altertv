@@ -134,3 +134,40 @@ body.player-open #app, body.player-open .hints { visibility: hidden; }
 .recbtn .rec-dot-sm { width: 12px; height: 12px; border-radius: 50%; background: var(--live); }
 .recbtn.on .rec-dot-sm { animation: recpulse 1.2s ease-in-out infinite; }
 @keyframes recpulse { 50% { opacity: .35; } }
+.rec-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.rec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 26px 28px 12px; }
+.rec-head h2 { margin: 0; font: 700 26px/1 var(--f-display); letter-spacing: -.02em; }
+.rec-head small { display: block; margin-top: 8px; color: var(--tx3); font-size: 13px; }
+.rec-folder { display: flex; align-items: center; gap: 12px; min-width: 0; color: var(--tx2); font-size: 12px; }
+.rec-folder span { max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--f-mono); }
+.rec-filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 28px 16px; }
+.rec-filters .chip small { margin-left: 6px; color: var(--tx3); font-family: var(--f-num); }
+.rec-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 28px 40px; display: grid; gap: 22px; align-content: start; }
+.rec-group h4 { margin: 0 0 10px; font: 600 11px/1 var(--f-ui); letter-spacing: .09em; text-transform: uppercase; color: var(--tx3); }
+.rcard { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 16px 18px; margin-bottom: 10px; background: var(--s1); border: 1px solid var(--line); border-radius: var(--r-lg); transition: border-color var(--t), background var(--t); }
+.rcard:hover { border-color: var(--s4); background: var(--s2); }
+.rcard.s-recording { border-color: color-mix(in srgb, var(--live) 55%, transparent); }
+.rcard-logo .logo { width: 64px; height: 64px; }
+.rcard-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rpill { display: inline-flex; align-items: center; gap: 7px; height: 22px; padding: 0 9px; border-radius: var(--r-lg); font: 600 11px/1 var(--f-ui); letter-spacing: .03em; text-transform: uppercase; background: var(--s3); color: var(--tx2); }
+.rpill.p-recording { background: color-mix(in srgb, var(--live) 18%, transparent); color: var(--live); }
+.rpill.p-coming { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.rpill.p-saved { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.rpill.p-other { background: var(--s3); color: var(--tx3); }
+.rec-dot-sm { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: recpulse 1.2s ease-in-out infinite; }
+.rcard h3 { margin: 8px 0 4px; font: 600 17px/1.25 var(--f-display); letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rcard-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--tx3); font-size: 12.5px; }
+.rcard-meta span:first-child { color: var(--tx2); font-weight: 500; }
+.rcard-err { margin-top: 6px; color: var(--live); font-size: 12px; }
+.rprog { height: 3px; margin-top: 10px; background: var(--s3); border-radius: 2px; overflow: hidden; }
+.rprog i { display: block; height: 100%; background: var(--live); }
+.rcard-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 170px; }
+.rcard-actions .btn { justify-content: center; }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--tx3); }
+.btn.ghost:hover { color: var(--tx); background: var(--s3); }
+.btn.ghost.danger:hover { color: var(--live); }
+.rec-empty { display: grid; justify-items: center; gap: 10px; padding: 60px 20px; text-align: center; color: var(--tx3); }
+.rec-empty .i { width: 36px; height: 36px; color: var(--tx3); }
+.rec-empty b { color: var(--tx); font: 600 16px/1.2 var(--f-display); }
+.rec-empty span { max-width: 420px; font-size: 13px; line-height: 1.5; }
+.rec-empty kbd { margin: 0 2px; }

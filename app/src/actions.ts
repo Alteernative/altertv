@@ -1,5 +1,5 @@
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog } from "./api";
+import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog, type RecordingItem } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
 import { get, sameGroup, set, type MenuItem, type PlayerUI, type View } from "./store";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
@@ -157,6 +157,32 @@ export async function reloadCatalogue() {
         ? { kind: "group", id: home.id }
         : { kind: "favourites" };
   await loadChannels(start, { keepRow: valid });
+}
+
+export async function playRecording(r: RecordingItem) {
+  const s = get();
+  set({
+    player: {
+      mode: "movie",
+      channel: null,
+      vod: { kind: "movie", sourceId: -1, id: r.id, ext: "ts", title: r.title, sub: `${r.channel} · recording`, poster: null, parent: null, next: null },
+      ended: false, prog: null, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true,
+    },
+    prevPlaying: s.playing ?? s.prevPlaying,
+    playing: null,
+    playingCatchup: false,
+    playState: "opening",
+    playError: null,
+    stats: null,
+  });
+  document.body.classList.add("player-open");
+  await api.setFullscreen(true).catch(() => undefined);
+  try {
+    await api.playRecording(r.id);
+  } catch (e) {
+    set({ playState: "error", playError: errText(e) });
+    toast(errText(e));
+  }
 }
 
 export function setView(view: View) {

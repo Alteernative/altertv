@@ -38,15 +38,21 @@ pub struct Rec {
     pub file: Option<String>,
     pub error: Option<String>,
     pub catchup: bool,
+    pub ended: Option<i64>,
+    pub size: Option<u64>,
+    pub folder: Option<String>,
 }
 
 pub fn list(c: &Connection) -> rusqlite::Result<Vec<Rec>> {
     let mut st = c.prepare(
-        "SELECT id, source_id, channel_id, channel_name, title, start, stop, status, file, error, catchup
+        "SELECT id, source_id, channel_id, channel_name, title, start, stop, status, file, error, catchup, ended
          FROM recordings ORDER BY start DESC LIMIT 300",
     )?;
     let v = st
         .query_map([], |r| {
+            let file: Option<String> = r.get(8)?;
+            let size = file.as_ref().and_then(|f| std::fs::metadata(f).ok()).map(|m| m.len());
+            let folder = file.as_ref().and_then(|f| PathBuf::from(f).parent().map(|p| p.display().to_string()));
             Ok(Rec {
                 id: r.get(0)?,
                 source_id: r.get(1)?,
@@ -56,9 +62,12 @@ pub fn list(c: &Connection) -> rusqlite::Result<Vec<Rec>> {
                 start: r.get(5)?,
                 stop: r.get(6)?,
                 status: r.get(7)?,
-                file: r.get(8)?,
+                file,
                 error: r.get(9)?,
                 catchup: r.get::<_, i64>(10)? != 0,
+                ended: r.get(11)?,
+                size,
+                folder,
             })
         })?
         .collect();
@@ -71,8 +80,9 @@ pub fn get(c: &Connection, id: i64) -> rusqlite::Result<Option<Rec>> {
 
 pub fn set_status(c: &Connection, id: i64, status: &str, error: Option<&str>, file: Option<&str>) -> rusqlite::Result<()> {
     c.execute(
-        "UPDATE recordings SET status=?, error=coalesce(?, error), file=coalesce(?, file) WHERE id=?",
-        params![status, error, file, id],
+        "UPDATE recordings SET status=?, error=coalesce(?, error), file=coalesce(?, file),
+           ended=CASE WHEN ? IN ('done','failed','cancelled') THEN unixepoch() ELSE ended END WHERE id=?",
+        params![status, error, file, status, id],
     )?;
     Ok(())
 }
@@ -232,6 +242,16 @@ pub fn cancel(app: &AppHandle, s: &AppState, id: i64) -> Res<()> {
     Ok(())
 }
 
+pub fn file_of(s: &AppState, id: i64) -> Res<String> {
+    let c = s.db.conn.lock().map_err(|_| "lock")?;
+    let r = get(&c, id).map_err(|e| e.to_string())?.ok_or("not found")?;
+    let f = r.file.ok_or("this recording has no file")?;
+    if !PathBuf::from(&f).is_file() {
+        return Err("the file is no longer on disk".into());
+    }
+    Ok(f)
+}
+
 pub fn delete(s: &AppState, id: i64, remove_file: bool) -> Res<()> {
     let c = s.db.conn.lock().map_err(|_| "lock")?;
     let r = get(&c, id).map_err(|e| e.to_string())?.ok_or("not found")?;
@@ -320,6 +340,12 @@ fn tick(app: &AppHandle, warned: &mut HashSet<i64>) {
         return;
     }
 
+    for r in rows.iter().filter(|r| r.status == "scheduled" && !r.catchup && r.stop < t - 60) {
+        if let Ok(c) = s.db.conn.lock() {
+            let _ = set_status(&c, r.id, "failed", Some("missed: the app was not running at the start time"), None);
+        }
+        let _ = app.emit("recording-changed", r.id);
+    }
     for r in rows.iter().filter(|r| r.status == "scheduled") {
         if !r.catchup && r.start - t <= WARN_SECS && r.start - t > -60 && warned.insert(r.id) {
             let _ = app.emit("recording-warning", Warning { id: r.id, channel: r.channel.clone(), title: r.title.clone(), start: r.start, seconds: (r.start - t).max(0) });

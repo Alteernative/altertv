@@ -163,7 +163,7 @@ const progressFor = (v: VodPlay, pos: number, dur: number) => ({
 
 async function save(pos: number, dur: number) {
   const v = get().player?.vod;
-  if (!v || !dur) return;
+  if (!v || !dur || v.sourceId < 0) return;
   last.saved = Date.now();
   await api.saveProgress(progressFor(v, pos, dur)).catch(() => undefined);
 }

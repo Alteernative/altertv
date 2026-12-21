@@ -320,6 +320,8 @@ export const api = {
   listRecordings: () => invoke<RecordingItem[]>("list_recordings"),
   recordNow: (title: string, start: number, stop: number) => invoke<number>("record_now", { title, start, stop }),
   stopRecording: () => invoke<void>("stop_recording"),
+  playRecording: (id: number) => invoke<void>("play_recording", { id }),
+  showRecordingInFolder: (id: number) => invoke<void>("show_recording_in_folder", { id }),
   cancelRecording: (id: number) => invoke<void>("cancel_recording", { id }),
   deleteRecording: (id: number, removeFile: boolean) => invoke<void>("delete_recording", { id, removeFile }),
   playChannel: (id: number) => invoke<void>("play_channel", { id }),
@@ -358,6 +360,9 @@ export interface RecordingItem {
   file: string | null;
   error: string | null;
   catchup: boolean;
+  ended: number | null;
+  size: number | null;
+  folder: string | null;
 }
 
 export interface RecordingWarning {

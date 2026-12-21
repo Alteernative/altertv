@@ -78,6 +78,7 @@ impl Db {
         }
         let c = open(path).map_err(|e| e.to_string())?;
         c.execute_batch(SCHEMA).map_err(|e| format!("schema: {e}"))?;
+        let _ = c.execute("ALTER TABLE recordings ADD COLUMN ended INTEGER", []);
         Ok(Db { path: path.to_path_buf(), conn: Mutex::new(c) })
     }
 
