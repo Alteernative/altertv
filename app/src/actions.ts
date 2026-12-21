@@ -538,8 +538,10 @@ export async function init() {
       delete im[d.sourceId];
       return { importing: im };
     });
-    toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes` : `Refresh failed: ${d.error}`);
+    const titles = d.summary?.titles ? `, ${d.summary.titles.toLocaleString()} movies & series` : "";
+    toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes${titles}` : `Refresh failed: ${d.error}`);
     await reloadCatalogue();
+    if (d.summary?.titles) for (const k of ["movie", "series"] as const) void afterVodSync(k);
   });
   let trayRec = false;
   subscribe(() => {
@@ -548,7 +550,15 @@ export async function init() {
     trayRec = rec;
     api.setTrayRecording(rec).catch(() => undefined);
   });
-  on.vodSynced(kind => void afterVodSync(kind));
+  on.vodSynced(d => {
+    set(s => {
+      const im = { ...s.importing };
+      delete im[d.sourceId];
+      return { importing: im };
+    });
+    api.listSources().then(sources => set({ sources }), () => undefined);
+    if (d.ok) void afterVodSync(d.kind);
+  });
   on.pipChanged(v => {
     set({ pip: v });
     if (!v) {
