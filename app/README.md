@@ -82,7 +82,7 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S15 | `src/styles/app.css` | Video hole = a 200vmax box-shadow around the preview, clipped by `.top { overflow: hidden }` | No CSS way to punch a hole in a parent background | Keep; document the constraint for layout changes |
 | S16 | `src/components/Settings.tsx` | Read-ahead applies after restart; "Single connection" is display-only (always on) | mpv option set at init | Set `demuxer-max-bytes` at runtime |
 | S17 | `src/actions.ts` | Reminders: toast only, checked every 15 s while the app runs | Phase 2 feature | Windows toast notifications |
-| S18 | `lib.rs` | User-Agent fixed to `TiviMate/4.7.0` | Provider accepts it | Per-source setting |
+| S18 | `lib.rs` | User-Agent fixed to a common IPTV player's string (`USER_AGENT`) | Provider accepts it | Per-source setting |
 | S19 | `src-tauri/vendor/` | Prebuilt GPL `libmpv-2.dll` | Fastest route | LGPL build before distribution |
 | S20 | `src/components/EpgGrid.tsx` | Hook dependency lint warnings left (deps bucketed by hour on purpose) | Avoids refetch on every scroll pixel | Move fetching into a small scheduler |
 | S22 | `src/actions.ts` | No automatic reconnect: a dropped stream shows "Stream ended" | Single-connection account; a naive retry loop could flood | Reconnect with backoff (≥ 5 s, capped attempts), only after `end-file` |

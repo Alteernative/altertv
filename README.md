@@ -1,6 +1,6 @@
 # AlterTV
 
-An IPTV player for Windows and macOS, in the spirit of TiviMate: live TV with a
+An IPTV player for Windows and macOS: live TV with a
 programme guide, catchup, recordings, movies and series. Built with Tauri 2,
 React + TypeScript, Rust, SQLite and libmpv.
 
@@ -8,7 +8,7 @@ React + TypeScript, Rust, SQLite and libmpv.
 > streams or provider accounts. To watch anything you add your own playlist
 > (Xtream Codes login or M3U link) from a service you subscribe to. Only use it
 > with content you have the right to access. AlterTV is not affiliated with any
-> IPTV provider or with TiviMate.
+> IPTV provider.
 
 ## Download
 
