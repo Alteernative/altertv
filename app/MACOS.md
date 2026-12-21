@@ -1,0 +1,84 @@
+# AlterTV on macOS
+
+This guide covers building the macOS version on GitHub, installing it on a Mac, and testing it. It is for personal use and sharing with friends. The app is not signed with an Apple Developer ID and is not published.
+
+Status: the build and the player are **not verified yet**. Treat each step below as a test, and report what happens.
+
+## 1. What gets built
+
+- Branch: `feat/macos`
+- Workflow: `.github/workflows/macos.yml` (runs on a GitHub `macos-14` Apple Silicon runner)
+- Output: `AlterTV-<version>-macos-arm64.dmg`, uploaded as the artifact `AlterTV-macos-arm64`
+- Architecture: Apple Silicon (M1 or later). Intel Macs are not built yet.
+
+The workflow does this:
+
+1. Installs `mpv` and `dylibbundler` with Homebrew.
+2. Copies `libmpv.2.dylib` and its dependencies into `app/src-tauri/vendor-macos/`, rewriting their paths to `@loader_path`.
+3. Ad-hoc signs the dylibs (`codesign -s -`). Apple Silicon refuses unsigned code.
+4. Runs `npx tauri build --bundles app`.
+5. Ad-hoc signs the `.app` bundle, verifies it, and packages it into a DMG.
+
+## 2. Start a build
+
+Either:
+
+- **Automatic:** push a commit to `feat/macos`. The workflow starts on its own.
+- **Manual:** on GitHub, open **Actions → macOS build → Run workflow**, choose branch `feat/macos`, and click **Run workflow**.
+
+## 3. Download the artifact
+
+1. Go to https://github.com/Alteernative/altertv/actions (sign in; the repo is private).
+2. Click **macOS build** in the left list.
+3. Open the newest run for `feat/macos`.
+4. Scroll to **Artifacts** at the bottom and download `AlterTV-macos-arm64`.
+5. Unzip it. You get the `.dmg`.
+
+If the run has a red cross, there is no artifact. Open the run, click the **build** job, and copy the last 30 lines of the failing step.
+
+Artifacts are kept for 90 days by default.
+
+## 4. Install on a Mac
+
+1. Open the DMG and drag **AlterTV** into **Applications**.
+2. Because the app has no Apple developer signature, the first launch is blocked. Use one of these:
+   - Right-click AlterTV → **Open** → **Open**.
+   - Or **System Settings → Privacy & Security → Open Anyway**.
+   - Or in Terminal:
+
+     ```sh
+     xattr -dr com.apple.quarantine /Applications/AlterTV.app
+     ```
+
+## 5. Test checklist
+
+Work through these in order and note the result of each.
+
+1. **Launch.** If it does not open, run this in Terminal and copy the output:
+
+   ```sh
+   /Applications/AlterTV.app/Contents/MacOS/altertv
+   ```
+
+   A message such as `Library not loaded: libmpv.2.dylib` means the bundled libraries are wrong.
+2. **Add a playlist** in Settings and wait for the import to finish.
+3. **Live TV.** Open a channel and check that video appears.
+4. **Video layering (the main risk).** Video must show *behind* the app's buttons, menus and the guide. On macOS the layering step is not implemented yet, so video may cover the interface or may not appear at all.
+5. **Player controls:** Esc, full screen, volume, mute, channel list, and the info panel (`I`).
+6. **Movies and episodes:** start one, then stop it.
+7. **Catchup** from a live channel.
+8. **Recording:** start with `R`, pause, resume, stop. Then open the Recordings view and choose **Show in folder**. It runs `open -R`, which should reveal the file in Finder.
+9. **Window close:** the window should hide to the menu bar, and **Quit** should exit.
+
+Please report: the Mac's chip, the macOS version, which steps passed, the exact error text, and a screenshot if the video is missing or covers the interface.
+
+## 6. Provider rule
+
+The provider account allows **one connection at a time**. Do not run AlterTV on a Mac and on another computer with the same account at once. Close other players before testing.
+
+## 7. Known gaps
+
+- Video layering on macOS is not implemented. The player may show video over the UI (step 4).
+- Intel (x86_64) builds are not produced.
+- Dock reopen behaviour and menu bar icon are not set up.
+- The app is not notarised. Friends must use the steps in section 4.
