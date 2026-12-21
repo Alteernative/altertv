@@ -741,6 +741,16 @@ fn video_rect(s: State<AppState>, x: f64, y: f64, w: f64, h: f64, cw: f64, ch: f
 }
 
 #[tauri::command]
+fn set_pip(s: State<AppState>, on: bool) -> Res<bool> {
+    if !cfg!(target_os = "macos") {
+        return Err("picture in picture is only available on macOS".into());
+    }
+    let p = s.player()?;
+    p.set_pip(on);
+    Ok(on)
+}
+
+#[tauri::command]
 fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Res<()> {
     window_fullscreen(&window, on).map_err(|e| e.to_string())
 }
@@ -753,6 +763,12 @@ fn window_fullscreen(window: &tauri::WebviewWindow, on: bool) -> tauri::Result<(
 }
 
 pub(crate) fn show_main(app: &AppHandle) {
+    if let Some(p) = app.try_state::<AppState>().and_then(|s| s.player.get().cloned()) {
+        if p.pip_active() {
+            p.set_pip(false);
+            let _ = app.emit("pip-changed", false);
+        }
+    }
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -927,11 +943,15 @@ pub fn run() {
             play_channel, play_catchup, player_stop,
             vod_categories, vod_items, movie_info, series_info, play_vod, save_progress, set_watched,
             continue_watching, search_vod, player_command, player_set, player_get,
-            video_rect, set_fullscreen
+            video_rect, set_fullscreen, set_pip
         ])
         .build(tauri::generate_context!())
         .expect("failed to build app")
         .run(|app, ev| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = ev {
+                show_main(app);
+            }
             if let tauri::RunEvent::Exit = ev {
                 if let Some(s) = app.try_state::<AppState>() {
                     if let Some(p) = s.player.get() {

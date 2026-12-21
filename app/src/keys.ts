@@ -1,13 +1,13 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
-  closePlayer, cycleTheme, stopPlayback, toggleMute, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
+  closePlayer, cycleTheme, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
   selected, setTheme, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection } from "./scroll";
 import { catchupOk } from "./epg";
 import { get, sameGroup, set } from "./store";
 import { THEMES } from "./themes";
-import { errText, mins } from "./util";
+import { errText, IS_MAC, mins } from "./util";
 import { closeDetail, playNext } from "./vod";
 
 export type Status =
@@ -166,6 +166,9 @@ function playerKey(e: KeyboardEvent) {
       break;
     case "i": case "I":
       patchPlayer({ stats: !P.stats, menu: false });
+      break;
+    case "w": case "W":
+      if (IS_MAC) togglePip();
       break;
     case "Enter":
       if (P.mode === "live" && list.length) patchPlayer({ list: true, lf: Math.max(0, cur) });

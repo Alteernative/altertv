@@ -24,6 +24,11 @@ function place() {
   });
 }
 
+export function forcePlace() {
+  last = "";
+  requestPlace();
+}
+
 export function requestPlace() {
   if (!raf) raf = requestAnimationFrame(place);
 }

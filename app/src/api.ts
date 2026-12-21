@@ -351,6 +351,7 @@ export const api = {
   videoRect: (x: number, y: number, w: number, h: number, cw: number, ch: number) =>
     invoke<void>("video_rect", { x, y, w, h, cw, ch }),
   setFullscreen: (on: boolean) => invoke<void>("set_fullscreen", { on }),
+  setPip: (on: boolean) => invoke<boolean>("set_pip", { on }),
 };
 
 export interface RecordingItem {
@@ -398,6 +399,7 @@ export const on = {
   importProgress: (f: (p: ImportProgress) => void): Promise<UnlistenFn> => listen<ImportProgress>("import-progress", e => f(e.payload)),
   importDone: (f: (p: ImportDone) => void): Promise<UnlistenFn> => listen<ImportDone>("import-done", e => f(e.payload)),
   playerEvent: (f: (name: string) => void): Promise<UnlistenFn> => listen<string>("player-event", e => f(e.payload)),
+  pipChanged: (f: (on: boolean) => void): Promise<UnlistenFn> => listen<boolean>("pip-changed", e => f(e.payload)),
   playerEnded: (f: (p: { reason: number; error: number; detail?: string | null }) => void): Promise<UnlistenFn> =>
     listen<{ reason: number; error: number; detail?: string | null }>("player-ended", e => f(e.payload)),
   playerReconnecting: (f: (p: { attempt: number; max: number; wait: number; detail?: string | null }) => void): Promise<UnlistenFn> =>

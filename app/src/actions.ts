@@ -4,6 +4,7 @@ import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
 import { get, sameGroup, set, type MenuItem, type PlayerUI, type View } from "./store";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
 import { errText, fmt, nowS, setClockOffset } from "./util";
+import { forcePlace } from "./video";
 import { afterVodClose, beforeVodClose, onVodEnded, onVodStats, openVodView } from "./vod";
 
 export const NO_PROG = -1;
@@ -259,6 +260,17 @@ export async function closePlayer() {
   await api.setFullscreen(false).catch(() => undefined);
   if (p && p.mode !== "live") await stopPlayback();
   if (p?.vod) await afterVodClose();
+}
+
+export async function togglePip() {
+  const on = !get().pip;
+  try {
+    await api.setPip(on);
+    set({ pip: on });
+    if (!on) forcePlace();
+  } catch (e) {
+    toast(`Picture in picture failed: ${errText(e)}`);
+  }
 }
 
 export function patchPlayer(patch: Partial<PlayerUI>) {
@@ -518,6 +530,10 @@ export async function init() {
     });
     toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes` : `Refresh failed: ${d.error}`);
     await reloadCatalogue();
+  });
+  on.pipChanged(v => {
+    set({ pip: v });
+    if (!v) forcePlace();
   });
   on.appHidden(() => {
     if (get().activeRec != null) return;

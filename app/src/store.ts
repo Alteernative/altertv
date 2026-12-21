@@ -89,6 +89,7 @@ export interface State {
   playError: string | null;
   playDetail: string | null;
   player: PlayerUI | null;
+  pip: boolean;
   search: boolean;
   reminders: Reminder[];
   range: { from: number; to: number };
@@ -132,6 +133,7 @@ let state: State = {
   playError: null,
   playDetail: null,
   player: null,
+  pip: false,
   search: false,
   reminders: [],
   range: { from: 0, to: 0 },
