@@ -100,6 +100,7 @@ export interface State {
   themePop: boolean;
   menu: { x: number; y: number; items: MenuItem[] } | null;
   activeRec: number | null;
+  recPaused: boolean;
   recWarn: { id: number; channel: string; title: string; start: number; seconds: number; at: number } | null;
   vod: VodState;
   detail: Detail;
@@ -143,6 +144,7 @@ let state: State = {
   menu: null,
   recWarn: null,
   activeRec: null,
+  recPaused: false,
   vod: { kind: "movie", cats: [], cat: null, items: [], shown: 0, sort: "", loading: false, error: null, offline: false, cont: [] },
   detail: null,
   volume: 100,

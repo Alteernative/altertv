@@ -1,6 +1,6 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
-  closePlayer, cycleTheme, stopPlayback, toggleMute, toggleRecord, volumeStep, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
+  closePlayer, cycleTheme, stopPlayback, toggleMute, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
   selected, setTheme, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection } from "./scroll";
@@ -151,6 +151,9 @@ function playerKey(e: KeyboardEvent) {
       break;
     case "r": case "R":
       toggleRecord();
+      break;
+    case "p": case "P":
+      if (s.activeRec != null) togglePauseRecording();
       break;
     case "+": case "=":
       volumeStep(1);

@@ -17,6 +17,7 @@ const FILTERS: [Filter, string][] = [
 
 const LABEL: Record<RecordingItem["status"], string> = {
   recording: "Recording",
+  paused: "Paused",
   scheduled: "Scheduled",
   queued: "Waiting for connection",
   done: "Saved",
@@ -25,7 +26,7 @@ const LABEL: Record<RecordingItem["status"], string> = {
 };
 
 const groupOf = (r: RecordingItem): Filter =>
-  r.status === "recording" ? "recording" : r.status === "scheduled" || r.status === "queued" ? "coming" : r.status === "done" ? "saved" : "other";
+  r.status === "recording" || r.status === "paused" ? "recording" : r.status === "scheduled" || r.status === "queued" ? "coming" : r.status === "done" ? "saved" : "other";
 
 function bytes(n: number | null | undefined) {
   if (!n) return "";
@@ -55,7 +56,7 @@ function Card({ r, now }: { r: RecordingItem; now: number }) {
       </div>
       <div className="rcard-main">
         <div className="rcard-top">
-          <span className={cx("rpill", `p-${g}`)}>
+          <span className={cx("rpill", `p-${g}`, r.status === "paused" && "paused-pill")}>
             {r.status === "recording" && <span className="rec-dot-sm" />}
             {LABEL[r.status]}
             {r.status === "scheduled" && <> · {until(r.start, now)}</>}
@@ -76,8 +77,13 @@ function Card({ r, now }: { r: RecordingItem; now: number }) {
         {r.error && <div className="rcard-err">{r.error}</div>}
       </div>
       <div className="rcard-actions">
-        {r.status === "recording" && (
-          <button className="btn sm" onClick={() => act(api.stopRecording())}><Icon id="x" sm /> Stop</button>
+        {(r.status === "recording" || r.status === "paused") && (
+          <>
+            <button className="btn sm" onClick={() => act(r.status === "paused" ? api.resumeRecording() : api.pauseRecording())}>
+              <Icon id={r.status === "paused" ? "play" : "pause"} sm /> {r.status === "paused" ? "Resume" : "Pause"}
+            </button>
+            <button className="btn sm" onClick={() => act(api.stopRecording())}><Icon id="stop" sm /> Stop</button>
+          </>
         )}
         {(r.status === "scheduled" || r.status === "queued") && (
           <button className="btn sm" onClick={() => act(api.cancelRecording(r.id))}><Icon id="x" sm /> Cancel</button>

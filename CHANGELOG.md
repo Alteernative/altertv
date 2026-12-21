@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [0.4.0] - 2026-12-21
 
 ### Added
+- Recordings can be paused and resumed (player: P or the pause button; Recordings view: Pause / Resume) and stopped. A paused
+  recording is saved as parts; the parts are joined into one file when the recording stops.
 - Only one AlterTV runs at a time: opening it again brings the open window back (restored and maximized).
 - Settings › Playlists › Edit: change the address, username, password or guide URL of a playlist without re-entering
   everything. Favourites and reminders are kept.

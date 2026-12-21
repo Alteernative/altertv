@@ -322,6 +322,9 @@ export const api = {
   listRecordings: () => invoke<RecordingItem[]>("list_recordings"),
   recordNow: (title: string, start: number, stop: number) => invoke<number>("record_now", { title, start, stop }),
   stopRecording: () => invoke<void>("stop_recording"),
+  pauseRecording: () => invoke<void>("pause_recording"),
+  resumeRecording: () => invoke<void>("resume_recording"),
+  recordingState: () => invoke<{ id: number | null; paused: boolean }>("recording_state"),
   playRecording: (id: number) => invoke<void>("play_recording", { id }),
   showRecordingInFolder: (id: number) => invoke<void>("show_recording_in_folder", { id }),
   cancelRecording: (id: number) => invoke<void>("cancel_recording", { id }),
@@ -358,7 +361,8 @@ export interface RecordingItem {
   title: string;
   start: number;
   stop: number;
-  status: "scheduled" | "queued" | "recording" | "done" | "cancelled" | "failed";
+  status: "scheduled" | "queued" | "recording" | "paused" | "done" | "cancelled" | "failed";
+  parts: number;
   file: string | null;
   error: string | null;
   catchup: boolean;

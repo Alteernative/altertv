@@ -171,3 +171,11 @@ body.player-open #app, body.player-open .hints { visibility: hidden; }
 .rec-empty b { color: var(--tx); font: 600 16px/1.2 var(--f-display); }
 .rec-empty span { max-width: 420px; font-size: 13px; line-height: 1.5; }
 .rec-empty kbd { margin: 0 2px; }
+.badge.rec.paused { background: var(--warn); color: #111; }
+.rpill.p-recording.paused-pill { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.recbtn-ctl { width: 36px; height: 36px; }
+.player .recctl { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; }
+.player .recctl .recbtn-ctl { width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--r); background: rgba(255,255,255,.08); color: var(--tx); }
+.player .recctl .recbtn-ctl:hover { background: rgba(255,255,255,.18); }
+.player .recctl .recbtn-ctl { width: auto; padding: 0 9px 0 7px; gap: 5px; height: 26px; font: 600 11px/1 var(--f-ui); letter-spacing: .03em; color: var(--tx); }
+.player .recctl .recbtn-ctl { display: inline-flex; flex-direction: row; align-items: center; }

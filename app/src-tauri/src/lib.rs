@@ -51,6 +51,7 @@ pub(crate) struct AppState {
     player: OnceLock<Arc<Player>>,
     pub(crate) active_rec: Mutex<Option<i64>>,
     pub(crate) now_playing: Mutex<Option<recording::Playing>>,
+    pub(crate) rec_paused: Mutex<bool>,
     dev: DevConfig,
     importing: Mutex<HashSet<i64>>,
     http: OnceLock<Arc<HttpFetch>>,
@@ -448,6 +449,21 @@ fn show_recording_in_folder(s: State<AppState>, id: i64) -> Res<()> {
 }
 
 #[tauri::command(async)]
+fn pause_recording(app: AppHandle, s: State<AppState>) -> Res<()> {
+    recording::pause_active(&app, &s)
+}
+
+#[tauri::command(async)]
+fn resume_recording(app: AppHandle, s: State<AppState>) -> Res<()> {
+    recording::resume_active(&app, &s)
+}
+
+#[tauri::command(async)]
+fn recording_state(s: State<AppState>) -> recording::RecState {
+    recording::state(&s)
+}
+
+#[tauri::command(async)]
 fn cancel_recording(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
     recording::cancel(&app, &s, id)
 }
@@ -814,6 +830,7 @@ pub fn run() {
                 println!("[app] dev clock shifted by {offset} s");
             }
             db.with(|c| c.execute("DELETE FROM reminders WHERE stop <= ?", [now() + offset]))?;
+            db.with(|c| c.execute("UPDATE recordings SET status='done', error='the app closed during this recording' WHERE status IN ('recording','paused')", []))?;
             if let Some(d) = &dev.data_dir {
                 bootstrap_dev_source(&db, d)?;
                 println!("[app] dev data: {}", d.display());
@@ -831,6 +848,7 @@ pub fn run() {
                 clock_offset: offset,
                 active_rec: Mutex::new(None),
                 now_playing: Mutex::new(None),
+                rec_paused: Mutex::new(false),
             };
             let win = app.get_webview_window("main").ok_or("main window missing")?;
             let parent = win.hwnd()?.0 as isize;
@@ -872,7 +890,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info, list_sources, add_source, get_source_for_edit, update_source, delete_source, refresh_source,
-            schedule_recording, list_recordings, cancel_recording, delete_recording, record_now, stop_recording, play_recording, show_recording_in_folder,
+            schedule_recording, list_recordings, cancel_recording, delete_recording, record_now, stop_recording, pause_recording, resume_recording, recording_state, play_recording, show_recording_in_folder,
             get_groups, set_groups_hidden, channel_by_key, rename_group, set_group_order, reset_groups, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
             toggle_favourite, list_reminders, toggle_reminder, clear_reminders, get_setting, set_setting,
             play_channel, play_catchup, player_stop,
