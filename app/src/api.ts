@@ -84,6 +84,8 @@ export interface SourceInfo {
   host: string;
   lastRefresh: number | null;
   lastEpg: number | null;
+  /** When the full movie and series catalogue was last downloaded. */
+  lastVod: number | null;
   info: Record<string, unknown> | null;
   groups: number;
   channels: number;
@@ -112,7 +114,7 @@ export interface AppInfo {
 
 export interface ImportProgress {
   sourceId: number;
-  stage: "groups" | "channels" | "epg" | "index" | "done";
+  stage: "groups" | "channels" | "epg" | "index" | "vod" | "done";
   done: number;
   message: string;
 }
@@ -121,7 +123,7 @@ export interface ImportDone {
   sourceId: number;
   ok: boolean;
   error?: string;
-  summary?: { groups: number; channels: number; programmes: number; seconds: number };
+  summary?: { groups: number; channels: number; programmes: number; titles: number; seconds: number };
 }
 
 export interface Track {
@@ -404,7 +406,8 @@ export const on = {
   playerEvent: (f: (name: string) => void): Promise<UnlistenFn> => listen<string>("player-event", e => f(e.payload)),
   pipChanged: (f: (on: boolean) => void): Promise<UnlistenFn> => listen<boolean>("pip-changed", e => f(e.payload)),
   /** The full movie or series catalogue was downloaded (src-tauri/src/vod_sync.rs). */
-  vodSynced: (f: (kind: VodKind) => void): Promise<UnlistenFn> => listen<VodKind>("vod-synced", e => f(e.payload)),
+  vodSynced: (f: (d: { sourceId: number; kind: VodKind; ok: boolean }) => void): Promise<UnlistenFn> =>
+    listen<{ sourceId: number; kind: VodKind; ok: boolean }>("vod-synced", e => f(e.payload)),
   playerEnded: (f: (p: { reason: number; error: number; detail?: string | null }) => void): Promise<UnlistenFn> =>
     listen<{ reason: number; error: number; detail?: string | null }>("player-ended", e => f(e.payload)),
   playerReconnecting: (f: (p: { attempt: number; max: number; wait: number; detail?: string | null }) => void): Promise<UnlistenFn> =>

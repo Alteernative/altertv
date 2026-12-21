@@ -161,6 +161,8 @@ struct SourceInfo {
     host: String,
     last_refresh: Option<i64>,
     last_epg: Option<i64>,
+    /// When both the movie and the series catalogue were last downloaded (the older one).
+    last_vod: Option<i64>,
     info: Option<serde_json::Value>,
     groups: i64,
     channels: i64,
@@ -183,7 +185,9 @@ fn list_sources(s: State<AppState>) -> Res<Vec<SourceInfo>> {
                (SELECT count(*) FROM groups g WHERE g.source_id=s.id),
                (SELECT count(*) FROM channels c WHERE c.source_id=s.id),
                (SELECT count(*) FROM programmes p WHERE p.source_id=s.id),
-               (SELECT count(*) FROM channels c WHERE c.source_id=s.id AND c.archive_days>0)
+               (SELECT count(*) FROM channels c WHERE c.source_id=s.id AND c.archive_days>0),
+               (SELECT CASE WHEN count(*)=2 THEN min(CAST(v AS INTEGER)) END FROM settings
+                  WHERE k IN ('vod_sync_ok_'||s.id||'_movie', 'vod_sync_ok_'||s.id||'_series'))
              FROM sources s ORDER BY id",
         )?;
         let v = st
@@ -197,6 +201,7 @@ fn list_sources(s: State<AppState>) -> Res<Vec<SourceInfo>> {
                     host: host_of(&r.get::<_, String>(3)?),
                     last_refresh: r.get(4)?,
                     last_epg: r.get(5)?,
+                    last_vod: r.get(11)?,
                     info: info.and_then(|i| serde_json::from_str::<serde_json::Value>(&i).ok()).map(|mut v| {
                         if let Some(o) = v.as_object_mut() {
                             o.remove("password");

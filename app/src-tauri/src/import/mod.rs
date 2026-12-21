@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 #[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Progress {
     pub source_id: i64,
     pub stage: &'static str,
@@ -24,6 +25,8 @@ pub struct Summary {
     pub channels: u64,
     pub programmes: u64,
     pub skipped_programmes: u64,
+    /// Movies and series saved by "Refresh all" (the full catalogue download).
+    pub titles: u64,
     pub seconds: f64,
 }
 
@@ -289,8 +292,19 @@ pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch:
         }
     }
     let (programmes, skipped_programmes) = if with_epg { import_epg(&mut c, &s, fetch, p)? } else { (0, 0) };
+    // "Refresh all" also downloads the full movie and series catalogue (see vod_sync.rs).
+    let mut titles = 0u64;
+    if with_epg && s.kind == "xtream" {
+        for kind in [crate::vod::Kind::Movie, crate::vod::Kind::Series] {
+            p(Progress { source_id, stage: "vod", done: 0, message: crate::vod_sync::label(kind) });
+            match crate::vod_sync::download(&mut c, fetch, &s, kind) {
+                Ok(n) => titles += n as u64,
+                Err(e) => p(Progress { source_id, stage: "vod", done: 0, message: format!("{} catalogue unavailable: {e}", kind.as_str()) }),
+            }
+        }
+    }
     c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").map_err(|e| e.to_string())?;
-    let sum = Summary { groups, channels, programmes, skipped_programmes, seconds: t0.elapsed().as_secs_f64() };
+    let sum = Summary { groups, channels, programmes, skipped_programmes, titles, seconds: t0.elapsed().as_secs_f64() };
     p(Progress { source_id, stage: "done", done: channels, message: format!("{channels} channels, {programmes} programmes in {:.1} s", sum.seconds) });
     Ok(sum)
 }

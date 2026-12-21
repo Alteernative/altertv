@@ -44,7 +44,7 @@ function SourceCard({ s }: { s: SourceInfo }) {
       </div>
       <div style={{ display: "flex", gap: 8 }}>
         <button className="btn sm" disabled={busy} onClick={() => refresh(false)} title="Channels only">Refresh channels</button>
-        <button className="btn sm" disabled={busy} onClick={() => refresh(true)} title="Channels and guide">Refresh all</button>
+        <button className="btn sm" disabled={busy} onClick={() => refresh(true)} title="Channels, guide, and the full movie and series catalogue">Refresh all</button>
         <button className="btn sm" disabled={busy} onClick={() => setEditing(true)} title="Change the address, username, password or guide URL">Edit</button>
         <button className="btn sm" disabled={busy} onClick={remove} aria-label="Remove"><Icon id="trash" sm /></button>
       </div>
@@ -55,6 +55,7 @@ function SourceCard({ s }: { s: SourceInfo }) {
         <div><b>{n(s.catchup)}</b>Catchup channels</div>
         <div><b>{s.lastRefresh ? `${fmtDay(s.lastRefresh)} ${fmt(s.lastRefresh)}` : "never"}</b>Channels updated</div>
         <div><b>{s.lastEpg ? `${fmtDay(s.lastEpg)} ${fmt(s.lastEpg)}` : "never"}</b>Guide updated</div>
+        {s.kind === "xtream" && <div><b>{s.lastVod ? `${fmtDay(s.lastVod)} ${fmt(s.lastVod)}` : "never"}</b>Movies &amp; series updated</div>}
       </div>
       {busy && (
         <div style={{ gridColumn: "1 / -1" }}>
