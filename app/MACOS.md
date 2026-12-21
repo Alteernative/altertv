@@ -63,7 +63,7 @@ Work through these in order and note the result of each.
    A message such as `Library not loaded: libmpv.2.dylib` means the bundled libraries are wrong.
 2. **Add a playlist** in Settings and wait for the import to finish.
 3. **Live TV.** Open a channel and check that video appears.
-4. **Video layering (the main risk).** Video must show *behind* the app's buttons, menus and the guide. On macOS the layering step is not implemented yet, so video may cover the interface or may not appear at all.
+4. **Video layering.** Video must show *behind* the app's buttons, menus and the guide, in the preview and in full screen. On macOS mpv draws in its own borderless window, attached behind the AlterTV window; if video ever shows in a separate window, report it.
 5. **Player controls:** Esc, full screen, volume, mute, channel list, and the info panel (`I`).
 6. **Movies and episodes:** start one, then stop it.
 7. **Catchup** from a live channel.
@@ -78,7 +78,7 @@ The provider account allows **one connection at a time**. Do not run AlterTV on 
 
 ## 7. Known gaps
 
-- Video layering on macOS is not implemented. The player may show video over the UI (step 4).
+- Full screen on macOS fills the screen without moving to its own Space (simple full screen), and the green window button zooms instead of entering macOS full screen. macOS full screen would put the video above the interface.
 - Intel (x86_64) builds are not produced.
 - Dock reopen behaviour and menu bar icon are not set up.
 - The app is not notarised. Friends must use the steps in section 4.
