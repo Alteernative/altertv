@@ -184,3 +184,7 @@ body.player-open #app, body.player-open .hints { visibility: hidden; }
 .recctl { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; }
 .recctl .recbtn-ctl { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; height: 26px; padding: 0 9px 0 7px; border-radius: var(--r); background: rgba(255,255,255,.08); color: var(--tx); font: 600 11px/1 var(--f-ui); letter-spacing: .03em; }
 .recctl .recbtn-ctl:hover { background: rgba(255,255,255,.18); }
+.info .next .recctl { flex-basis: 100%; order: -1; margin: 0 0 4px; gap: 8px; white-space: nowrap; }
+.info .next .recctl .recbtn-ctl { white-space: nowrap; height: 28px; padding: 0 10px 0 8px; }
+.info .next .recctl .badge { height: 22px; }
+.info .next .recctl .recbtn-ctl { width: auto; }

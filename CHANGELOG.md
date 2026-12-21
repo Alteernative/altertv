@@ -65,6 +65,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - Audio and subtitle menu in the player moved from `M` to `A` (also `C` and the context-menu key).
 
 ### Fixed
+- Info panel: the recording controls have their own row under "Next" and their labels no longer overlap.
 - While recording, the pause and stop buttons also show in the info panel under the "Next" line.
 - Player channel list: keys other than the list's own navigation now close it and act normally (M mutes, R records).
   Keyboard Enter no longer activates the hidden preview buttons.
