@@ -46,6 +46,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   clean silent uninstall verified.
 
 ### Changed
+- Settings: "Minimize to tray when closing" is an On/Off switch (replaces the tray/quit choice).
+- Régie theme: removed the "//" decoration in front of section headings.
 - Sidebar: Library and Groups headings have icons; TV Guide moved to the end of the navigation.
 - Sidebar opens with a short hover delay (180 ms), then slides over 260 ms with the labels fading in; it closes faster (180 ms). Passing the pointer over the edge no longer flashes it open.
 - Executable renamed `iptv.exe` → `altertv.exe`; app identifier `com.alteernative.altertv` (fresh app-data folder).

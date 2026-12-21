@@ -29,7 +29,6 @@
 [data-theme="regie"] .player .menu h4, [data-theme="regie"] .player .stats .sec {
   font: 500 11px/1 var(--f-mono); text-transform: none; letter-spacing: 0; color: var(--tx3);
 }
-[data-theme="regie"] .groups h3::before, [data-theme="regie"] .set h3::before { content: "// "; }
 [data-theme="regie"] .player .stats .sec { color: var(--ac); }
 [data-theme="regie"] .info h1, [data-theme="regie"] .detail h1 { font-weight: 600; letter-spacing: -.01em; }
 [data-theme="regie"] .info .row1 .clock { font: 500 26px/1 var(--f-num); color: var(--ac); letter-spacing: 0; }
