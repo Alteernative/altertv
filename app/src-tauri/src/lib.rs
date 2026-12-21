@@ -741,6 +741,25 @@ fn video_rect(s: State<AppState>, x: f64, y: f64, w: f64, h: f64, cw: f64, ch: f
 }
 
 #[tauri::command]
+fn set_tray_recording(app: AppHandle, on: bool) -> Res<()> {
+    let Some(tray) = app.tray_by_id("main") else { return Ok(()) };
+    let tip = if on { "AlterTV · Recording" } else { "AlterTV" };
+    tray.set_tooltip(Some(tip)).map_err(|e| e.to_string())?;
+    let icon = if on {
+        Some(tauri::image::Image::from_bytes(include_bytes!("../icons/tray-recording.png")).map_err(|e| e.to_string())?)
+    } else if cfg!(target_os = "macos") {
+        Some(tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png")).map_err(|e| e.to_string())?)
+    } else {
+        app.default_window_icon().cloned()
+    };
+    #[cfg(target_os = "macos")]
+    if !on {
+        return tray.set_icon_templated(icon).map_err(|e| e.to_string());
+    }
+    tray.set_icon(icon).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn set_pip(s: State<AppState>, on: bool) -> Res<bool> {
     if !cfg!(target_os = "macos") {
         return Err("picture in picture is only available on macOS".into());
@@ -949,7 +968,7 @@ pub fn run() {
             play_channel, play_catchup, player_stop,
             vod_categories, vod_items, movie_info, series_info, play_vod, save_progress, set_watched,
             continue_watching, search_vod, player_command, player_set, player_get,
-            video_rect, set_fullscreen, set_pip
+            video_rect, set_fullscreen, set_pip, set_tray_recording
         ])
         .build(tauri::generate_context!())
         .expect("failed to build app")

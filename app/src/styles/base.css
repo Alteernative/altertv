@@ -69,6 +69,9 @@ kbd { font: 500 11px/1 var(--f-ui); padding: 3px 6px; border-radius: var(--r-sm)
 .brand-dot { fill: var(--brand-dot); }
 .brand-name { font: 600 18px/1 var(--f-display); letter-spacing: .3px; color: var(--tx); opacity: 0; transition: opacity 90ms; }
 .brand-name b { font-weight: inherit; color: var(--brand-mark); }
+.brand.rec .brand-dot { animation: rec-pulse 1.6s ease-in-out infinite; }
+.brand.rec.paused .brand-dot { animation: none; opacity: .45; }
+@keyframes rec-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .2; } }
 .rail:hover .brand-name { opacity: 1; transition: opacity 180ms; transition-delay: 90ms; }
 .nav {
   display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 12px; border-radius: var(--r-lg);

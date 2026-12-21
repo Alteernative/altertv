@@ -352,6 +352,7 @@ export const api = {
     invoke<void>("video_rect", { x, y, w, h, cw, ch }),
   setFullscreen: (on: boolean) => invoke<void>("set_fullscreen", { on }),
   setPip: (on: boolean) => invoke<boolean>("set_pip", { on }),
+  setTrayRecording: (on: boolean) => invoke<void>("set_tray_recording", { on }),
 };
 
 export interface RecordingItem {
