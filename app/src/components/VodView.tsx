@@ -345,7 +345,7 @@ export function Detail() {
   const player = useStore(s => s.player);
   if (!det || player) return null;
   const d = det.kind === "loading" ? null : det.data;
-  const bd = d?.backdrop ?? d?.poster;
+  const bd = imgSrc(d?.backdrop ?? d?.poster);
   return (
     <div className="detail" role="dialog" aria-label={d?.title ?? "Loading"}>
       <button className="close" onClick={closeDetail} aria-label="Close (Esc)">
