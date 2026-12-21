@@ -34,6 +34,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - Audio and subtitle menu in the player moved from `M` to `A` (also `C` and the context-menu key).
 
 ### Fixed
+- Sidebar opened over a movie or series detail page is drawn above it, so its labels are no longer cut off.
 - TV guide: scrolling to the bottom now shows the last channel fully, above the key-hints bar.
 - Esc in full screen on a live channel now leaves full screen first and keeps the channel playing in the preview;
   a second Esc stops it. Double-click and the close button behave the same way on live channels.
