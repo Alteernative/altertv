@@ -107,6 +107,7 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S41 | `src-tauri/tauri.conf.json` | Installer is unsigned (SmartScreen warns on first run) and has no auto-update | No certificate yet | Code-signing certificate, Tauri updater |
 | S42 | `src-tauri/src/catalog.rs` | Group preferences are keyed by the provider's category id (`ext_id`); if a provider renumbers categories, names and order go back to default | Stable across refreshes for Xtream, which is the normal case | Match by name as a fallback |
 | S43 | `src/actions.ts` | Moving a group rewrites the order of the whole source (one request, no animation) | Simple, correct | Fine up to a few thousand groups |
+| S44 | `src/components/Player.tsx` | Stream-info charts sample the 1 Hz stats feed and keep 150 points (2.5 min); the download scale is 2× the stream bitrate, so the start-up burst is clipped | Simple, no extra polling | Keep |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)

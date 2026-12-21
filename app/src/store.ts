@@ -6,6 +6,13 @@ import type {
 import { applyLook, readDensity, readTheme, type Density, type ThemeId } from "./themes";
 import { nowS } from "./util";
 
+export interface NetPoint {
+  t: number;
+  down: number;
+  bitrate: number;
+  buf: number;
+}
+
 export type View = "live" | "guide" | "movies" | "series" | "settings";
 
 export interface VodPlay {
@@ -87,6 +94,7 @@ export interface State {
   epgVersion: number;
   toast: { text: string; id: number } | null;
   stats: PlayerStats | null;
+  net: NetPoint[];
   now: number;
   themePop: boolean;
   menu: { x: number; y: number; items: MenuItem[] } | null;
@@ -125,6 +133,7 @@ let state: State = {
   epgVersion: 0,
   toast: null,
   stats: null,
+  net: [],
   now: nowS(),
   themePop: false,
   menu: null,
