@@ -17,7 +17,7 @@ const STABLE_SECS: u64 = 30;
 struct Retry {
     attempts: usize,
     was_playing: bool,
-    playing_since: Option<Instant>,
+    connected_at: Option<Instant>,
 }
 
 fn is_problem(line: &str) -> bool {
@@ -138,19 +138,17 @@ impl Player {
                 Event::FileLoaded => {
                     if let Ok(mut r) = me.retry.lock() {
                         r.was_playing = true;
-                        r.playing_since = Some(Instant::now());
-                    }
-                }
-                Event::PlaybackRestart => {
-                    if let Ok(mut r) = me.retry.lock() {
-                        if r.was_playing && r.playing_since.is_none() {
-                            r.playing_since = Some(Instant::now());
-                        }
+                        r.connected_at = Some(Instant::now());
                     }
                 }
                 Event::EndFile { reason, error } => {
                     me.set_open(false);
                     let detail = me.log_tail.lock().ok().and_then(|mut t| t.take());
+                    if let Ok(mut r) = me.retry.lock() {
+                        if r.connected_at.take().is_some_and(|t| t.elapsed() >= Duration::from_secs(STABLE_SECS)) {
+                            r.attempts = 0;
+                        }
+                    }
                     if me.should_reconnect(*reason) {
                         me.schedule_reconnect(&app, detail);
                     } else {
@@ -227,9 +225,6 @@ impl Player {
                 Ok(r) => r,
                 Err(_) => return,
             };
-            if r.playing_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(STABLE_SECS)) {
-                r.attempts = 0;
-            }
             if r.attempts >= RECONNECT_WAITS.len() {
                 None
             } else {
