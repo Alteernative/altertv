@@ -16,7 +16,7 @@ const RESUME_MIN_S = 30;
 const OFFLINE = "offline:";
 
 const blank = (kind: VodKind): VodState => ({
-  kind, cats: [], cat: null, items: [], shown: 0, sort: "", loading: false, error: null, offline: false, cont: [],
+  kind, cats: [], cat: null, items: [], shown: 0, sort: "", loading: false, updating: false, error: null, offline: false, cont: [],
 });
 
 export const patchVod = (p: Partial<VodState>) => set(s => ({ vod: { ...s.vod, ...p } }));
@@ -65,7 +65,7 @@ export async function openVodView(kind: VodKind) {
 
 export async function selectCategory(sourceId: number, id: number, refresh = false) {
   const kind = get().vod.kind;
-  patchVod({ cat: { sourceId, id }, loading: true, error: null, offline: false, items: [], shown: 0 });
+  patchVod({ cat: { sourceId, id }, loading: true, updating: false, error: null, offline: false, items: [], shown: 0 });
   api.setSetting(`vod_cat_${kind}`, `${sourceId}:${id}`).catch(() => undefined);
   try {
     const r = await api.vodItems(sourceId, kind, id, get().vod.sort, refresh);
@@ -80,9 +80,27 @@ export async function selectCategory(sourceId: number, id: number, refresh = fal
       cats: cur.cats.map(c => (c.sourceId === sourceId && c.id === id ? { ...c, items: r.fetched ? r.items.length : c.items, fetched: r.fetched } : c)),
     });
     if (r.error && r.items.length) toast(`Showing the saved list · ${friendly(r.error)}`);
+    if (r.stale && !refresh && r.items.length) void refreshInBackground(sourceId, kind, id);
   } catch (e) {
     patchVod({ loading: false, error: friendly(e) });
   }
+}
+
+/** Downloads a fresh copy of an old saved list while the saved one stays on screen. */
+async function refreshInBackground(sourceId: number, kind: VodKind, id: number) {
+  patchVod({ updating: true });
+  const r = await api.vodItems(sourceId, kind, id, get().vod.sort, true).catch(() => null);
+  const cur = get().vod;
+  if (cur.kind !== kind || cur.cat?.id !== id || cur.cat.sourceId !== sourceId) return;
+  if (!r || r.error || !r.items.length) {
+    patchVod({ updating: false });
+    return;
+  }
+  patchVod({
+    updating: false,
+    items: r.items,
+    cats: cur.cats.map(c => (c.sourceId === sourceId && c.id === id ? { ...c, items: r.items.length, fetched: r.fetched } : c)),
+  });
 }
 
 export async function setSort(sort: string) {

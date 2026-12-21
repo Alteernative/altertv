@@ -147,7 +147,7 @@ export function VodView() {
           </button>
         ))}
         <span className="vod-count">
-          {cat ? `${v.items.length} ${isM ? "movies" : "series"}${cat.fetched ? ` · list from ${new Date(cat.fetched * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}` : ""}` : ""}
+          {cat ? `${v.items.length} ${isM ? "movies" : "series"}${cat.fetched ? ` · list from ${new Date(cat.fetched * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}` : ""}${v.updating ? " · updating…" : ""}` : ""}
         </span>
         {cat && (
           <button className="btn sm" onClick={() => selectCategory(cat.sourceId, cat.id, true)} disabled={v.loading} title="Download this category again (one request)">
@@ -169,13 +169,18 @@ export function VodView() {
             </>
           )}
           <h3>{cat?.dn ?? (isM ? "Movies" : "Series")}</h3>
-          {v.loading && <div className="empty-note">Loading…</div>}
           {!v.loading && v.error && <div className="empty-note">{v.error}</div>}
           {!v.loading && !v.error && cat && v.items.length === 0 && <div className="empty-note">This category is empty.</div>}
-          <div className="posters">
-            {v.items.slice(0, v.shown).map(it => (
-              <Poster key={`${it.sourceId}:${it.id}`} it={it} />
-            ))}
+          <div className="posters" aria-busy={v.loading}>
+            {v.loading
+              ? Array.from({ length: 18 }, (_, i) => (
+                  <div key={i} className="poster sk" aria-hidden="true">
+                    <div className="img" />
+                    <div className="nm" />
+                    <div className="sub" />
+                  </div>
+                ))
+              : v.items.slice(0, v.shown).map(it => <Poster key={`${it.sourceId}:${it.id}`} it={it} />)}
           </div>
           {v.shown < v.items.length && (
             <div className="more">

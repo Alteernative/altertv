@@ -35,6 +35,8 @@ export interface VodState {
   shown: number;
   sort: string;
   loading: boolean;
+  /** A saved list is on screen while a fresh one downloads. */
+  updating: boolean;
   error: string | null;
   offline: boolean;
   cont: ContinueItem[];
@@ -147,7 +149,7 @@ let state: State = {
   recWarn: null,
   activeRec: null,
   recPaused: false,
-  vod: { kind: "movie", cats: [], cat: null, items: [], shown: 0, sort: "", loading: false, error: null, offline: false, cont: [] },
+  vod: { kind: "movie", cats: [], cat: null, items: [], shown: 0, sort: "", loading: false, updating: false, error: null, offline: false, cont: [] },
   detail: null,
   volume: 100,
   muted: false,
