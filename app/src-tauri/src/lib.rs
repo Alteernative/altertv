@@ -948,6 +948,10 @@ pub fn run() {
             if std::env::var_os("VK_DRIVER_FILES").is_none() && std::env::var_os("VK_ICD_FILENAMES").is_none() {
                 std::env::set_var("VK_DRIVER_FILES", dll.with_file_name("MoltenVK_icd.json"));
             }
+            // Without this, mpv replaces the app's Dock icon with its own purple logo
+            // when its video window opens (video/out/mac/common.swift, setAppIcon).
+            #[cfg(target_os = "macos")]
+            std::env::set_var("MPVBUNDLE", "true");
             let read_ahead = state.db.setting("read_ahead_mib").and_then(|v| v.parse().ok()).unwrap_or(32);
             match Player::start(app.handle(), parent, &dll, &PlayerConfig { user_agent: USER_AGENT.into(), read_ahead_mib: read_ahead }) {
                 Ok(p) => {
