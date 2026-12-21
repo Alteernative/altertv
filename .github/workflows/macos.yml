@@ -24,7 +24,7 @@ jobs:
 
       - name: Install mpv and dylibbundler
         run: |
-          brew install mpv dylibbundler
+          brew install mpv dylibbundler molten-vk
 
       - name: Bundle libmpv and its dependencies
         run: |
@@ -37,6 +37,11 @@ jobs:
               install_name_tool -delete_rpath @loader_path/ "$f"
             done
           done
+          cp "$(brew --prefix molten-vk)/lib/libMoltenVK.dylib" src-tauri/vendor-macos/
+          chmod +w src-tauri/vendor-macos/libMoltenVK.dylib
+          install_name_tool -id @loader_path/libMoltenVK.dylib src-tauri/vendor-macos/libMoltenVK.dylib
+          printf '%s\n' '{"file_format_version":"1.0.0","ICD":{"library_path":"./libMoltenVK.dylib","api_version":"1.4.0","is_portability_driver":true}}' \
+            > src-tauri/vendor-macos/MoltenVK_icd.json
           codesign --force -s - src-tauri/vendor-macos/*.dylib
           ls -la src-tauri/vendor-macos
 

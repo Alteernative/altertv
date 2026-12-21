@@ -15,7 +15,8 @@
       "icons/icon.png"
     ],
     "resources": {
-      "vendor-macos/*.dylib": "./"
+      "vendor-macos/*.dylib": "./",
+      "vendor-macos/MoltenVK_icd.json": "./MoltenVK_icd.json"
     },
     "macOS": {
       "minimumSystemVersion": "11.0"
