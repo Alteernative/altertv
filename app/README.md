@@ -110,6 +110,8 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S44 | `src/components/Player.tsx` | Stream-info charts sample the 1 Hz stats feed and keep 150 points (2.5 min); the download scale is 2× the stream bitrate, so the start-up burst is clipped | Simple, no extra polling | Keep |
 | S45 | `src-tauri/src/lib.rs` | `IPTV_DEV_CLOCK=auto` moves the whole app clock (guide, now line, reminders, catchup times) into the saved guide's period when today is outside it | Saved guide is from 17–24 Dec; without this the offline guide is empty | Never set with real streams (catchup times would be wrong). Remove when the dev data is refreshed |
 | S46 | `src/actions.ts` | Last channel is stored as (source, provider channel id) and restored on start, which starts playback automatically (uses the one provider connection on launch) | Quick resume | Setting to choose: restore selection only / restore and play |
+| S47 | `src-tauri/src/player/mod.rs` | Reconnect retries a live stream only after it played; waits 5/10/20 s; the count resets only after a connection stayed up 30 s. The Rust player owns the retries so they can't race zapping or stopping | Simple, bounded | Make the waits and limit settings |
+| S48 | `src-tauri/src/player/mod.rs` | "Last error" shows the last mpv HTTP/network line (youtube-dl helper lines skipped), in mpv's English text | mpv messages are stable | Map common HTTP codes to plain text |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)
