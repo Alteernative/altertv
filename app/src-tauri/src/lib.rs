@@ -742,7 +742,14 @@ fn video_rect(s: State<AppState>, x: f64, y: f64, w: f64, h: f64, cw: f64, ch: f
 
 #[tauri::command]
 fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Res<()> {
-    window.set_fullscreen(on).map_err(|e| e.to_string())
+    window_fullscreen(&window, on).map_err(|e| e.to_string())
+}
+
+fn window_fullscreen(window: &tauri::WebviewWindow, on: bool) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    return window.set_simple_fullscreen(on);
+    #[cfg(not(target_os = "macos"))]
+    window.set_fullscreen(on)
 }
 
 pub(crate) fn show_main(app: &AppHandle) {
@@ -756,7 +763,7 @@ pub(crate) fn show_main(app: &AppHandle) {
 
 pub(crate) fn hide_to_tray(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.set_fullscreen(false);
+        let _ = window_fullscreen(&w, false);
         let _ = w.hide();
     }
     if let Some(s) = app.try_state::<AppState>() {
@@ -810,6 +817,12 @@ pub fn run() {
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
+            }
+            #[cfg(target_os = "macos")]
+            if let WindowEvent::Resized(_) = event {
+                if let Some(p) = window.app_handle().try_state::<AppState>().and_then(|s| s.player.get().cloned()) {
+                    p.keep_video_below();
+                }
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();

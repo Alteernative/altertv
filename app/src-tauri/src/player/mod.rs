@@ -68,12 +68,11 @@ impl Player {
         let m = Arc::new(Mpv::load(dll)?);
         #[cfg(windows)]
         let wid = (parent as usize as u32).to_string();
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let wid = (parent as usize).to_string();
         let read_ahead = format!("{}MiB", cfg.read_ahead_mib);
         #[allow(unused_mut)]
         let mut options: Vec<(&str, &str)> = vec![
-            ("wid", &wid),
             ("vo", "gpu-next"),
             ("hwdec", "auto-safe"),
             ("idle", "yes"),
@@ -95,8 +94,21 @@ impl Player {
             ("alang", "fre,fra,fr,eng,en"),
             ("slang", ""),
         ];
+        #[cfg(not(target_os = "macos"))]
+        options.push(("wid", &wid));
         #[cfg(windows)]
         options.push(("gpu-context", "d3d11"));
+        #[cfg(target_os = "macos")]
+        options.extend([
+            ("title", window::MPV_WINDOW_TITLE),
+            ("border", "no"),
+            ("geometry", "320x180"),
+            ("auto-window-resize", "no"),
+            ("keepaspect-window", "no"),
+            ("window-dragging", "no"),
+            ("native-fs", "no"),
+            ("focus-on", "never"),
+        ]);
         for (k, v) in options {
             m.set_option(k, v)?;
         }
@@ -345,6 +357,10 @@ impl Player {
         self.mpv.set("video-margin-ratio-bottom", &r((ch - y - h) / ch))?;
         window::keep_video_below(self.parent);
         Ok(())
+    }
+
+    pub fn keep_video_below(&self) {
+        window::keep_video_below(self.parent);
     }
 
     pub fn shutdown(&self) {

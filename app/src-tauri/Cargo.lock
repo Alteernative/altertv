@@ -38,6 +38,8 @@ version = "0.4.1"
 dependencies = [
  "chrono",
  "libloading 0.8.9",
+ "objc2",
+ "objc2-foundation",
  "quick-xml 0.37.5",
  "rusqlite",
  "serde",
