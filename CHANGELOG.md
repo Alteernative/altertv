@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
 ### Added
 - Settings › Player › Audio order: original version, English or French first (applies to the next title or channel).
 - Closing the window minimizes AlterTV to the system tray (Settings › When I close the window; "Quit" closes it).
