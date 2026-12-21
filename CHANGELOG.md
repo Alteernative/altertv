@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [Unreleased]
 
 ### Added
+- Catchup player: a **Live** button (or `L`) jumps back to the live channel.
 - Stream info shows two live charts for the last 2.5 min: download speed against the stream's bitrate, and buffer ahead in MB.
 - Custom groups: right-click a group in the guide to rename, move (top/up/down/bottom), hide, or hide a whole
   country; Settings › Groups lists countries, hidden groups and a reset. Preferences survive playlist refreshes.

@@ -142,6 +142,9 @@ function playerKey(e: KeyboardEvent) {
     case "m": case "M":
       toggleMute();
       break;
+    case "l": case "L":
+      if (P.mode === "catchup" && P.channel) openLive(P.channel);
+      break;
     case "+": case "=":
       volumeStep(1);
       break;

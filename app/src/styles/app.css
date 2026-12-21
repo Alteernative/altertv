@@ -119,3 +119,6 @@ body.player-open #app, body.player-open .hints { visibility: hidden; }
 .player .nline .nline-path { fill: none; stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .player .nline .nref { fill: none; stroke: var(--tx3); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
 .player .nline .nbase { stroke: rgba(255,255,255,.12); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.player .icon-btn.golive { width: auto; display: inline-flex; flex-direction: row; align-items: center; padding: 0 12px 0 10px; gap: 8px; height: 34px; border: 1px solid var(--line); border-radius: var(--r-lg); font: 600 12px/1 var(--f-ui); letter-spacing: .04em; text-transform: uppercase; }
+.player .icon-btn.golive .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 3px rgba(255,59,31,.25); }
+.player .icon-btn.golive:hover { border-color: var(--live); }
