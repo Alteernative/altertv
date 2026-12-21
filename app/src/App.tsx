@@ -15,10 +15,10 @@ import { useVideoPlacement } from "./video";
 
 const NAV: { view: View; icon: string; label: string; key: string }[] = [
   { view: "live", icon: "tv", label: "Live TV", key: "L" },
-  { view: "guide", icon: "guide", label: "TV Guide", key: "G" },
   { view: "movies", icon: "film", label: "Movies", key: "M" },
   { view: "series", icon: "layers", label: "Series", key: "S" },
   { view: "recordings", icon: "record", label: "Recordings", key: "D" },
+  { view: "guide", icon: "guide", label: "TV Guide", key: "G" },
 ];
 
 function Rail() {
