@@ -71,10 +71,10 @@ impl Player {
         #[cfg(not(windows))]
         let wid = (parent as usize).to_string();
         let read_ahead = format!("{}MiB", cfg.read_ahead_mib);
-        let options: Vec<(&str, &str)> = vec![
+        #[allow(unused_mut)]
+        let mut options: Vec<(&str, &str)> = vec![
             ("wid", &wid),
             ("vo", "gpu-next"),
-            ("gpu-context", "d3d11"),
             ("hwdec", "auto-safe"),
             ("idle", "yes"),
             ("force-window", "yes"),
@@ -95,6 +95,8 @@ impl Player {
             ("alang", "fre,fra,fr,eng,en"),
             ("slang", ""),
         ];
+        #[cfg(windows)]
+        options.push(("gpu-context", "d3d11"));
         for (k, v) in options {
             m.set_option(k, v)?;
         }
