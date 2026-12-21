@@ -1,3 +1,4 @@
+import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
 import { get, sameGroup, set, type MenuItem, type PlayerUI, type View } from "./store";
@@ -329,11 +330,36 @@ export function openMenu(e: { clientX: number; clientY: number; preventDefault: 
   set({ menu: { x: e.clientX, y: e.clientY, items } });
 }
 
+export async function chooseRecordingsFolder(): Promise<string | null> {
+  const picked = await pickFolder({ directory: true, multiple: false, title: "Choose where recordings are saved" });
+  if (typeof picked !== "string") return null;
+  await api.setSetting("recordings_dir", picked);
+  return picked;
+}
+
+export function canRecord(c: Channel, p: Prog, now = get().now) {
+  if (p[0] === NO_PROG) return false;
+  if (p[1] > now) return true;
+  return p[2] <= now && c.archiveDays > 0 && now - p[1] <= c.archiveDays * 86400;
+}
+
+export async function recordShow(c: Channel, p: Prog) {
+  const current = await api.getSetting("recordings_dir");
+  if (!current && !(await chooseRecordingsFolder())) return;
+  try {
+    await api.scheduleRecording(c.id, p[3], p[1], p[2]);
+    toast(p[1] > get().now ? `Recording set: ${p[3]} · ${fmt(p[1])}` : `Recording queued: ${p[3]}`);
+  } catch (e) {
+    toast(errText(e));
+  }
+}
+
 export function reminderMenu(c?: Channel, p?: Prog): MenuItem[] {
   const s = get();
   const total = s.reminders.length;
   const onChannel = c ? s.reminders.filter(r => r.sourceId === c.sourceId && r.key === c.key).length : 0;
   const items: MenuItem[] = [];
+  if (c && p) items.push({ label: "Record this show…", run: () => recordShow(c, p), disabled: !canRecord(c, p) });
   if (c && p && hasReminder(c, p)) items.push({ label: "Remove this reminder", run: () => toggleReminder(c, p) });
   if (c) items.push({ label: `Clear reminders on ${c.dn} (${onChannel})`, run: () => clearReminders(c), disabled: !onChannel });
   items.push({ label: `Clear all reminders (${total})`, run: () => clearReminders(), danger: true, disabled: !total });
@@ -390,6 +416,18 @@ async function restoreLast() {
   await tune(get().channels[row]);
 }
 
+export async function cancelRecordingWarning(id: number) {
+  set({ recWarn: null });
+  await api.cancelRecording(id).catch(e => toast(errText(e)));
+  toast("Recording cancelled");
+}
+
+async function showAsRecording(sourceId: number, key: string, catchup: boolean) {
+  const c = await api.channelByKey(sourceId, key).catch(() => null);
+  if (!c) return;
+  set({ playing: c, playingCatchup: catchup, playState: "opening", playError: null, stats: null, prevPlaying: get().playing ?? get().prevPlaying });
+}
+
 let started = false;
 export async function init() {
   if (started) return;
@@ -407,6 +445,12 @@ export async function init() {
     });
     toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes` : `Refresh failed: ${d.error}`);
     await reloadCatalogue();
+  });
+  on.recordingWarning(w => set({ recWarn: { ...w, at: Date.now() } }));
+  on.recordingStarted(r => {
+    set({ recWarn: null });
+    toast(`Recording: ${r.title} · ${r.channel}`);
+    showAsRecording(r.sourceId, r.key, r.catchup);
   });
   on.playerEvent(name => {
     if (name === "playback-restart" || name === "file-loaded") set({ playState: "playing" });

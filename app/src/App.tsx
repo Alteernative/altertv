@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { init, setTheme, setView, toast } from "./actions";
+import { useEffect, useState } from "react";
+import { cancelRecordingWarning, init, setTheme, setView, toast } from "./actions";
 import { Icon } from "./components/Icon";
 import { LiveView } from "./components/LiveView";
 import { Player } from "./components/Player";
@@ -98,6 +98,37 @@ function ContextMenu() {
   );
 }
 
+function RecordingBanner() {
+  const w = useStore(s => s.recWarn);
+  const [left, setLeft] = useState(0);
+  useEffect(() => {
+    if (!w) return;
+    const tick = () => {
+      const l = Math.ceil(w.seconds - (Date.now() - w.at) / 1000);
+      if (l <= 0) set({ recWarn: null });
+      setLeft(Math.max(0, l));
+    };
+    const first = window.setTimeout(tick, 0);
+    const t = window.setInterval(tick, 250);
+    return () => {
+      clearTimeout(first);
+      clearInterval(t);
+    };
+  }, [w]);
+  if (!w) return null;
+  return (
+    <div className="rec-banner" role="alertdialog" aria-live="assertive">
+      <span className="rec-dot" />
+      <div>
+        <b>Recording starts in {left} s</b>
+        <small>{w.title} · {w.channel}. The app will switch to this channel and record it.</small>
+      </div>
+      <button className="btn sm" onClick={() => cancelRecordingWarning(w.id)}>Cancel recording</button>
+      <button className="btn sm pri" onClick={() => set({ recWarn: null })}>Keep</button>
+    </div>
+  );
+}
+
 function Toast() {
   const t = useStore(s => s.toast);
   return <div className={cx("toast", t && "on")} role="status" aria-live="polite">{t?.text}</div>;
@@ -139,6 +170,7 @@ export default function App() {
       <Player />
       <Search />
       <ContextMenu />
+      <RecordingBanner />
       <Toast />
       <Hints />
     </>

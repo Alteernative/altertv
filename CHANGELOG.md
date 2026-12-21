@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [Unreleased]
 
 ### Added
+- Recordings: right-click a programme in the guide and choose "Record this show…". Upcoming shows start on time:
+  a 10-second warning with Cancel or Keep, then the app switches to the channel and records it. Shows that already
+  aired are recorded from catchup and wait in a queue while live playback is running.
+- Recordings folder: the first recording asks where to save; change it in Settings › Recordings, which also lists
+  scheduled, running and finished recordings with Cancel, Stop, Remove and Delete file.
 - Live channels reconnect when the connection drops after playing: retries after 5, 10 and 20 s, then stop with
   "Stream could not be opened". Streams that never opened are not retried. Stream info shows the provider's
   reason in a "Last error" row (e.g. HTTP error 404).

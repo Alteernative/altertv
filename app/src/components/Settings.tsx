@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type NewSource, type SourceInfo } from "../api";
-import { hideGroups, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
+import { api, type NewSource, type RecordingItem, type SourceInfo } from "../api";
+import { chooseRecordingsFolder, hideGroups, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
 import { set, useStore } from "../store";
 import { THEMES, type Density } from "../themes";
 import { cx, errText, fmt, fmtDay } from "../util";
@@ -120,6 +120,75 @@ function useSetting(key: string, def: string): [string, (v: string) => void] {
   return [v, (x: string) => { setV(x); api.setSetting(key, x).catch(e => toast(errText(e))); }];
 }
 
+const STATUS: Record<RecordingItem["status"], string> = {
+  scheduled: "Scheduled",
+  queued: "Waiting for connection",
+  recording: "Recording",
+  done: "Saved",
+  cancelled: "Cancelled",
+  failed: "Failed",
+};
+
+function RecordingsManager() {
+  const [dir, setDir] = useState<string | null>(null);
+  const [list, setList] = useState<RecordingItem[]>([]);
+  const load = () => {
+    api.listRecordings().then(setList, () => undefined);
+  };
+  useEffect(() => {
+    api.getSetting("recordings_dir").then(setDir, () => undefined);
+    load();
+    const t = window.setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, []);
+  const change = async () => {
+    try {
+      const d = await chooseRecordingsFolder();
+      if (d) setDir(d);
+    } catch (e) {
+      toast(errText(e));
+    }
+  };
+  const run = (p: Promise<unknown>) => p.then(load, e => toast(errText(e)));
+  const active = (r: RecordingItem) => r.status === "scheduled" || r.status === "queued" || r.status === "recording";
+  return (
+    <div className="card groups-mgr">
+      <div className="opt">
+        <div>
+          Save folder
+          <small>{dir ?? "Not chosen yet. You will be asked the first time you record a show."}</small>
+        </div>
+        <button className="btn sm" onClick={change}>{dir ? "Change folder" : "Choose folder"}</button>
+      </div>
+      {list.length === 0 && <div className="empty-note">No recordings yet. Right-click a programme in the guide and choose “Record this show…”.</div>}
+      {list.map(r => (
+        <div className="opt rec-row" key={r.id}>
+          <div>
+            {r.title}
+            <small>
+              {r.channel} · {fmtDay(r.start)} {fmt(r.start)}–{fmt(r.stop)} · {STATUS[r.status]}
+              {r.error ? ` · ${r.error}` : ""}
+            </small>
+          </div>
+          <span className="rec-actions">
+            {active(r) && (
+              <button className="btn sm" onClick={() => run(api.cancelRecording(r.id))}>
+                {r.status === "recording" ? "Stop" : "Cancel"}
+              </button>
+            )}
+            {!active(r) && (
+              <>
+                <button className="btn sm" onClick={() => run(api.deleteRecording(r.id, false))}>Remove</button>
+                {r.file && <button className="btn sm" onClick={() => run(api.deleteRecording(r.id, true))}>Delete file</button>}
+              </>
+            )}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function GroupsManager() {
   const groups = useStore(s => s.groups);
   const sources = useStore(s => s.sources);
@@ -212,6 +281,8 @@ export function Settings() {
         )}
         <h3>Groups</h3>
         <GroupsManager />
+        <h3>Recordings</h3>
+        <RecordingsManager />
         <h3>Appearance</h3>
         <div className="card">
           <div className="opt">

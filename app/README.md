@@ -112,6 +112,10 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S46 | `src/actions.ts` | Last channel is stored as (source, provider channel id) and restored on start, which starts playback automatically (uses the one provider connection on launch) | Quick resume | Setting to choose: restore selection only / restore and play |
 | S47 | `src-tauri/src/player/mod.rs` | Reconnect retries a live stream only after it played; waits 5/10/20 s; the count resets only after a connection stayed up 30 s. The Rust player owns the retries so they can't race zapping or stopping | Simple, bounded | Make the waits and limit settings |
 | S48 | `src-tauri/src/player/mod.rs` | "Last error" shows the last mpv HTTP/network line (youtube-dl helper lines skipped), in mpv's English text | mpv messages are stable | Map common HTTP codes to plain text |
+| S49 | `src-tauri/src/recording.rs` | Recording uses mpv `stream-record` on the same stream being watched; any playback change (zap, catchup, movie, stop, Esc twice) ends the recording as "stopped" | One connection allowed | Ask before ending, or record in the background from a second connection when the provider allows it |
+| S50 | `src-tauri/src/recording.rs` | Scheduler checks every second; a show is only started if the app is running at its start time; a show that was missed while the app was closed is marked as missed, not started late | No background service | Windows scheduled task or service |
+| S51 | `src/actions.ts` | Recording folder chosen with the system picker and stored as a plain path | Simple | Check the folder is writable and has free space before recording |
+| S52 | `src-tauri/src/recording.rs` | File names use the local start time; no re-encoding, the stream is saved as MPEG-TS as received | Keeps the stream intact | Optional MKV remux |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)
