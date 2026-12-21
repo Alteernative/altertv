@@ -1,7 +1,7 @@
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog, type RecordingItem } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
-import { get, sameGroup, set, type MenuItem, type PlayerUI, type View } from "./store";
+import { get, sameGroup, set, subscribe, type MenuItem, type PlayerUI, type View } from "./store";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
 import { errText, fmt, nowS, setClockOffset } from "./util";
 import { forcePlace } from "./video";
@@ -530,6 +530,13 @@ export async function init() {
     });
     toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes` : `Refresh failed: ${d.error}`);
     await reloadCatalogue();
+  });
+  let trayRec = false;
+  subscribe(() => {
+    const rec = get().activeRec != null;
+    if (rec === trayRec) return;
+    trayRec = rec;
+    api.setTrayRecording(rec).catch(() => undefined);
   });
   on.pipChanged(v => {
     set({ pip: v });
