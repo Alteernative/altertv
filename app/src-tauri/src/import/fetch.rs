@@ -14,6 +14,10 @@ pub enum Resource {
     SeriesCategories,
     VodStreams(i64),
     SeriesList(i64),
+    /// Every movie in one request (the daily catalogue download, see vod_sync.rs).
+    VodStreamsAll,
+    /// Every series in one request.
+    SeriesListAll,
     VodInfo(i64),
     SeriesInfo(i64),
 }
@@ -48,6 +52,8 @@ impl Fetch for FileFetch {
             Resource::SeriesCategories => "get_series_categories.json".into(),
             Resource::VodStreams(c) => format!("vod_streams_{c}.json"),
             Resource::SeriesList(c) => format!("series_{c}.json"),
+            Resource::VodStreamsAll => "vod_streams_all.json".into(),
+            Resource::SeriesListAll => "series_all.json".into(),
             Resource::VodInfo(i) => format!("vod_info_{i}.json"),
             Resource::SeriesInfo(i) => format!("series_info_{i}.json"),
         };
@@ -128,6 +134,8 @@ impl HttpFetch {
             Resource::SeriesCategories => api("get_series_categories"),
             Resource::VodStreams(c) => api(&format!("get_vod_streams&category_id={c}")),
             Resource::SeriesList(c) => api(&format!("get_series&category_id={c}")),
+            Resource::VodStreamsAll => api("get_vod_streams"),
+            Resource::SeriesListAll => api("get_series"),
             Resource::VodInfo(i) => api(&format!("get_vod_info&vod_id={i}")),
             Resource::SeriesInfo(i) => api(&format!("get_series_info&series_id={i}")),
         }

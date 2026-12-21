@@ -403,6 +403,8 @@ export const on = {
   importDone: (f: (p: ImportDone) => void): Promise<UnlistenFn> => listen<ImportDone>("import-done", e => f(e.payload)),
   playerEvent: (f: (name: string) => void): Promise<UnlistenFn> => listen<string>("player-event", e => f(e.payload)),
   pipChanged: (f: (on: boolean) => void): Promise<UnlistenFn> => listen<boolean>("pip-changed", e => f(e.payload)),
+  /** The full movie or series catalogue was downloaded (src-tauri/src/vod_sync.rs). */
+  vodSynced: (f: (kind: VodKind) => void): Promise<UnlistenFn> => listen<VodKind>("vod-synced", e => f(e.payload)),
   playerEnded: (f: (p: { reason: number; error: number; detail?: string | null }) => void): Promise<UnlistenFn> =>
     listen<{ reason: number; error: number; detail?: string | null }>("player-ended", e => f(e.payload)),
   playerReconnecting: (f: (p: { attempt: number; max: number; wait: number; detail?: string | null }) => void): Promise<UnlistenFn> =>
