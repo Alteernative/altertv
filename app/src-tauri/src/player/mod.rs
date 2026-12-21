@@ -378,6 +378,7 @@ impl Player {
         self.mpv.set("video-margin-ratio-top", &r(y / ch))?;
         self.mpv.set("video-margin-ratio-right", &r((cw - x - w) / cw))?;
         self.mpv.set("video-margin-ratio-bottom", &r((ch - y - h) / ch))?;
+        window::set_viewport(cw, ch);
         window::keep_video_below(self.parent);
         Ok(())
     }

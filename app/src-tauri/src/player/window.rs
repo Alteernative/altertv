@@ -69,6 +69,63 @@ mod mac {
     pub static PIP: AtomicBool = AtomicBool::new(false);
     static SAVED: Mutex<Option<(usize, usize, isize)>> = Mutex::new(None);
 
+    /// Height of the page's visible area, in points, as the interface last reported it
+    /// (`video_rect`). The web view runs under the title bar, but the page starts below it.
+    pub static VIEWPORT_H: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    // mpv's video window (its `Window` class, video/out/mac/window.swift) is made for a
+    // standalone player: it makes itself the app's main window, accepts keyboard focus,
+    // and keeps its frame below the menu bar and the notch (`constrainFrameRect`). Behind
+    // the AlterTV window that means Escape and other keys go to mpv instead of the
+    // interface, and in full screen the video sits 38 pt lower than the interface. While
+    // attached (not in picture in picture) the window therefore refuses focus and takes
+    // the frame it is given; in picture in picture mpv's own behaviour applies.
+    static ORIGINAL_CONSTRAIN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static PATCHED: std::sync::Once = std::sync::Once::new();
+
+    #[link(name = "objc")]
+    extern "C" {
+        fn object_getClass(obj: *const AnyObject) -> *const c_void;
+        fn class_getName(cls: *const c_void) -> *const c_char;
+        fn sel_registerName(name: *const c_char) -> *const c_void;
+        fn class_replaceMethod(cls: *const c_void, sel: *const c_void, imp: *const c_void, types: *const c_char) -> *const c_void;
+    }
+
+    type ConstrainFn = extern "C" fn(*mut AnyObject, *const c_void, NSRect, *mut AnyObject) -> NSRect;
+
+    extern "C" fn constrain(this: *mut AnyObject, cmd: *const c_void, rect: NSRect, screen: *mut AnyObject) -> NSRect {
+        let orig = ORIGINAL_CONSTRAIN.load(Ordering::SeqCst);
+        if PIP.load(Ordering::SeqCst) && orig != 0 {
+            let f: ConstrainFn = unsafe { std::mem::transmute(orig) };
+            return f(this, cmd, rect, screen);
+        }
+        rect
+    }
+
+    extern "C" fn can_become_key(_this: *mut AnyObject, _cmd: *const c_void) -> bool {
+        PIP.load(Ordering::SeqCst)
+    }
+
+    unsafe fn patch_video_class(video: *mut AnyObject) {
+        PATCHED.call_once(|| {
+            let cls = object_getClass(video);
+            let name = CStr::from_ptr(class_getName(cls)).to_string_lossy();
+            // Only ever patch mpv's own subclass, never NSWindow itself.
+            if cls.is_null() || name == "NSWindow" || name == "NSPanel" {
+                eprintln!("[player] mpv video window has class {name}; not patching it");
+                return;
+            }
+            let rect = "{CGRect={CGPoint=dd}{CGSize=dd}}";
+            let types = std::ffi::CString::new(format!("{rect}@:{rect}@")).unwrap();
+            let sel = sel_registerName(c"constrainFrameRect:toScreen:".as_ptr());
+            let orig = class_replaceMethod(cls, sel, constrain as *const c_void, types.as_ptr());
+            ORIGINAL_CONSTRAIN.store(orig as usize, Ordering::SeqCst);
+            for s in [c"canBecomeKeyWindow", c"canBecomeMainWindow"] {
+                class_replaceMethod(cls, sel_registerName(s.as_ptr()), can_become_key as *const c_void, c"B@:".as_ptr());
+            }
+        });
+    }
+
     extern "C" {
         static _dispatch_main_q: c_void;
         fn dispatch_async_f(queue: *const c_void, ctx: *mut c_void, work: extern "C" fn(*mut c_void));
@@ -171,12 +228,48 @@ mod mac {
         attach(view);
     }
 
+    /// The web page itself: Tauri's view is a container whose first subview is the
+    /// WKWebView that takes the keys.
+    unsafe fn page_view(container: *mut AnyObject) -> *mut AnyObject {
+        let subs: *mut AnyObject = msg_send![container, subviews];
+        let n: usize = msg_send![subs, count];
+        for i in 0..n {
+            let v: *mut AnyObject = msg_send![subs, objectAtIndex: i];
+            let is_web: bool = msg_send![v, isKindOfClass: class!(WKWebView)];
+            if is_web {
+                return v;
+            }
+        }
+        container
+    }
+
     pub fn attach(view: isize) -> bool {
         if PIP.load(Ordering::SeqCst) {
             return true;
         }
         unsafe {
             let Some((parent, video)) = windows_of(view) else { return false };
+            patch_video_class(video);
+            // Give the keyboard back to the interface if mpv's window has it, or if no
+            // window does (after switching to full screen, for one). A dialog that has
+            // the keyboard keeps it.
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let active: bool = msg_send![app, isActive];
+            let key: *mut AnyObject = msg_send![app, keyWindow];
+            if active && (key.is_null() || key == video) {
+                let _: () = msg_send![parent, makeKeyWindow];
+            }
+            // Changing a window's style (full screen does) drops its keyboard target, so
+            // keys go nowhere until the page is clicked. Hand them back to the page.
+            let container = view as *mut AnyObject;
+            let responder: *mut AnyObject = msg_send![parent, firstResponder];
+            if responder.is_null() || responder == parent || responder == container {
+                let _: bool = msg_send![parent, makeFirstResponder: page_view(container)];
+            }
+            let video_main: bool = msg_send![video, isMainWindow];
+            if video_main {
+                let _: () = msg_send![parent, makeMainWindow];
+            }
             let current: *mut AnyObject = msg_send![video, parentWindow];
             if current != parent {
                 let _: () = msg_send![video, setIgnoresMouseEvents: true];
@@ -191,9 +284,17 @@ mod mac {
             }
             let parent_number: isize = msg_send![parent, windowNumber];
             let _: () = msg_send![video, orderWindow: NS_WINDOW_BELOW, relativeTo: parent_number];
-            let frame: NSRect = msg_send![parent, frame];
-            let content: NSRect = msg_send![parent, contentRectForFrameRect: frame];
-            let _: () = msg_send![video, setFrame: content, display: true];
+            // Cover exactly the page's visible area: the player's position (video_rect) is
+            // measured in it. The web view also runs under the title bar (the page starts
+            // below it), so keep only the bottom part the page uses.
+            let bounds: NSRect = msg_send![container, bounds];
+            let in_window: NSRect = msg_send![container, convertRect: bounds, toView: std::ptr::null::<AnyObject>()];
+            let mut on_screen: NSRect = msg_send![parent, convertRectToScreen: in_window];
+            let page_h = f64::from_bits(VIEWPORT_H.load(Ordering::SeqCst));
+            if page_h > 0.0 && page_h < on_screen.size.height {
+                on_screen.size.height = page_h;
+            }
+            let _: () = msg_send![video, setFrame: on_screen, display: true];
             true
         }
     }
@@ -215,6 +316,15 @@ fn attach_with_retry(parent: isize, tries_left: u32) {
         });
     });
 }
+
+/// The page's visible size, from the interface; the video window matches it on macOS.
+#[cfg(target_os = "macos")]
+pub fn set_viewport(_w: f64, h: f64) {
+    mac::VIEWPORT_H.store(h.to_bits(), std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_viewport(_w: f64, _h: f64) {}
 
 #[cfg(target_os = "macos")]
 pub fn keep_video_below(parent: isize) {
