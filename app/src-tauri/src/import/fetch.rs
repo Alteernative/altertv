@@ -19,6 +19,7 @@ pub enum Resource {
 }
 
 pub const OFFLINE: &str = "offline:";
+const ON_DEMAND_GAP: Duration = Duration::from_secs(1);
 
 pub struct SourceAddr {
     pub url: String,
@@ -83,12 +84,21 @@ impl HttpFetch {
         HttpFetch { user_agent: user_agent.into(), min_gap: Duration::from_secs(4), last: Mutex::new(None) }
     }
 
-    fn pace(&self) {
+    /// Requests the user is waiting for (opening a movie or series category, or a title's
+    /// details) are spaced less than bulk imports.
+    fn gap_for(&self, what: Resource) -> Duration {
+        match what {
+            Resource::VodStreams(_) | Resource::SeriesList(_) | Resource::VodInfo(_) | Resource::SeriesInfo(_) => ON_DEMAND_GAP,
+            _ => self.min_gap,
+        }
+    }
+
+    fn pace(&self, gap: Duration) {
         if let Ok(mut g) = self.last.lock() {
             if let Some(t) = *g {
                 let since = t.elapsed();
-                if since < self.min_gap {
-                    std::thread::sleep(self.min_gap - since);
+                if since < gap {
+                    std::thread::sleep(gap - since);
                 }
             }
             *g = Some(Instant::now());
@@ -126,7 +136,7 @@ impl HttpFetch {
 
 impl Fetch for HttpFetch {
     fn open(&self, src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, String> {
-        self.pace();
+        self.pace(self.gap_for(what));
         let url = Self::url_for(src, what);
         let resp = ureq::get(&url)
             .header("User-Agent", &self.user_agent)

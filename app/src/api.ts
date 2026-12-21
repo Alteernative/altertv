@@ -178,6 +178,8 @@ export interface VodItems {
   fetched: number | null;
   error: string | null;
   offline: boolean;
+  /** The saved list is old; refresh it in the background. */
+  stale: boolean;
 }
 
 export interface Tech {

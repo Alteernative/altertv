@@ -57,6 +57,9 @@ pub(crate) struct AppState {
     importing: Mutex<HashSet<i64>>,
     http: OnceLock<Arc<HttpFetch>>,
     vod_fetch: Mutex<()>,
+    /// The movie or series category most recently asked for: a request still waiting
+    /// for its turn is dropped once the user has clicked another category.
+    vod_want: Mutex<Option<(i64, &'static str, i64)>>,
     clock_offset: i64,
 }
 
@@ -592,6 +595,8 @@ struct VodItems {
     fetched: Option<i64>,
     error: Option<String>,
     offline: bool,
+    /// The saved list is older than vod::ITEMS_TTL: the interface refreshes it in the background.
+    stale: bool,
 }
 
 pub(crate) fn now() -> i64 {
@@ -608,12 +613,21 @@ fn split_offline(e: String) -> (String, bool) {
 #[tauri::command(async)]
 fn vod_items(s: State<AppState>, source_id: i64, kind: String, cat: i64, sort: String, refresh: bool) -> Res<VodItems> {
     let k = vod::Kind::parse(&kind)?;
-    let stale = |f: Option<i64>| refresh || f.is_none_or(|t| now() - t > vod::ITEMS_TTL);
+    // A saved list is returned straight away, even if old; only a missing list, or an
+    // explicit refresh, waits for the provider.
+    let before = s.db.with(|c| vod::category_fetched(c, source_id, k, cat))?;
     let mut error = None;
     let mut offline = false;
-    if stale(s.db.with(|c| vod::category_fetched(c, source_id, k, cat))?) {
+    if refresh || before.is_none() {
+        let me = (source_id, k.as_str(), cat);
+        if let Ok(mut w) = s.vod_want.lock() {
+            *w = Some(me);
+        }
         let _g = s.vod_fetch.lock().map_err(|_| "lock")?;
-        if stale(s.db.with(|c| vod::category_fetched(c, source_id, k, cat))?) {
+        let still_wanted = s.vod_want.lock().map(|w| *w == Some(me)).unwrap_or(true);
+        // Skip if the user moved on to another category, or if another request
+        // downloaded this one while this request waited for its turn.
+        if still_wanted && s.db.with(|c| vod::category_fetched(c, source_id, k, cat))? == before {
             let src = source_addr(&s, source_id)?;
             match s.fetcher().and_then(|f| vod::fetch_items(f.as_ref(), &src.addr, k, cat)) {
                 Ok(items) => {
@@ -626,7 +640,8 @@ fn vod_items(s: State<AppState>, source_id: i64, kind: String, cat: i64, sort: S
     }
     let fetched = s.db.with(|c| vod::category_fetched(c, source_id, k, cat))?;
     let items = s.db.with(|c| vod::items(c, source_id, k, cat, &sort))?;
-    Ok(VodItems { items, fetched, error, offline })
+    let stale = fetched.is_some_and(|t| now() - t > vod::ITEMS_TTL);
+    Ok(VodItems { items, fetched, error, offline, stale })
 }
 
 fn info_json(s: &AppState, source_id: i64, k: vod::Kind, id: i64, refresh: bool) -> Res<serde_json::Value> {
@@ -937,6 +952,7 @@ pub fn run() {
                 importing: Mutex::new(HashSet::new()),
                 http: OnceLock::new(),
                 vod_fetch: Mutex::new(()),
+                vod_want: Mutex::new(None),
                 clock_offset: offset,
                 active_rec: Mutex::new(None),
                 now_playing: Mutex::new(None),
