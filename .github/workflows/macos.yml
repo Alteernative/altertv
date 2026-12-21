@@ -32,6 +32,11 @@ jobs:
           cp "$(brew --prefix mpv)/lib/libmpv.2.dylib" src-tauri/vendor-macos/
           dylibbundler -b -x src-tauri/vendor-macos/libmpv.2.dylib \
             -d src-tauri/vendor-macos/ -p @loader_path/
+          for f in src-tauri/vendor-macos/*.dylib; do
+            while [ "$(otool -l "$f" | grep -c 'path @loader_path/ ')" -gt 1 ]; do
+              install_name_tool -delete_rpath @loader_path/ "$f"
+            done
+          done
           codesign --force -s - src-tauri/vendor-macos/*.dylib
           ls -la src-tauri/vendor-macos
 
