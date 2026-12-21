@@ -116,6 +116,8 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S50 | `src-tauri/src/recording.rs` | Scheduler checks every second; a show is only started if the app is running at its start time; a show that was missed while the app was closed is marked as missed, not started late | No background service | Windows scheduled task or service |
 | S51 | `src/actions.ts` | Recording folder chosen with the system picker and stored as a plain path | Simple | Check the folder is writable and has free space before recording |
 | S52 | `src-tauri/src/recording.rs` | File names use the local start time; no re-encoding, the stream is saved as MPEG-TS as received | Keeps the stream intact | Optional MKV remux |
+| S53 | `src-tauri/src/recording.rs` | A manual live recording starts at the moment you press R (the buffer before that is not saved) and stops after 6 hours at most | The stream can't be rewound | Offer a "record from buffer" option |
+| S54 | `src/keys.ts` | The player's channel list swallows other keys while it is open (Enter opens it); pressing Enter twice from the guide can open it | Shared key handling | Close the list on any non-navigation key |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)

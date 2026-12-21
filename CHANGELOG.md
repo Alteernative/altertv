@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [Unreleased]
 
 ### Added
+- Record while watching: press **R** or the record button in the player (live or catchup) to save the stream you are
+  watching, with a REC badge while it runs. Live recordings run until you stop them (capped at 6 hours). A catchup
+  recording saves the programme as it plays.
 - Recordings: right-click a programme in the guide and choose "Record this show…". Upcoming shows start on time:
   a 10-second warning with Cancel or Keep, then the app switches to the channel and records it. Shows that already
   aired are recorded from catchup and wait in a queue while live playback is running.
