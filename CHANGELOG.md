@@ -29,6 +29,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - Audio and subtitle menu in the player moved from `M` to `A` (also `C` and the context-menu key).
 
 ### Fixed
+- Esc in full screen on a live channel now leaves full screen first and keeps the channel playing in the preview;
+  a second Esc stops it. Double-click and the close button behave the same way on live channels.
 - Player bar: volume and all buttons are centred on the progress line (live, catchup, movies, episodes, all themes).
 - Esc on a live channel now stops the stream like movies and episodes; the preview has a stop button and Esc in the
   guide stops the preview.
