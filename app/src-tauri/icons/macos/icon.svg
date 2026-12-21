@@ -1,0 +1,8 @@
+<svg viewBox="0 0 1024 1024"><defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#25262B"/><stop offset="1" stop-color="#121316"/></linearGradient>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+<g transform="translate(272 282) scale(20)">
+<path fill="#FFB000" fill-rule="evenodd" d="M1 22 7 2.5h4L17 22h-3.8l-1.3-4H6.1l-1.3 4H1Zm6.1-7.2h3.8L9 8.6 7.1 14.8Z"/>
+<rect fill="#FF3B1F" x="18.5" y="1" width="4.5" height="4.5"/></g>
+</svg></body></html>
