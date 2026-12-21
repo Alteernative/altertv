@@ -23,9 +23,17 @@ const NAV: { view: View; icon: string; label: string; key: string }[] = [
 
 function Rail() {
   const view = useStore(s => s.view);
+  const rec = useStore(s => s.activeRec != null);
+  const recPaused = useStore(s => s.recPaused);
   return (
     <nav className="rail" aria-label="Main">
-      <div className="brand" aria-hidden="true"><span className="brand-dot" /></div>
+      <div className={cx("brand", rec && "rec", rec && recPaused && "paused")} aria-label={rec ? "AlterTV, recording" : "AlterTV"} title={rec ? (recPaused ? "Recording paused" : "Recording") : undefined}>
+        <svg className="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+          <path className="brand-a" fillRule="evenodd" d="M1 22 7 2.5h4L17 22h-3.8l-1.3-4H6.1l-1.3 4H1Zm6.1-7.2h3.8L9 8.6 7.1 14.8Z" />
+          <rect className="brand-dot" x="18.5" y="1" width="4.5" height="4.5" />
+        </svg>
+        <span className="brand-name" aria-hidden="true">Alter<b>TV</b></span>
+      </div>
       <button className="nav" onClick={() => set({ search: true })}><Icon id="search" /><span>Search</span><kbd>/</kbd></button>
       {NAV.map(n => (
         <button key={n.view} className={cx("nav", view === n.view && "on")} onClick={() => setView(n.view)}>

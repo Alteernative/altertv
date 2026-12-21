@@ -10,6 +10,7 @@ poc-mpv/media/*.ts
 poc-mpv/media/*.mkv
 poc-mpv/shots/*.jpg
 app/src-tauri/vendor/
+app/src-tauri/vendor-macos/
 app/dev-data/
 mockup/data.js
 mockup/*.jpg

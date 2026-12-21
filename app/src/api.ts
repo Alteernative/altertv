@@ -84,6 +84,8 @@ export interface SourceInfo {
   host: string;
   lastRefresh: number | null;
   lastEpg: number | null;
+  /** When the full movie and series catalogue was last downloaded. */
+  lastVod: number | null;
   info: Record<string, unknown> | null;
   groups: number;
   channels: number;
@@ -112,7 +114,7 @@ export interface AppInfo {
 
 export interface ImportProgress {
   sourceId: number;
-  stage: "groups" | "channels" | "epg" | "index" | "done";
+  stage: "groups" | "channels" | "epg" | "index" | "vod" | "done";
   done: number;
   message: string;
 }
@@ -121,7 +123,7 @@ export interface ImportDone {
   sourceId: number;
   ok: boolean;
   error?: string;
-  summary?: { groups: number; channels: number; programmes: number; seconds: number };
+  summary?: { groups: number; channels: number; programmes: number; titles: number; seconds: number };
 }
 
 export interface Track {
@@ -178,6 +180,8 @@ export interface VodItems {
   fetched: number | null;
   error: string | null;
   offline: boolean;
+  /** The saved list is old; refresh it in the background. */
+  stale: boolean;
 }
 
 export interface Tech {
@@ -351,6 +355,8 @@ export const api = {
   videoRect: (x: number, y: number, w: number, h: number, cw: number, ch: number) =>
     invoke<void>("video_rect", { x, y, w, h, cw, ch }),
   setFullscreen: (on: boolean) => invoke<void>("set_fullscreen", { on }),
+  setPip: (on: boolean) => invoke<boolean>("set_pip", { on }),
+  setTrayRecording: (on: boolean) => invoke<void>("set_tray_recording", { on }),
 };
 
 export interface RecordingItem {
@@ -398,6 +404,10 @@ export const on = {
   importProgress: (f: (p: ImportProgress) => void): Promise<UnlistenFn> => listen<ImportProgress>("import-progress", e => f(e.payload)),
   importDone: (f: (p: ImportDone) => void): Promise<UnlistenFn> => listen<ImportDone>("import-done", e => f(e.payload)),
   playerEvent: (f: (name: string) => void): Promise<UnlistenFn> => listen<string>("player-event", e => f(e.payload)),
+  pipChanged: (f: (on: boolean) => void): Promise<UnlistenFn> => listen<boolean>("pip-changed", e => f(e.payload)),
+  /** The full movie or series catalogue was downloaded (src-tauri/src/vod_sync.rs). */
+  vodSynced: (f: (d: { sourceId: number; kind: VodKind; ok: boolean }) => void): Promise<UnlistenFn> =>
+    listen<{ sourceId: number; kind: VodKind; ok: boolean }>("vod-synced", e => f(e.payload)),
   playerEnded: (f: (p: { reason: number; error: number; detail?: string | null }) => void): Promise<UnlistenFn> =>
     listen<{ reason: number; error: number; detail?: string | null }>("player-ended", e => f(e.payload)),
   playerReconnecting: (f: (p: { attempt: number; max: number; wait: number; detail?: string | null }) => void): Promise<UnlistenFn> =>

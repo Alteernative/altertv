@@ -35,6 +35,8 @@ export interface VodState {
   shown: number;
   sort: string;
   loading: boolean;
+  /** A saved list is on screen while a fresh one downloads. */
+  updating: boolean;
   error: string | null;
   offline: boolean;
   cont: ContinueItem[];
@@ -89,6 +91,7 @@ export interface State {
   playError: string | null;
   playDetail: string | null;
   player: PlayerUI | null;
+  pip: boolean;
   search: boolean;
   reminders: Reminder[];
   range: { from: number; to: number };
@@ -132,6 +135,7 @@ let state: State = {
   playError: null,
   playDetail: null,
   player: null,
+  pip: false,
   search: false,
   reminders: [],
   range: { from: 0, to: 0 },
@@ -145,7 +149,7 @@ let state: State = {
   recWarn: null,
   activeRec: null,
   recPaused: false,
-  vod: { kind: "movie", cats: [], cat: null, items: [], shown: 0, sort: "", loading: false, error: null, offline: false, cont: [] },
+  vod: { kind: "movie", cats: [], cat: null, items: [], shown: 0, sort: "", loading: false, updating: false, error: null, offline: false, cont: [] },
   detail: null,
   volume: 100,
   muted: false,

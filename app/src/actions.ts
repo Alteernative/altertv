@@ -1,10 +1,11 @@
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog, type RecordingItem } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
-import { get, sameGroup, set, type MenuItem, type PlayerUI, type View } from "./store";
+import { get, sameGroup, set, subscribe, type MenuItem, type PlayerUI, type View } from "./store";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
 import { errText, fmt, nowS, setClockOffset } from "./util";
-import { afterVodClose, beforeVodClose, onVodEnded, onVodStats, openVodView } from "./vod";
+import { forcePlace } from "./video";
+import { afterVodClose, afterVodSync, beforeVodClose, onVodEnded, onVodStats, openVodView } from "./vod";
 
 export const NO_PROG = -1;
 const END_EOF = 0;
@@ -261,6 +262,17 @@ export async function closePlayer() {
   if (p?.vod) await afterVodClose();
 }
 
+export async function togglePip() {
+  const on = !get().pip;
+  try {
+    await api.setPip(on);
+    set({ pip: on });
+    if (!on) forcePlace();
+  } catch (e) {
+    toast(`Picture in picture failed: ${errText(e)}`);
+  }
+}
+
 export function patchPlayer(patch: Partial<PlayerUI>) {
   const p = get().player;
   if (p) set({ player: { ...p, ...patch } });
@@ -339,6 +351,16 @@ export function toggleMute() {
   api.set("mute", muted ? "yes" : "no").catch(() => undefined);
   persistAudio();
   announceAudio();
+}
+
+/** Volume and mute can change in picture in picture (mpv's own controls): read them back. */
+async function syncAudioFromPlayer() {
+  const [v, m] = await Promise.all([api.get("volume"), api.get("mute")]).catch(() => [null, null]);
+  const volume = v != null && Number.isFinite(Number(v)) ? Math.max(0, Math.min(100, Math.round(Number(v)))) : get().volume;
+  const muted = m == null ? get().muted : m === "yes";
+  if (volume === get().volume && muted === get().muted) return;
+  set({ volume, muted });
+  persistAudio();
 }
 
 async function restoreAudio() {
@@ -516,8 +538,33 @@ export async function init() {
       delete im[d.sourceId];
       return { importing: im };
     });
-    toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes` : `Refresh failed: ${d.error}`);
+    const titles = d.summary?.titles ? `, ${d.summary.titles.toLocaleString()} movies & series` : "";
+    toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes${titles}` : `Refresh failed: ${d.error}`);
     await reloadCatalogue();
+    if (d.summary?.titles) for (const k of ["movie", "series"] as const) void afterVodSync(k);
+  });
+  let trayRec = false;
+  subscribe(() => {
+    const rec = get().activeRec != null;
+    if (rec === trayRec) return;
+    trayRec = rec;
+    api.setTrayRecording(rec).catch(() => undefined);
+  });
+  on.vodSynced(d => {
+    set(s => {
+      const im = { ...s.importing };
+      delete im[d.sourceId];
+      return { importing: im };
+    });
+    api.listSources().then(sources => set({ sources }), () => undefined);
+    if (d.ok) void afterVodSync(d.kind);
+  });
+  on.pipChanged(v => {
+    set({ pip: v });
+    if (!v) {
+      forcePlace();
+      syncAudioFromPlayer();
+    }
   });
   on.appHidden(() => {
     if (get().activeRec != null) return;

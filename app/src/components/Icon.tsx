@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { imgSrc } from "../util";
 
 const PATHS: Record<string, string> = {
   tv: '<rect width="20" height="15" x="2" y="7" rx="2"/><polyline points="17 2 12 7 7 2"/>',
@@ -27,6 +28,7 @@ const PATHS: Record<string, string> = {
   record: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/>',
   next: '<polygon points="5 4 15 12 5 20 5 4"/><path d="M19 5v14"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  pip: '<rect width="20" height="16" x="2" y="4" rx="2"/><rect width="9" height="6" x="11" y="12" rx="1"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
 };
 
@@ -45,7 +47,7 @@ export function Logo({ c, className = "logo" }: { c: { ini: string; logo: string
   const [failed, setFailed] = useState<string | null>(null);
   return (
     <span className={className} data-i={c.ini}>
-      {c.logo && c.logo !== failed ? <img loading="lazy" src={c.logo} alt="" onError={() => setFailed(c.logo)} /> : null}
+      {c.logo && c.logo !== failed ? <img loading="lazy" src={imgSrc(c.logo)} alt="" onError={() => setFailed(c.logo)} /> : null}
     </span>
   );
 }

@@ -24,6 +24,12 @@ struct RawEndFile {
     error: c_int,
 }
 
+#[repr(C)]
+struct RawClientMessage {
+    num_args: c_int,
+    args: *const *const c_char,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     None,
@@ -36,6 +42,7 @@ pub enum Event {
     AudioReconfig,
     Seek,
     PlaybackRestart,
+    ClientMessage(Vec<String>),
     Other(i32),
 }
 
@@ -61,6 +68,7 @@ const EV_LOG_MESSAGE: c_int = 2;
 const EV_START_FILE: c_int = 6;
 const EV_END_FILE: c_int = 7;
 const EV_FILE_LOADED: c_int = 8;
+const EV_CLIENT_MESSAGE: c_int = 16;
 const EV_VIDEO_RECONFIG: c_int = 17;
 const EV_AUDIO_RECONFIG: c_int = 18;
 const EV_SEEK: c_int = 20;
@@ -192,11 +200,12 @@ impl Mpv {
                 EV_SHUTDOWN => Event::Shutdown,
                 EV_LOG_MESSAGE if !ev.data.is_null() => {
                     let m = &*(ev.data as *const RawLogMessage);
-                    Event::Log(format!(
+                    // mpv prints the URLs it opens; mask the login in them.
+                    Event::Log(crate::redact::redact(&format!(
                         "[{}] {}",
                         CStr::from_ptr(m.prefix).to_string_lossy(),
                         CStr::from_ptr(m.text).to_string_lossy().trim_end()
-                    ))
+                    )))
                 }
                 EV_START_FILE => Event::StartFile,
                 EV_END_FILE => {
@@ -209,6 +218,13 @@ impl Mpv {
                     Event::EndFile { reason, error }
                 }
                 EV_FILE_LOADED => Event::FileLoaded,
+                EV_CLIENT_MESSAGE if !ev.data.is_null() => {
+                    let m = &*(ev.data as *const RawClientMessage);
+                    let args = (0..m.num_args.max(0) as usize)
+                        .map(|i| CStr::from_ptr(*m.args.add(i)).to_string_lossy().into_owned())
+                        .collect();
+                    Event::ClientMessage(args)
+                }
                 EV_VIDEO_RECONFIG => Event::VideoReconfig,
                 EV_AUDIO_RECONFIG => Event::AudioReconfig,
                 EV_SEEK => Event::Seek,

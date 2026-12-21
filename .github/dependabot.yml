@@ -1,0 +1,15 @@
+# Weekly update checks, grouped into one pull request per ecosystem.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: npm
+    directory: /app
+    schedule: { interval: weekly }
+    groups: { npm: { patterns: ["*"], update-types: [minor, patch] } }
+  - package-ecosystem: cargo
+    directory: /app/src-tauri
+    schedule: { interval: weekly }
+    groups: { cargo: { patterns: ["*"], update-types: [minor, patch] } }

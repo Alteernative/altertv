@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "vendor/libmpv-2.dll": "libmpv-2.dll"
+    }
+  }
+}
