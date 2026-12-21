@@ -4,7 +4,7 @@ import { loadChannels, setView, tune } from "../actions";
 import { openDetail, openVodView } from "../vod";
 import { requestScrollToSelection } from "../scroll";
 import { get, set, useStore } from "../store";
-import { cx, errText, fmt, fmtDay, fold } from "../util";
+import { cx, errText, fmt, fmtDay, fold, imgSrc } from "../util";
 import { Icon, Logo } from "./Icon";
 
 const TITLES: Record<string, string> = { channels: "Channels", groups: "Groups", now: "On now", upcoming: "Upcoming", catchup: "Catchup" };
@@ -193,7 +193,7 @@ function Row({ h, kf, q, now, onOpen }: { h: SHit; kf: boolean; q: string; now: 
     const it = h.item;
     return (
       <button className={cx("sr vod-sr", kf && "kf")} onClick={onOpen}>
-        {it.poster ? <img className="logo" src={it.poster} alt="" onError={e => (e.currentTarget.style.visibility = "hidden")} /> : <span className="gi"><Icon id={it.kind === "movie" ? "film" : "layers"} sm /></span>}
+        {it.poster ? <img className="logo" src={imgSrc(it.poster)} alt="" onError={e => (e.currentTarget.style.visibility = "hidden")} /> : <span className="gi"><Icon id={it.kind === "movie" ? "film" : "layers"} sm /></span>}
         <span style={{ minWidth: 0 }}><b><Hl text={it.title} q={q} /></b><small>{[it.kind === "movie" ? "Movie" : "Series", it.year, it.genre?.split(",")[0]].filter(Boolean).join(" · ")}</small></span>
         <span className="r">{it.quality && <span className="badge q">{it.quality}</span>}{it.cc && <span className="flag">{it.cc}</span>}</span>
       </button>

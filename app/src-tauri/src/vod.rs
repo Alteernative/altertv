@@ -4,7 +4,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
 
-pub const ITEMS_TTL: i64 = 12 * 3600;
+/// A category list counts as fresh for a little over a day: the daily catalogue download
+/// (vod_sync.rs) refreshes every category, so opening one rarely needs its own request.
+pub const ITEMS_TTL: i64 = 26 * 3600;
 pub const INFO_TTL: i64 = 24 * 3600;
 pub const WATCHED_AT: f64 = 0.9;
 pub const KEEP_WATCHED_BELOW: f64 = 30.0;
@@ -161,35 +163,40 @@ pub fn fetch_items(fetch: &dyn Fetch, src: &SourceAddr, kind: Kind, cat: i64) ->
     Ok(parse_items(kind, &read(fetch, src, kind.list(cat))?))
 }
 
+const INSERT_ITEM: &str = "INSERT INTO vod(source_id, kind, ext_id, cat, name, title, year, quality, cc, poster, rating, added, ext, genre, plot, nn, sort)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+
+fn insert_item(st: &mut rusqlite::Statement, source_id: i64, kind: Kind, cat: i64, it: &NewItem, sort: i64) -> rusqlite::Result<()> {
+    let n = clean_vod(&it.name);
+    st.execute(params![
+        source_id,
+        kind.as_str(),
+        it.ext_id,
+        cat,
+        it.name,
+        n.title,
+        n.year,
+        n.quality,
+        n.cc,
+        it.poster,
+        it.rating,
+        it.added,
+        it.ext,
+        it.genre,
+        it.plot,
+        search_norm(&n.title),
+        sort
+    ])?;
+    Ok(())
+}
+
 pub fn write_items(c: &mut Connection, source_id: i64, kind: Kind, cat: i64, items: &[NewItem]) -> rusqlite::Result<()> {
     let tx = c.transaction()?;
     tx.execute("DELETE FROM vod WHERE source_id=? AND kind=? AND cat=?", params![source_id, kind.as_str(), cat])?;
     {
-        let mut st = tx.prepare(
-            "INSERT INTO vod(source_id, kind, ext_id, cat, name, title, year, quality, cc, poster, rating, added, ext, genre, plot, nn, sort)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        )?;
+        let mut st = tx.prepare(INSERT_ITEM)?;
         for (i, it) in items.iter().enumerate() {
-            let n = clean_vod(&it.name);
-            st.execute(params![
-                source_id,
-                kind.as_str(),
-                it.ext_id,
-                cat,
-                it.name,
-                n.title,
-                n.year,
-                n.quality,
-                n.cc,
-                it.poster,
-                it.rating,
-                it.added,
-                it.ext,
-                it.genre,
-                it.plot,
-                search_norm(&n.title),
-                i as i64
-            ])?;
+            insert_item(&mut st, source_id, kind, cat, it, i as i64)?;
         }
     }
     tx.execute(
@@ -209,6 +216,85 @@ pub struct Category {
     pub cc: String,
     pub items: Option<i64>,
     pub fetched: Option<i64>,
+}
+
+/// Only the fields the app uses; serde skips the rest of each (large) entry.
+#[derive(serde::Deserialize)]
+struct RawItem {
+    stream_id: Option<Value>,
+    series_id: Option<Value>,
+    category_id: Option<Value>,
+    name: Option<Value>,
+    stream_icon: Option<Value>,
+    cover: Option<Value>,
+    rating: Option<Value>,
+    added: Option<Value>,
+    last_modified: Option<Value>,
+    container_extension: Option<Value>,
+    genre: Option<Value>,
+    plot: Option<Value>,
+}
+
+/// The whole movie or series catalogue in one request, as (category id, item) pairs in
+/// provider order.
+pub fn fetch_all(fetch: &dyn Fetch, src: &SourceAddr, kind: Kind) -> Result<Vec<(i64, NewItem)>, String> {
+    let what = match kind {
+        Kind::Movie => Resource::VodStreamsAll,
+        Kind::Series => Resource::SeriesListAll,
+    };
+    let r = fetch.open(src, what)?;
+    let raw: Vec<RawItem> = serde_json::from_reader(std::io::BufReader::new(r)).map_err(|e| format!("{what:?}: {e}"))?;
+    Ok(raw
+        .into_iter()
+        .filter_map(|x| {
+            let ext_id = match kind {
+                Kind::Movie => num(x.stream_id.as_ref())?,
+                Kind::Series => num(x.series_id.as_ref())?,
+            };
+            let cat = num(x.category_id.as_ref())?;
+            Some((
+                cat,
+                NewItem {
+                    ext_id,
+                    name: text(x.name.as_ref()).unwrap_or_else(|| format!("#{ext_id}")),
+                    poster: image(x.stream_icon.as_ref()).or_else(|| image(x.cover.as_ref())),
+                    rating: float(x.rating.as_ref()).filter(|r| *r > 0.0),
+                    added: num(x.added.as_ref()).or_else(|| num(x.last_modified.as_ref())),
+                    ext: text(x.container_extension.as_ref()),
+                    genre: text(x.genre.as_ref()),
+                    plot: text(x.plot.as_ref()),
+                },
+            ))
+        })
+        .collect())
+}
+
+/// Replaces a source's whole movie or series catalogue, and marks every category as
+/// just downloaded (with its new item count).
+pub fn write_all(c: &mut Connection, source_id: i64, kind: Kind, items: &[(i64, NewItem)]) -> rusqlite::Result<usize> {
+    let tx = c.transaction()?;
+    tx.execute("DELETE FROM vod WHERE source_id=? AND kind=?", params![source_id, kind.as_str()])?;
+    let mut counts: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    {
+        let mut st = tx.prepare(INSERT_ITEM)?;
+        for (cat, it) in items {
+            let n = counts.entry(*cat).or_insert(0);
+            insert_item(&mut st, source_id, kind, *cat, it, *n)?;
+            *n += 1;
+        }
+    }
+    tx.execute(
+        "UPDATE vod_categories SET fetched=unixepoch(), items=0 WHERE source_id=? AND kind=?",
+        params![source_id, kind.as_str()],
+    )?;
+    {
+        let mut st = tx.prepare("UPDATE vod_categories SET items=? WHERE source_id=? AND kind=? AND ext_id=?")?;
+        for (cat, n) in &counts {
+            st.execute(params![n, source_id, kind.as_str(), cat])?;
+        }
+    }
+    tx.commit()?;
+    Ok(items.len())
 }
 
 pub fn categories(c: &Connection, kind: Kind) -> rusqlite::Result<Vec<Category>> {

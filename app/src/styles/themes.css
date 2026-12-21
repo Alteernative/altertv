@@ -1,6 +1,5 @@
 [data-theme]:not([data-theme="v1"]) {
   --glass: none;
-  --brand-shadow: none;
 }
 [data-theme]:not([data-theme="v1"]) .badge.live::before { animation: none; }
 [data-theme]:not([data-theme="v1"]) .nowline { box-shadow: none; width: 1px; }
@@ -21,7 +20,6 @@
   --f-mono: "IBM Plex Mono", Consolas, monospace;
   --r-sm: 0; --r: 2px; --r-lg: 2px; --r-chip: 2px;
   --ov: rgba(20,20,18,.97);
-  --brand-bg: var(--live);
   --hdr-bg: transparent; --hdr-tx: var(--ac);
 }
 [data-theme="regie"] .badge.q.hdr { border: 1px solid var(--ac); }
@@ -37,7 +35,6 @@
 [data-theme="regie"] .badge.live::before { border-radius: 0; }
 [data-theme="regie"] .nav { border-radius: 0; }
 [data-theme="regie"] .nav.on { background: none; box-shadow: inset 3px 0 var(--ac); }
-[data-theme="regie"] .brand-dot { width: 14px; height: 14px; border-radius: 0; }
 [data-theme="regie"] .pg { top: 0; bottom: 0; border-radius: 0; background: transparent; border-left: 1px solid var(--line); padding: 0 10px; }
 [data-theme="regie"] .pg:hover { background: var(--s2); }
 [data-theme="regie"] .pg.past { background: transparent; }
@@ -72,7 +69,7 @@
   --f-mono: "IBM Plex Mono", Consolas, monospace;
   --r-sm: 2px; --r: 2px; --r-lg: 3px; --r-chip: 2px;
   --ov: rgba(22,21,19,.96);
-  --brand-bg: var(--ac);
+  --brand-mark: var(--tx);
   --hdr-bg: var(--tx); --hdr-tx: var(--bg);
 }
 [data-theme="listings"] body { -webkit-font-smoothing: auto; }
@@ -141,7 +138,7 @@
   --f-mono: "JetBrains Mono", Consolas, monospace;
   --r-sm: 4px; --r: 6px; --r-lg: 8px; --r-chip: 6px;
   --ov: rgba(0,0,0,.84);
-  --brand-bg: var(--tx);
+  --brand-mark: var(--tx);
   --hdr-bg: transparent; --hdr-tx: var(--tx);
 }
 [data-theme="cinema"] .badge.q.hdr { border: 1px solid var(--tx); }
@@ -160,7 +157,7 @@
 [data-theme="cinema"] .nav.on { background: none; color: var(--tx); }
 [data-theme="cinema"] .nav.on .i { color: var(--tx); }
 [data-theme="cinema"] .nav { color: var(--tx3); }
-[data-theme="cinema"] .brand-dot { border-radius: 50%; width: 18px; height: 18px; }
+[data-theme="cinema"] .brand-dot { rx: 2.25px; }
 [data-theme="cinema"] .groups { background: var(--bg); border-right-color: transparent; }
 [data-theme="cinema"] .grp.on { background: var(--tx); color: var(--bg); }
 [data-theme="cinema"] .grp.on .n, [data-theme="cinema"] .grp.on .flag { color: var(--bg); background: transparent; }

@@ -14,11 +14,16 @@ pub enum Resource {
     SeriesCategories,
     VodStreams(i64),
     SeriesList(i64),
+    /// Every movie in one request (the daily catalogue download, see vod_sync.rs).
+    VodStreamsAll,
+    /// Every series in one request.
+    SeriesListAll,
     VodInfo(i64),
     SeriesInfo(i64),
 }
 
 pub const OFFLINE: &str = "offline:";
+const ON_DEMAND_GAP: Duration = Duration::from_secs(1);
 
 pub struct SourceAddr {
     pub url: String,
@@ -47,6 +52,8 @@ impl Fetch for FileFetch {
             Resource::SeriesCategories => "get_series_categories.json".into(),
             Resource::VodStreams(c) => format!("vod_streams_{c}.json"),
             Resource::SeriesList(c) => format!("series_{c}.json"),
+            Resource::VodStreamsAll => "vod_streams_all.json".into(),
+            Resource::SeriesListAll => "series_all.json".into(),
             Resource::VodInfo(i) => format!("vod_info_{i}.json"),
             Resource::SeriesInfo(i) => format!("series_info_{i}.json"),
         };
@@ -83,12 +90,21 @@ impl HttpFetch {
         HttpFetch { user_agent: user_agent.into(), min_gap: Duration::from_secs(4), last: Mutex::new(None) }
     }
 
-    fn pace(&self) {
+    /// Requests the user is waiting for (opening a movie or series category, or a title's
+    /// details) are spaced less than bulk imports.
+    fn gap_for(&self, what: Resource) -> Duration {
+        match what {
+            Resource::VodStreams(_) | Resource::SeriesList(_) | Resource::VodInfo(_) | Resource::SeriesInfo(_) => ON_DEMAND_GAP,
+            _ => self.min_gap,
+        }
+    }
+
+    fn pace(&self, gap: Duration) {
         if let Ok(mut g) = self.last.lock() {
             if let Some(t) = *g {
                 let since = t.elapsed();
-                if since < self.min_gap {
-                    std::thread::sleep(self.min_gap - since);
+                if since < gap {
+                    std::thread::sleep(gap - since);
                 }
             }
             *g = Some(Instant::now());
@@ -118,6 +134,8 @@ impl HttpFetch {
             Resource::SeriesCategories => api("get_series_categories"),
             Resource::VodStreams(c) => api(&format!("get_vod_streams&category_id={c}")),
             Resource::SeriesList(c) => api(&format!("get_series&category_id={c}")),
+            Resource::VodStreamsAll => api("get_vod_streams"),
+            Resource::SeriesListAll => api("get_series"),
             Resource::VodInfo(i) => api(&format!("get_vod_info&vod_id={i}")),
             Resource::SeriesInfo(i) => api(&format!("get_series_info&series_id={i}")),
         }
@@ -126,12 +144,12 @@ impl HttpFetch {
 
 impl Fetch for HttpFetch {
     fn open(&self, src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, String> {
-        self.pace();
+        self.pace(self.gap_for(what));
         let url = Self::url_for(src, what);
         let resp = ureq::get(&url)
             .header("User-Agent", &self.user_agent)
             .call()
-            .map_err(|e| format!("{what:?}: {e}"))?;
+            .map_err(|e| crate::redact::redact(&format!("{what:?}: {e}")))?;
         Ok(Box::new(resp.into_body().into_reader()))
     }
 

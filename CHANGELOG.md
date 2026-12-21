@@ -4,6 +4,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Added
+- macOS build (Apple silicon): video inside the window, picture in picture with play/pause, volume and mute
+  controls, menu-bar icon with a recording indicator, Dock icon.
+- Movies and series: the whole catalogue downloads in the background once a day (and with Settings › Refresh all),
+  so every category opens instantly and search finds any title. Saved lists show at once and refresh quietly when
+  old; placeholder cards while a category loads.
+- Channel logos and posters load through the app and are cached on disk for 30 days.
+- `LICENSE` (MIT), `SECURITY.md`, and a disclaimer in the README: AlterTV provides no content.
+
+### Security
+- Content Security Policy for the interface.
+- Playlist logins are masked in the log output and in download errors.
+- Builds: Windows and macOS on every pull request into `main`, read-only token, actions pinned to commits,
+  libmpv for Windows checked against its SHA-256; Dependabot for actions, npm and Cargo.
+
+### Fixed
+- Settings: refresh progress now shows on the playlist card (it always said "Starting…").
+- macOS: Escape and other keys work straight after entering full screen (before, the picture had to be clicked
+  first), and mpv's video window no longer takes the keyboard.
+- macOS: the video lines up with the interface: it sat 38 pt too low in full screen (mpv kept its window below
+  the menu bar and notch) and 32 pt too high in the window's preview (it also covered the title bar).
+
 ## [0.4.1] - 2026-12-21
 
 ## [0.4.0] - 2026-12-21

@@ -1,0 +1,145 @@
+name: Build
+
+# Builds the macOS and Windows apps on every pull request into main, on pushes to
+# main and feature branches, and by hand. Both jobs are required checks on main.
+#
+# Hardening: read-only token, no credentials left in the checkout, every action
+# pinned to a full commit (the tag is in the comment; Dependabot keeps them
+# current), libmpv for Windows pinned and checked against its SHA-256, and no
+# pull_request_target, so pull requests from forks run without secrets or write
+# access.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "feat/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # https://github.com/shinchiro/mpv-winbuild-cmake/releases
+  MPV_WIN_RELEASE: "20261210"
+  MPV_WIN_ASSET: mpv-dev-x86_64-20261210-git-afd386480c.7z
+  MPV_WIN_SHA256: 9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5
+
+jobs:
+  macos:
+    name: macOS
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Install mpv and dylibbundler
+        run: |
+          brew install mpv dylibbundler molten-vk
+
+      - name: Bundle libmpv and its dependencies
+        run: |
+          mkdir -p src-tauri/vendor-macos
+          cp "$(brew --prefix mpv)/lib/libmpv.2.dylib" src-tauri/vendor-macos/
+          dylibbundler -b -x src-tauri/vendor-macos/libmpv.2.dylib \
+            -d src-tauri/vendor-macos/ -p @loader_path/
+          for f in src-tauri/vendor-macos/*.dylib; do
+            while [ "$(otool -l "$f" | grep -c 'path @loader_path/ ')" -gt 1 ]; do
+              install_name_tool -delete_rpath @loader_path/ "$f"
+            done
+          done
+          cp "$(brew --prefix molten-vk)/lib/libMoltenVK.dylib" src-tauri/vendor-macos/
+          chmod +w src-tauri/vendor-macos/libMoltenVK.dylib
+          install_name_tool -id @loader_path/libMoltenVK.dylib src-tauri/vendor-macos/libMoltenVK.dylib
+          printf '%s\n' '{"file_format_version":"1.0.0","ICD":{"library_path":"./libMoltenVK.dylib","api_version":"1.4.0","is_portability_driver":true}}' \
+            > src-tauri/vendor-macos/MoltenVK_icd.json
+          codesign --force -s - src-tauri/vendor-macos/*.dylib
+          ls -la src-tauri/vendor-macos
+
+      - run: npm ci
+
+      - name: Build the app
+        run: npx tauri build --bundles app
+
+      - name: Sign the app ad hoc and package a DMG
+        run: |
+          APP=src-tauri/target/release/bundle/macos/AlterTV.app
+          codesign --force --deep -s - "$APP"
+          codesign --verify --deep --verbose=2 "$APP"
+          VERSION=$(node -p "require('./package.json').version")
+          hdiutil create -volname AlterTV -srcfolder "$APP" -ov -format UDZO \
+            "AlterTV-$VERSION-macos-arm64.dmg"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AlterTV-macos-arm64
+          path: app/AlterTV-*-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache libmpv
+        id: mpv-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/src-tauri/vendor/libmpv-2.dll
+          key: libmpv-win-${{ env.MPV_WIN_SHA256 }}
+
+      - name: Download libmpv and check its SHA-256
+        if: steps.mpv-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/mpv.7z" \
+            "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/$MPV_WIN_RELEASE/$MPV_WIN_ASSET"
+          echo "$MPV_WIN_SHA256  $RUNNER_TEMP/mpv.7z" | sha256sum -c -
+          mkdir -p src-tauri/vendor
+          7z e -y "$RUNNER_TEMP/mpv.7z" -o"src-tauri/vendor" libmpv-2.dll
+          ls -la src-tauri/vendor
+
+      - run: npm ci
+
+      - name: Build the installer
+        run: npx tauri build
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AlterTV-windows-x64
+          path: app/src-tauri/target/release/bundle/nsis/AlterTV_*_x64-setup.exe
+          if-no-files-found: error
+          retention-days: 14

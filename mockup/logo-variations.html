@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AlterTV · sidebar logo variations</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --page: #0A0A09; --card: #121210; --line: #26251F; --tx: #ECE7DC; --tx2: #A39E92; --tx3: #6F6B62;
+    --f-ui: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --f-cond: "IBM Plex Sans Condensed", "Avenir Next Condensed", "IBM Plex Sans", sans-serif;
+    --f-mono: "IBM Plex Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--tx); font: 400 14px/1.5 var(--f-ui); -webkit-font-smoothing: antialiased; }
+  header { max-width: 1240px; margin: 0 auto; padding: 48px 32px 8px; }
+  header h1 { font: 600 28px/1.2 var(--f-cond); margin: 0 0 8px; letter-spacing: .2px; }
+  header p { margin: 0; color: var(--tx2); max-width: 760px; }
+  main { max-width: 1240px; margin: 0 auto; padding: 24px 32px 64px; display: grid; gap: 20px; }
+
+  .card { background: var(--card); border: 1px solid var(--line); display: grid; grid-template-columns: 220px 1fr 1fr; gap: 0; }
+  .card > section { padding: 22px 24px; border-left: 1px solid var(--line); }
+  .card > section:first-child { border-left: 0; }
+  .label { font: 500 11px/1 var(--f-mono); color: var(--tx3); text-transform: uppercase; letter-spacing: .8px; margin-bottom: 14px; }
+  .name { font: 600 19px/1.2 var(--f-cond); margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+  .name .num { font: 500 12px/1 var(--f-mono); color: var(--tx3); }
+  .rec { font: 500 10px/1 var(--f-mono); color: #111; background: #FFB000; padding: 4px 6px; letter-spacing: .5px; }
+  .cur { font: 500 10px/1 var(--f-mono); color: var(--tx2); border: 1px solid var(--line); padding: 3px 6px; letter-spacing: .5px; }
+  .desc { color: var(--tx2); font-size: 13px; margin: 0; }
+  .hero { height: 150px; display: grid; place-items: center; background: #0E0E0C; border: 1px solid var(--line); margin-top: 18px; }
+  .hero .mk { width: 92px; height: 92px; }
+  .hero .mk.wide { width: auto; height: 64px; }
+
+  /* sidebar mock, Régie theme */
+  .rails { display: flex; gap: 18px; align-items: flex-start; }
+  .rail { background: #141412; border: 1px solid #2A2924; height: 232px; padding-top: 14px; display: flex; flex-direction: column; }
+  .rail.c { width: 72px; }
+  .rail.x { width: 220px; }
+  .brand { height: 40px; display: flex; align-items: center; gap: 11px; padding-left: 22px; margin-bottom: 14px; }
+  .brand .mk { width: 28px; height: 28px; flex: none; }
+  .nav { height: 42px; display: flex; align-items: center; gap: 14px; padding-left: 24px; color: #6F6B62; font: 500 13px/1 var(--f-ui); }
+  .nav svg { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .nav.on { color: #FFB000; box-shadow: inset 2px 0 0 #FFB000; }
+  .nav.on span { color: #ECE7DC; }
+  .wm { font: 600 18px/1 var(--f-cond); letter-spacing: .3px; white-space: nowrap; color: var(--t-tx); }
+  .wm b { font-weight: 600; color: var(--t-mark); }
+  .wm.caps { text-transform: uppercase; letter-spacing: 1.4px; font-size: 16px; font-weight: 700; }
+  .wm .sq { display: inline-block; width: 6px; height: 6px; background: var(--t-dot); margin: 0 5px 2px; vertical-align: middle; border-radius: var(--t-r-dot); }
+  .wm small { display: block; font: 500 9.5px/1 var(--f-mono); color: #6F6B62; letter-spacing: 1px; margin-top: 4px; text-transform: uppercase; }
+
+  /* themes strip */
+  .themes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 18px; }
+  .th { border: 1px solid var(--line); background: var(--t-bg); height: 86px; display: grid; grid-template-rows: 1fr auto; place-items: center; padding-top: 10px; }
+  .th .mk { width: 30px; height: 30px; }
+  .th span { font: 500 10px/1 var(--f-mono); color: var(--t-tx3); padding: 8px 0 9px; letter-spacing: .5px; }
+
+  /* theme tokens used by the marks */
+  .regie    { --t-bg: #141412; --t-tile: #23221E; --t-mark: #FFB000; --t-dot: #FF3B1F; --t-tx: #ECE7DC; --t-tx3: #6F6B62; --t-knock: #0E0E0C; --t-r: 2px;  --t-r-dot: 0; }
+  .listings { --t-bg: #ECE7DB; --t-tile: #1B1A17; --t-mark: #1B1A17; --t-dot: #C8341C; --t-tx: #1B1A17; --t-tx3: #8A8477; --t-knock: #F3EFE6; --t-r: 3px;  --t-r-dot: 0; }
+  .listings .tile-mark { --t-mark: #F3EFE6; }
+  .cinema   { --t-bg: #000000; --t-tile: #1E1E1E; --t-mark: #F4F3EF; --t-dot: #E5484D; --t-tx: #F4F3EF; --t-tx3: #6A6965; --t-knock: #000; --t-r: 7px;  --t-r-dot: 50%; }
+  .v1       { --t-bg: #10151C; --t-tile: #1E2733; --t-mark: #3B82F6; --t-dot: #EF4444; --t-tx: #E6EDF3; --t-tx3: #66758A; --t-knock: #0B0F14; --t-r: 8px;  --t-r-dot: 2px; }
+  .mk .a   { fill: var(--t-mark); }
+  .mk .dot { fill: var(--t-dot); }
+  .mk .tile { fill: var(--t-tile); }
+  .mk .knock { fill: var(--t-knock); }
+  .mk .arc { fill: none; stroke: var(--t-dot); stroke-width: 2.2; stroke-linecap: round; }
+  .mk .old { fill: var(--t-dot); }
+
+  footer { max-width: 1240px; margin: 0 auto; padding: 0 32px 48px; color: var(--tx3); font-size: 12px; }
+  @media (max-width: 980px) { .card { grid-template-columns: 1fr; } .card > section { border-left: 0; border-top: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+
+<!-- Reusable marks. Each uses the theme tokens of the element it sits in. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <path id="glyph-a" fill-rule="evenodd" d="M1 22 7 2.5h4L17 22h-3.8l-1.3-4H6.1l-1.3 4H1Zm6.1-7.2h3.8L9 8.6 7.1 14.8Z"/>
+    <path id="glyph-a-c" fill-rule="evenodd" d="M4.6 22 10.6 2.5h3.8L20.4 22h-3.7l-1.3-4H9.6l-1.3 4H4.6Zm6-7.2h3.8L12.5 8.6l-1.9 6.2Z"/>
+  </defs>
+</svg>
+
+<header>
+  <h1>Sidebar logo · variations</h1>
+  <p>Today the top of the sidebar shows only <code>.brand-dot</code>, a coloured square (red in Régie), so it reads as a dot. The app icon already has a stronger identity: an amber <b>A</b> with a red tally square. Each option below brings that into the sidebar. The sidebar widens on hover, so every option also gets a wordmark there. Options are drawn in SVG with the theme's own colours, so they work in all four themes.</p>
+</header>
+
+<main>
+
+  <!-- 0 · current -->
+  <div class="card regie">
+    <section>
+      <div class="label">Now</div>
+      <h2 class="name"><span class="num">00</span> Current <span class="cur">TODAY</span></h2>
+      <p class="desc">A 24 px square in the theme's brand colour. No letterform, so it reads as a status light, not a logo.</p>
+      <div class="hero"><svg class="mk" viewBox="0 0 24 24"><rect class="old" x="0" y="0" width="24" height="24" rx="2"/></svg></div>
+    </section>
+    <section>
+      <div class="label">Sidebar · collapsed / on hover</div>
+      <div class="rails">
+        <div class="rail c"><div class="brand"><svg class="mk" viewBox="0 0 24 24"><rect class="old" x="2" y="2" width="20" height="20"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></div>
+          <div class="nav on"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 12h18"/></svg></div></div>
+        <div class="rail x"><div class="brand"><svg class="mk" viewBox="0 0 24 24"><rect class="old" x="2" y="2" width="20" height="20"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Search</span></div>
+          <div class="nav on"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg><span>Live TV</span></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 12h18"/></svg><span>Movies</span></div></div>
+      </div>
+    </section>
+    <section>
+      <div class="label">Across themes</div>
+      <div class="themes">
+        <div class="th regie"><svg class="mk" viewBox="0 0 24 24"><rect class="old" x="3" y="3" width="18" height="18"/></svg><span>RÉGIE</span></div>
+        <div class="th listings"><svg class="mk" viewBox="0 0 24 24"><rect class="old" x="3" y="3" width="18" height="18" rx="2"/></svg><span>LISTINGS</span></div>
+        <div class="th cinema"><svg class="mk" viewBox="0 0 24 24"><circle class="old" cx="12" cy="12" r="9" style="fill:#F4F3EF"/></svg><span>CINEMA</span></div>
+        <div class="th v1"><svg class="mk" viewBox="0 0 24 24"><rect class="old" x="3" y="3" width="18" height="18" rx="5" style="fill:#3B82F6"/></svg><span>ORIGINAL</span></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 1 · icon mark -->
+  <div class="card regie">
+    <section>
+      <div class="label">Option</div>
+      <h2 class="name"><span class="num">01</span> Icon mark <span class="rec">PICK</span></h2>
+      <p class="desc">The app icon without its tile: amber A, red tally square at the top right. Same mark in the Dock, the menu bar and the app. The red square keeps today's colour, so it still feels familiar.</p>
+      <div class="hero"><svg class="mk" viewBox="0 0 24 24"><use class="a" href="#glyph-a"/><rect class="dot" x="18.5" y="1" width="4.5" height="4.5" rx="0"/></svg></div>
+    </section>
+    <section>
+      <div class="label">Sidebar · collapsed / on hover</div>
+      <div class="rails">
+        <div class="rail c"><div class="brand"><svg class="mk" viewBox="0 0 24 24"><use class="a" href="#glyph-a"/><rect class="dot" x="18.5" y="1" width="4.5" height="4.5"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></div>
+          <div class="nav on"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 12h18"/></svg></div></div>
+        <div class="rail x"><div class="brand"><svg class="mk" viewBox="0 0 24 24"><use class="a" href="#glyph-a"/><rect class="dot" x="18.5" y="1" width="4.5" height="4.5"/></svg><div class="wm">Alter<b>TV</b></div></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Search</span></div>
+          <div class="nav on"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg><span>Live TV</span></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 12h18"/></svg><span>Movies</span></div></div>
+      </div>
+    </section>
+    <section>
+      <div class="label">Across themes</div>
+      <div class="themes">
+        <div class="th regie"><svg class="mk" viewBox="0 0 24 24"><use class="a" href="#glyph-a"/><rect class="dot" x="18.5" y="1" width="4.5" height="4.5"/></svg><span>RÉGIE</span></div>
+        <div class="th listings"><svg class="mk" viewBox="0 0 24 24"><use class="a" href="#glyph-a"/><rect class="dot" x="18.5" y="1" width="4.5" height="4.5"/></svg><span>LISTINGS</span></div>
+        <div class="th cinema"><svg class="mk" viewBox="0 0 24 24"><use class="a" href="#glyph-a"/><circle class="dot" cx="20.75" cy="3.25" r="2.4"/></svg><span>CINEMA</span></div>
+        <div class="th v1"><svg class="mk" viewBox="0 0 24 24"><use class="a" href="#glyph-a"/><rect class="dot" x="18.5" y="1" width="4.5" height="4.5" rx="1"/></svg><span>ORIGINAL</span></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 2 · tile -->
+  <div class="card regie">
+    <section>
+      <div class="label">Option</div>
+      <h2 class="name"><span class="num">02</span> App tile</h2>
+      <p class="desc">A small copy of the app icon, tile included. The most recognisable option, though the tile adds a second box at the top of an already boxy sidebar.</p>
+      <div class="hero"><svg class="mk" viewBox="0 0 32 32"><rect class="tile" width="32" height="32" rx="4"/><use class="a tile-mark" href="#glyph-a-c" transform="translate(3.5 4.5) scale(1)"/><rect class="dot" x="23" y="4" width="5" height="5"/></svg></div>
+    </section>
+    <section>
+      <div class="label">Sidebar · collapsed / on hover</div>
+      <div class="rails">
+        <div class="rail c"><div class="brand"><svg class="mk" viewBox="0 0 32 32"><rect class="tile" width="32" height="32" rx="2"/><use class="a" href="#glyph-a-c" transform="translate(3.5 4.5)"/><rect class="dot" x="23" y="4" width="5" height="5"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></div>
+          <div class="nav on"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 12h18"/></svg></div></div>
+        <div class="rail x"><div class="brand"><svg class="mk" viewBox="0 0 32 32"><rect class="tile" width="32" height="32" rx="2"/><use class="a" href="#glyph-a-c" transform="translate(3.5 4.5)"/><rect class="dot" x="23" y="4" width="5" height="5"/></svg><div class="wm">AlterTV<small>IPTV player</small></div></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Search</span></div>
+          <div class="nav on"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg><span>Live TV</span></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 12h18"/></svg><span>Movies</span></div></div>
+      </div>
+    </section>
+    <section>
+      <div class="label">Across themes</div>
+      <div class="themes">
+        <div class="th regie"><svg class="mk" viewBox="0 0 32 32"><rect class="tile" width="32" height="32" rx="2"/><use class="a" href="#glyph-a-c" transform="translate(3.5 4.5)"/><rect class="dot" x="23" y="4" width="5" height="5"/></svg><span>RÉGIE</span></div>
+        <div class="th listings"><svg class="mk tile-mark" viewBox="0 0 32 32"><rect class="tile" width="32" height="32" rx="3"/><use class="a" href="#glyph-a-c" transform="translate(3.5 4.5)"/><rect class="dot" x="23" y="4" width="5" height="5"/></svg><span>LISTINGS</span></div>
+        <div class="th cinema"><svg class="mk" viewBox="0 0 32 32"><rect class="tile" width="32" height="32" rx="8"/><use class="a" href="#glyph-a-c" transform="translate(3.5 4.5)"/><circle class="dot" cx="25.5" cy="6.5" r="2.7"/></svg><span>CINEMA</span></div>
+        <div class="th v1"><svg class="mk" viewBox="0 0 32 32"><rect class="tile" width="32" height="32" rx="8"/><use class="a" href="#glyph-a-c" transform="translate(3.5 4.5)"/><rect class="dot" x="23" y="4" width="5" height="5" rx="1.2"/></svg><span>ORIGINAL</span></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 3 · on-air tile -->
+  <div class="card regie">
+    <section>
+      <div class="label">Option</div>
+      <h2 class="name"><span class="num">03</span> On-air tile</h2>
+      <p class="desc">Keeps today's red square and cuts the A out of it, like a studio ON AIR light. The smallest change from what you have now.</p>
+      <div class="hero"><svg class="mk" viewBox="0 0 32 32"><rect class="dot" width="32" height="32" rx="1"/><use class="knock" href="#glyph-a-c" transform="translate(3.5 4.5)"/></svg></div>
+    </section>
+    <section>
+      <div class="label">Sidebar · collapsed / on hover</div>
+      <div class="rails">
+        <div class="rail c"><div class="brand"><svg class="mk" viewBox="0 0 32 32"><rect class="dot" width="32" height="32" rx="1"/><use class="knock" href="#glyph-a-c" transform="translate(3.5 4.5)"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></div>
+          <div class="nav on"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 12h18"/></svg></div></div>
+        <div class="rail x"><div class="brand"><svg class="mk" viewBox="0 0 32 32"><rect class="dot" width="32" height="32" rx="1"/><use class="knock" href="#glyph-a-c" transform="translate(3.5 4.5)"/></svg><div class="wm caps">Alter<b>TV</b></div></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Search</span></div>
+          <div class="nav on"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg><span>Live TV</span></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 12h18"/></svg><span>Movies</span></div></div>
+      </div>
+    </section>
+    <section>
+      <div class="label">Across themes</div>
+      <div class="themes">
+        <div class="th regie"><svg class="mk" viewBox="0 0 32 32"><rect class="dot" width="32" height="32" rx="1"/><use class="knock" href="#glyph-a-c" transform="translate(3.5 4.5)"/></svg><span>RÉGIE</span></div>
+        <div class="th listings"><svg class="mk" viewBox="0 0 32 32"><rect class="dot" width="32" height="32" rx="3"/><use class="knock" href="#glyph-a-c" transform="translate(3.5 4.5)"/></svg><span>LISTINGS</span></div>
+        <div class="th cinema"><svg class="mk" viewBox="0 0 32 32"><circle class="dot" cx="16" cy="16" r="16" style="fill:#F4F3EF"/><use class="knock" href="#glyph-a-c" transform="translate(3.5 4.5)"/></svg><span>CINEMA</span></div>
+        <div class="th v1"><svg class="mk" viewBox="0 0 32 32"><defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3B82F6"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#g1)"/><use class="knock" href="#glyph-a-c" transform="translate(3.5 4.5)" style="fill:#fff"/></svg><span>ORIGINAL</span></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 4 · wordmark -->
+  <div class="card regie">
+    <section>
+      <div class="label">Option</div>
+      <h2 class="name"><span class="num">04</span> Tally wordmark</h2>
+      <p class="desc">Type first. Collapsed it is an "A" followed by the red square as a full stop. On hover it becomes ALTER ▪ TV, with the square between the words.</p>
+      <div class="hero"><div class="wm caps" style="font-size:22px;letter-spacing:2px">Alter<span class="sq" style="width:8px;height:8px;margin:0 7px 3px"></span><b>TV</b></div></div>
+    </section>
+    <section>
+      <div class="label">Sidebar · collapsed / on hover</div>
+      <div class="rails">
+        <div class="rail c"><div class="brand" style="padding-left:20px"><svg class="mk" viewBox="0 0 28 24" style="width:32px"><use class="a" href="#glyph-a"/><rect class="dot" x="19.5" y="17.5" width="4.5" height="4.5"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></div>
+          <div class="nav on"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 12h18"/></svg></div></div>
+        <div class="rail x"><div class="brand" style="padding-left:20px"><div class="wm caps">Alter<span class="sq"></span><b>TV</b></div></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Search</span></div>
+          <div class="nav on"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg><span>Live TV</span></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 12h18"/></svg><span>Movies</span></div></div>
+      </div>
+    </section>
+    <section>
+      <div class="label">Across themes</div>
+      <div class="themes">
+        <div class="th regie"><svg class="mk" viewBox="0 0 28 24" style="width:36px"><use class="a" href="#glyph-a"/><rect class="dot" x="19.5" y="17.5" width="4.5" height="4.5"/></svg><span>RÉGIE</span></div>
+        <div class="th listings"><svg class="mk" viewBox="0 0 28 24" style="width:36px"><use class="a" href="#glyph-a"/><rect class="dot" x="19.5" y="17.5" width="4.5" height="4.5"/></svg><span>LISTINGS</span></div>
+        <div class="th cinema"><svg class="mk" viewBox="0 0 28 24" style="width:36px"><use class="a" href="#glyph-a"/><circle class="dot" cx="21.75" cy="19.75" r="2.4"/></svg><span>CINEMA</span></div>
+        <div class="th v1"><svg class="mk" viewBox="0 0 28 24" style="width:36px"><use class="a" href="#glyph-a"/><rect class="dot" x="19.5" y="17.5" width="4.5" height="4.5" rx="1"/></svg><span>ORIGINAL</span></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 5 · signal -->
+  <div class="card regie">
+    <section>
+      <div class="label">Option</div>
+      <h2 class="name"><span class="num">05</span> Broadcast A</h2>
+      <p class="desc">The A as a transmitter mast, with two signal arcs in place of the square. It says "TV" without words, but it moves furthest from the app icon.</p>
+      <div class="hero"><svg class="mk" viewBox="0 0 28 28"><use class="a" href="#glyph-a-c" transform="translate(1.5 5)"/><path class="arc" d="M10.2 5.2a5 5 0 0 1 7.6 0"/><path class="arc" d="M7.4 2.6a9 9 0 0 1 13.2 0"/></svg></div>
+    </section>
+    <section>
+      <div class="label">Sidebar · collapsed / on hover</div>
+      <div class="rails">
+        <div class="rail c"><div class="brand"><svg class="mk" viewBox="0 0 28 28"><use class="a" href="#glyph-a-c" transform="translate(1.5 5)"/><path class="arc" d="M10.2 5.2a5 5 0 0 1 7.6 0"/><path class="arc" d="M7.4 2.6a9 9 0 0 1 13.2 0"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></div>
+          <div class="nav on"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 12h18"/></svg></div></div>
+        <div class="rail x"><div class="brand"><svg class="mk" viewBox="0 0 28 28"><use class="a" href="#glyph-a-c" transform="translate(1.5 5)"/><path class="arc" d="M10.2 5.2a5 5 0 0 1 7.6 0"/><path class="arc" d="M7.4 2.6a9 9 0 0 1 13.2 0"/></svg><div class="wm">Alter<b>TV</b></div></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Search</span></div>
+          <div class="nav on"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg><span>Live TV</span></div>
+          <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 12h18"/></svg><span>Movies</span></div></div>
+      </div>
+    </section>
+    <section>
+      <div class="label">Across themes</div>
+      <div class="themes">
+        <div class="th regie"><svg class="mk" viewBox="0 0 28 28"><use class="a" href="#glyph-a-c" transform="translate(1.5 5)"/><path class="arc" d="M10.2 5.2a5 5 0 0 1 7.6 0"/><path class="arc" d="M7.4 2.6a9 9 0 0 1 13.2 0"/></svg><span>RÉGIE</span></div>
+        <div class="th listings"><svg class="mk" viewBox="0 0 28 28"><use class="a" href="#glyph-a-c" transform="translate(1.5 5)"/><path class="arc" d="M10.2 5.2a5 5 0 0 1 7.6 0"/><path class="arc" d="M7.4 2.6a9 9 0 0 1 13.2 0"/></svg><span>LISTINGS</span></div>
+        <div class="th cinema"><svg class="mk" viewBox="0 0 28 28"><use class="a" href="#glyph-a-c" transform="translate(1.5 5)"/><path class="arc" d="M10.2 5.2a5 5 0 0 1 7.6 0"/><path class="arc" d="M7.4 2.6a9 9 0 0 1 13.2 0"/></svg><span>CINEMA</span></div>
+        <div class="th v1"><svg class="mk" viewBox="0 0 28 28"><use class="a" href="#glyph-a-c" transform="translate(1.5 5)"/><path class="arc" d="M10.2 5.2a5 5 0 0 1 7.6 0"/><path class="arc" d="M7.4 2.6a9 9 0 0 1 13.2 0"/></svg><span>ORIGINAL</span></div>
+      </div>
+    </section>
+  </div>
+
+</main>
+<footer>Sidebar mocks use the Régie theme at real size (72 px collapsed, 220 px on hover). Marks are plain SVG filled from theme colours, so the chosen one can go straight into <code>App.tsx</code> in place of <code>.brand-dot</code>.</footer>
+</body>
+</html>

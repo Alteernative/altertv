@@ -1,11 +1,11 @@
 import { useEffect, useRef } from "react";
 import { api, type PlayerStats, type Track } from "../api";
-import { closePlayer, openLive, patchPlayer, setVolume, toast, toggleMute, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
+import { closePlayer, openLive, patchPlayer, setVolume, toast, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
 import { playNext } from "../vod";
 import { nextAfter, progAt } from "../epg";
 import { pokePlayerUI } from "../keys";
 import { useStore, type PlayerUI } from "../store";
-import { cx, errText, fmt, hms } from "../util";
+import { cx, errText, fmt, hms, imgSrc, IS_MAC } from "../util";
 import { Icon, Logo } from "./Icon";
 
 const CODEC: Record<string, string> = {
@@ -269,7 +269,7 @@ function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
   const paused = st?.props.pause === "yes";
   return (
     <div className="bar vod-bar" onClick={e => e.stopPropagation()}>
-      {v.poster ? <img className="thumb" src={v.poster} alt="" onError={e => e.currentTarget.remove()} /> : <span className="thumb" />}
+      {v.poster ? <img className="thumb" src={imgSrc(v.poster)} alt="" onError={e => e.currentTarget.remove()} /> : <span className="thumb" />}
       <div style={{ minWidth: 0 }}>
         <div className="chn">
           <span className="badge q">{v.kind === "movie" ? "Movie" : "Episode"}</span>
@@ -304,6 +304,11 @@ function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
         {v.next && (
           <button className="icon-btn" onClick={() => playNext()} aria-label="Next episode" title="Next episode (N)">
             <Icon id="next" />
+          </button>
+        )}
+{IS_MAC && (
+          <button className="icon-btn" onClick={() => togglePip()} aria-label="Picture in picture (W)" title="Picture in picture (W)">
+            <Icon id="pip" />
           </button>
         )}
         <button className="icon-btn" onClick={() => patchPlayer({ menu: !P.menu })} aria-label="Audio and subtitles">
@@ -483,6 +488,11 @@ export function Player() {
               {list.length > 0 && (
                 <button className="icon-btn" onClick={() => patchPlayer({ list: !P.list, lf: Math.max(0, list.findIndex(x => x.id === c.id)) })} aria-label="Channels">
                   <Icon id="list" />
+                </button>
+              )}
+{IS_MAC && (
+                <button className="icon-btn" onClick={() => togglePip()} aria-label="Picture in picture (W)" title="Picture in picture (W)">
+                  <Icon id="pip" />
                 </button>
               )}
               <button className="icon-btn" onClick={() => patchPlayer({ menu: !P.menu })} aria-label="Audio and subtitles">

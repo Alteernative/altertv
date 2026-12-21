@@ -9,6 +9,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
+const PIP_EXIT_MESSAGE: &str = "altertv-pip-exit";
+/// Tells mpv-scripts/pip-controls.lua to show or hide its controls.
+const PIP_MODE_MESSAGE: &str = "altertv-pip-mode";
+#[cfg(target_os = "macos")]
+const PIP_SCRIPT: &str = "pip-controls.lua";
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 const RECONNECT_WAITS: [u64; 3] = [5, 10, 20];
 const STABLE_SECS: u64 = 30;
@@ -66,12 +71,17 @@ const JSON_PROPS: &[&str] = &["demuxer-cache-state", "track-list"];
 impl Player {
     pub fn start(app: &AppHandle, parent: isize, dll: &std::path::Path, cfg: &PlayerConfig) -> Result<Arc<Self>, String> {
         let m = Arc::new(Mpv::load(dll)?);
+        #[cfg(windows)]
         let wid = (parent as usize as u32).to_string();
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let wid = (parent as usize).to_string();
         let read_ahead = format!("{}MiB", cfg.read_ahead_mib);
-        let options: Vec<(&str, &str)> = vec![
-            ("wid", &wid),
+        // Picture-in-picture controls, drawn by mpv in its own window (macOS only).
+        #[cfg(target_os = "macos")]
+        let pip_script = dll.with_file_name(PIP_SCRIPT).to_string_lossy().into_owned();
+        #[allow(unused_mut)]
+        let mut options: Vec<(&str, &str)> = vec![
             ("vo", "gpu-next"),
-            ("gpu-context", "d3d11"),
             ("hwdec", "auto-safe"),
             ("idle", "yes"),
             ("force-window", "yes"),
@@ -92,10 +102,36 @@ impl Player {
             ("alang", "fre,fra,fr,eng,en"),
             ("slang", ""),
         ];
+        #[cfg(not(target_os = "macos"))]
+        options.push(("wid", &wid));
+        #[cfg(windows)]
+        options.push(("gpu-context", "d3d11"));
+        #[cfg(target_os = "macos")]
+        options.extend([
+            ("title", window::MPV_WINDOW_TITLE),
+            ("border", "no"),
+            ("geometry", "320x180"),
+            ("auto-window-resize", "no"),
+            ("keepaspect-window", "no"),
+            ("window-dragging", "yes"),
+            ("input-cursor", "yes"),
+            ("native-fs", "no"),
+            ("focus-on", "never"),
+        ]);
+        #[cfg(target_os = "macos")]
+        if std::path::Path::new(&pip_script).exists() {
+            options.push(("scripts", &pip_script));
+        } else {
+            eprintln!("[player] {PIP_SCRIPT} not found; picture in picture will have no controls");
+        }
         for (k, v) in options {
             m.set_option(k, v)?;
         }
         m.init("info")?;
+        #[cfg(target_os = "macos")]
+        if let Err(e) = m.command(&["keybind", "MBTN_LEFT_DBL", &format!("script-message {PIP_EXIT_MESSAGE}")]) {
+            eprintln!("[player] picture in picture double-click: {e}");
+        }
 
         let p = Arc::new(Player {
             mpv: m,
@@ -156,6 +192,10 @@ impl Player {
                     }
                 }
                 Event::VideoReconfig => window::keep_video_below(me.parent),
+                Event::ClientMessage(args) if args.first().map(String::as_str) == Some(PIP_EXIT_MESSAGE) => {
+                    me.set_pip(false);
+                    let _ = app.emit("pip-changed", false);
+                }
                 _ => {}
             }
             if let Some(name) = ev.name() {
@@ -330,7 +370,7 @@ impl Player {
     }
 
     pub fn video_rect(&self, x: f64, y: f64, w: f64, h: f64, cw: f64, ch: f64) -> Result<(), String> {
-        if cw <= 0.0 || ch <= 0.0 {
+        if cw <= 0.0 || ch <= 0.0 || window::pip_active() {
             return Ok(());
         }
         let r = |v: f64| format!("{:.5}", v.clamp(0.0, 1.0));
@@ -338,8 +378,29 @@ impl Player {
         self.mpv.set("video-margin-ratio-top", &r(y / ch))?;
         self.mpv.set("video-margin-ratio-right", &r((cw - x - w) / cw))?;
         self.mpv.set("video-margin-ratio-bottom", &r((ch - y - h) / ch))?;
+        window::set_viewport(cw, ch);
         window::keep_video_below(self.parent);
         Ok(())
+    }
+
+    pub fn pip_active(&self) -> bool {
+        window::pip_active()
+    }
+
+    pub fn set_pip(&self, on: bool) {
+        let mut aspect = 16.0 / 9.0;
+        if on {
+            aspect = self.mpv.get("video-params/aspect").and_then(|v| v.parse().ok()).unwrap_or(aspect);
+            for side in ["left", "top", "right", "bottom"] {
+                let _ = self.mpv.set(&format!("video-margin-ratio-{side}"), "0");
+            }
+        }
+        window::set_pip(self.parent, on, aspect);
+        let _ = self.mpv.command(&["script-message", PIP_MODE_MESSAGE, if on { "on" } else { "off" }]);
+    }
+
+    pub fn keep_video_below(&self) {
+        window::keep_video_below(self.parent);
     }
 
     pub fn shutdown(&self) {

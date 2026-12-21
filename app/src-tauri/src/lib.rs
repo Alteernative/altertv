@@ -1,12 +1,15 @@
 mod catalog;
 mod recording;
 mod db;
+mod images;
 mod import;
 mod names;
 mod player;
 mod search;
 mod urls;
+mod redact;
 mod vod;
+mod vod_sync;
 #[cfg(test)]
 mod cached_import_test;
 
@@ -56,6 +59,9 @@ pub(crate) struct AppState {
     importing: Mutex<HashSet<i64>>,
     http: OnceLock<Arc<HttpFetch>>,
     vod_fetch: Mutex<()>,
+    /// The movie or series category most recently asked for: a request still waiting
+    /// for its turn is dropped once the user has clicked another category.
+    vod_want: Mutex<Option<(i64, &'static str, i64)>>,
     clock_offset: i64,
 }
 
@@ -156,6 +162,8 @@ struct SourceInfo {
     host: String,
     last_refresh: Option<i64>,
     last_epg: Option<i64>,
+    /// When both the movie and the series catalogue were last downloaded (the older one).
+    last_vod: Option<i64>,
     info: Option<serde_json::Value>,
     groups: i64,
     channels: i64,
@@ -178,7 +186,9 @@ fn list_sources(s: State<AppState>) -> Res<Vec<SourceInfo>> {
                (SELECT count(*) FROM groups g WHERE g.source_id=s.id),
                (SELECT count(*) FROM channels c WHERE c.source_id=s.id),
                (SELECT count(*) FROM programmes p WHERE p.source_id=s.id),
-               (SELECT count(*) FROM channels c WHERE c.source_id=s.id AND c.archive_days>0)
+               (SELECT count(*) FROM channels c WHERE c.source_id=s.id AND c.archive_days>0),
+               (SELECT CASE WHEN count(*)=2 THEN min(CAST(v AS INTEGER)) END FROM settings
+                  WHERE k IN ('vod_sync_ok_'||s.id||'_movie', 'vod_sync_ok_'||s.id||'_series'))
              FROM sources s ORDER BY id",
         )?;
         let v = st
@@ -192,6 +202,7 @@ fn list_sources(s: State<AppState>) -> Res<Vec<SourceInfo>> {
                     host: host_of(&r.get::<_, String>(3)?),
                     last_refresh: r.get(4)?,
                     last_epg: r.get(5)?,
+                    last_vod: r.get(11)?,
                     info: info.and_then(|i| serde_json::from_str::<serde_json::Value>(&i).ok()).map(|mut v| {
                         if let Some(o) = v.as_object_mut() {
                             o.remove("password");
@@ -441,11 +452,19 @@ fn play_recording(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
 #[tauri::command(async)]
 fn show_recording_in_folder(s: State<AppState>, id: i64) -> Res<()> {
     let path = recording::file_of(&s, id)?;
-    std::process::Command::new("explorer")
-        .arg(format!("/select,{}", path.replace('/', "\\")))
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(format!("/select,{}", path.replace('/', "\\")));
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg("-R").arg(&path);
+        c
+    };
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -583,6 +602,8 @@ struct VodItems {
     fetched: Option<i64>,
     error: Option<String>,
     offline: bool,
+    /// The saved list is older than vod::ITEMS_TTL: the interface refreshes it in the background.
+    stale: bool,
 }
 
 pub(crate) fn now() -> i64 {
@@ -599,12 +620,21 @@ fn split_offline(e: String) -> (String, bool) {
 #[tauri::command(async)]
 fn vod_items(s: State<AppState>, source_id: i64, kind: String, cat: i64, sort: String, refresh: bool) -> Res<VodItems> {
     let k = vod::Kind::parse(&kind)?;
-    let stale = |f: Option<i64>| refresh || f.is_none_or(|t| now() - t > vod::ITEMS_TTL);
+    // A saved list is returned straight away, even if old; only a missing list, or an
+    // explicit refresh, waits for the provider.
+    let before = s.db.with(|c| vod::category_fetched(c, source_id, k, cat))?;
     let mut error = None;
     let mut offline = false;
-    if stale(s.db.with(|c| vod::category_fetched(c, source_id, k, cat))?) {
+    if refresh || before.is_none() {
+        let me = (source_id, k.as_str(), cat);
+        if let Ok(mut w) = s.vod_want.lock() {
+            *w = Some(me);
+        }
         let _g = s.vod_fetch.lock().map_err(|_| "lock")?;
-        if stale(s.db.with(|c| vod::category_fetched(c, source_id, k, cat))?) {
+        let still_wanted = s.vod_want.lock().map(|w| *w == Some(me)).unwrap_or(true);
+        // Skip if the user moved on to another category, or if another request
+        // downloaded this one while this request waited for its turn.
+        if still_wanted && s.db.with(|c| vod::category_fetched(c, source_id, k, cat))? == before {
             let src = source_addr(&s, source_id)?;
             match s.fetcher().and_then(|f| vod::fetch_items(f.as_ref(), &src.addr, k, cat)) {
                 Ok(items) => {
@@ -617,7 +647,8 @@ fn vod_items(s: State<AppState>, source_id: i64, kind: String, cat: i64, sort: S
     }
     let fetched = s.db.with(|c| vod::category_fetched(c, source_id, k, cat))?;
     let items = s.db.with(|c| vod::items(c, source_id, k, cat, &sort))?;
-    Ok(VodItems { items, fetched, error, offline })
+    let stale = fetched.is_some_and(|t| now() - t > vod::ITEMS_TTL);
+    Ok(VodItems { items, fetched, error, offline, stale })
 }
 
 fn info_json(s: &AppState, source_id: i64, k: vod::Kind, id: i64, refresh: bool) -> Res<serde_json::Value> {
@@ -733,11 +764,57 @@ fn video_rect(s: State<AppState>, x: f64, y: f64, w: f64, h: f64, cw: f64, ch: f
 }
 
 #[tauri::command]
+fn set_tray_recording(app: AppHandle, on: bool) -> Res<()> {
+    let Some(tray) = app.tray_by_id("main") else { return Ok(()) };
+    let tip = if on { "AlterTV · Recording" } else { "AlterTV" };
+    tray.set_tooltip(Some(tip)).map_err(|e| e.to_string())?;
+    let icon = if on {
+        Some(tauri::image::Image::from_bytes(include_bytes!("../icons/tray-recording.png")).map_err(|e| e.to_string())?)
+    } else if cfg!(target_os = "macos") {
+        Some(tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png")).map_err(|e| e.to_string())?)
+    } else {
+        app.default_window_icon().cloned()
+    };
+    #[cfg(target_os = "macos")]
+    if !on {
+        return tray.set_icon_templated(icon).map_err(|e| e.to_string());
+    }
+    tray.set_icon(icon).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_pip(s: State<AppState>, on: bool) -> Res<bool> {
+    if !cfg!(target_os = "macos") {
+        return Err("picture in picture is only available on macOS".into());
+    }
+    let p = s.player()?;
+    p.set_pip(on);
+    Ok(on)
+}
+
+#[tauri::command]
 fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Res<()> {
-    window.set_fullscreen(on).map_err(|e| e.to_string())
+    window_fullscreen(&window, on).map_err(|e| e.to_string())
+}
+
+fn window_fullscreen(window: &tauri::WebviewWindow, on: bool) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        window.set_simple_fullscreen(on)?;
+        // Keep the keyboard on the interface, so Escape works straight away.
+        return window.set_focus();
+    }
+    #[cfg(not(target_os = "macos"))]
+    window.set_fullscreen(on)
 }
 
 pub(crate) fn show_main(app: &AppHandle) {
+    if let Some(p) = app.try_state::<AppState>().and_then(|s| s.player.get().cloned()) {
+        if p.pip_active() {
+            p.set_pip(false);
+            let _ = app.emit("pip-changed", false);
+        }
+    }
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -746,9 +823,38 @@ pub(crate) fn show_main(app: &AppHandle) {
     let _ = app.emit("app-shown", ());
 }
 
+/// Stops mpv on quit (closing any recording file cleanly).
+/// On macOS this is called on the main thread, and mpv's video thread needs the main
+/// thread to close its window: destroying mpv here directly deadlocks and the app
+/// freezes on quit. So mpv shuts down on another thread while this one keeps
+/// running the main run loop, for at most a few seconds.
+fn shutdown_player(p: Arc<Player>) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            static kCFRunLoopDefaultMode: *const std::ffi::c_void;
+            fn CFRunLoopRunInMode(mode: *const std::ffi::c_void, seconds: f64, return_after_source_handled: u8) -> i32;
+        }
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = done.clone();
+        std::thread::spawn(move || {
+            p.shutdown();
+            flag.store(true, Ordering::SeqCst);
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while !done.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+            unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 1) };
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    p.shutdown();
+}
+
 pub(crate) fn hide_to_tray(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.set_fullscreen(false);
+        let _ = window_fullscreen(&w, false);
         let _ = w.hide();
     }
     if let Some(s) = app.try_state::<AppState>() {
@@ -790,6 +896,10 @@ fn bootstrap_dev_source(db: &Db, dir: &std::path::Path) -> Res<()> {
 pub fn run() {
     let dev = DevConfig::from_env();
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol(images::SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || responder.respond(images::serve(&app, request.uri(), USER_AGENT)));
+        })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
@@ -802,6 +912,12 @@ pub fn run() {
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
+            }
+            #[cfg(target_os = "macos")]
+            if let WindowEvent::Resized(_) = event {
+                if let Some(p) = window.app_handle().try_state::<AppState>().and_then(|s| s.player.get().cloned()) {
+                    p.keep_video_below();
+                }
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
@@ -816,6 +932,8 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            let h = app.handle().clone();
+            std::thread::spawn(move || images::prune(&h));
             let db_path = std::env::var("IPTV_DB")
                 .map(PathBuf::from)
                 .unwrap_or(app.path().app_data_dir()?.join("iptv.db"));
@@ -845,14 +963,29 @@ pub fn run() {
                 importing: Mutex::new(HashSet::new()),
                 http: OnceLock::new(),
                 vod_fetch: Mutex::new(()),
+                vod_want: Mutex::new(None),
                 clock_offset: offset,
                 active_rec: Mutex::new(None),
                 now_playing: Mutex::new(None),
                 rec_paused: Mutex::new(false),
             };
             let win = app.get_webview_window("main").ok_or("main window missing")?;
+            #[cfg(windows)]
             let parent = win.hwnd()?.0 as isize;
+            #[cfg(target_os = "macos")]
+            let parent = win.ns_view()? as isize;
+            #[cfg(windows)]
             let dll = std::env::current_exe()?.with_file_name("libmpv-2.dll");
+            #[cfg(target_os = "macos")]
+            let dll = std::env::current_exe()?.with_file_name("../Resources/libmpv.2.dylib");
+            #[cfg(target_os = "macos")]
+            if std::env::var_os("VK_DRIVER_FILES").is_none() && std::env::var_os("VK_ICD_FILENAMES").is_none() {
+                std::env::set_var("VK_DRIVER_FILES", dll.with_file_name("MoltenVK_icd.json"));
+            }
+            // Without this, mpv replaces the app's Dock icon with its own purple logo
+            // when its video window opens (video/out/mac/common.swift, setAppIcon).
+            #[cfg(target_os = "macos")]
+            std::env::set_var("MPVBUNDLE", "true");
             let read_ahead = state.db.setting("read_ahead_mib").and_then(|v| v.parse().ok()).unwrap_or(32);
             match Player::start(app.handle(), parent, &dll, &PlayerConfig { user_agent: USER_AGENT.into(), read_ahead_mib: read_ahead }) {
                 Ok(p) => {
@@ -865,6 +998,7 @@ pub fn run() {
             }
             app.manage(state);
             recording::spawn(app.handle().clone());
+            vod_sync::spawn(app.handle().clone());
             let show = MenuItem::with_id(app, "show", "Show AlterTV", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit AlterTV", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
@@ -882,6 +1016,12 @@ pub fn run() {
                         show_main(tray.app_handle());
                     }
                 });
+            #[cfg(target_os = "macos")]
+            {
+                let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png"))?;
+                tray = tray.icon_templated(icon);
+            }
+            #[cfg(not(target_os = "macos"))]
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
@@ -896,15 +1036,19 @@ pub fn run() {
             play_channel, play_catchup, player_stop,
             vod_categories, vod_items, movie_info, series_info, play_vod, save_progress, set_watched,
             continue_watching, search_vod, player_command, player_set, player_get,
-            video_rect, set_fullscreen
+            video_rect, set_fullscreen, set_pip, set_tray_recording
         ])
         .build(tauri::generate_context!())
         .expect("failed to build app")
         .run(|app, ev| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = ev {
+                show_main(app);
+            }
             if let tauri::RunEvent::Exit = ev {
                 if let Some(s) = app.try_state::<AppState>() {
                     if let Some(p) = s.player.get() {
-                        p.shutdown();
+                        shutdown_player(p.clone());
                     }
                 }
             }
