@@ -65,10 +65,11 @@ Work through these in order and note the result of each.
 3. **Live TV.** Open a channel and check that video appears.
 4. **Video layering.** Video must show *behind* the app's buttons, menus and the guide, in the preview and in full screen. On macOS mpv draws in its own borderless window, attached behind the AlterTV window; if video ever shows in a separate window, report it.
 5. **Player controls:** Esc, full screen, volume, mute, channel list, and the info panel (`I`).
-6. **Movies and episodes:** start one, then stop it.
-7. **Catchup** from a live channel.
-8. **Recording:** start with `R`, pause, resume, stop. Then open the Recordings view and choose **Show in folder**. It runs `open -R`, which should reveal the file in Finder.
-9. **Window close:** the window should hide to the menu bar, and **Quit** should exit.
+6. **Picture in picture:** in the player press `W` or the picture-in-picture button. The video moves to a small floating window in the bottom-right corner, above other apps and on every desktop, and the main window hides. Drag it to move it, drag an edge to resize it. Double-click it, or click AlterTV in the Dock, to return.
+7. **Movies and episodes:** start one, then stop it.
+8. **Catchup** from a live channel.
+9. **Recording:** start with `R`, pause, resume, stop. Then open the Recordings view and choose **Show in folder**. It runs `open -R`, which should reveal the file in Finder.
+10. **Window close:** the window should hide to the menu bar, and **Quit** should exit.
 
 Please report: the Mac's chip, the macOS version, which steps passed, the exact error text, and a screenshot if the video is missing or covers the interface.
 
@@ -80,5 +81,5 @@ The provider account allows **one connection at a time**. Do not run AlterTV on 
 
 - Full screen on macOS fills the screen without moving to its own Space (simple full screen), and the green window button zooms instead of entering macOS full screen. macOS full screen would put the video above the interface.
 - Intel (x86_64) builds are not produced.
-- Dock reopen behaviour and menu bar icon are not set up.
+- Clicking the Dock icon reopens the window; a dedicated menu bar icon is not set up.
 - The app is not notarised. Friends must use the steps in section 4.

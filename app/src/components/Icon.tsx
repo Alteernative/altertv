@@ -27,6 +27,7 @@ const PATHS: Record<string, string> = {
   record: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/>',
   next: '<polygon points="5 4 15 12 5 20 5 4"/><path d="M19 5v14"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  pip: '<rect width="20" height="16" x="2" y="4" rx="2"/><rect width="9" height="6" x="11" y="12" rx="1"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
 };
 

@@ -9,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
+const PIP_EXIT_MESSAGE: &str = "altertv-pip-exit";
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 const RECONNECT_WAITS: [u64; 3] = [5, 10, 20];
 const STABLE_SECS: u64 = 30;
@@ -105,7 +106,8 @@ impl Player {
             ("geometry", "320x180"),
             ("auto-window-resize", "no"),
             ("keepaspect-window", "no"),
-            ("window-dragging", "no"),
+            ("window-dragging", "yes"),
+            ("input-cursor", "yes"),
             ("native-fs", "no"),
             ("focus-on", "never"),
         ]);
@@ -113,6 +115,10 @@ impl Player {
             m.set_option(k, v)?;
         }
         m.init("info")?;
+        #[cfg(target_os = "macos")]
+        if let Err(e) = m.command(&["keybind", "MBTN_LEFT_DBL", &format!("script-message {PIP_EXIT_MESSAGE}")]) {
+            eprintln!("[player] picture in picture double-click: {e}");
+        }
 
         let p = Arc::new(Player {
             mpv: m,
@@ -173,6 +179,10 @@ impl Player {
                     }
                 }
                 Event::VideoReconfig => window::keep_video_below(me.parent),
+                Event::ClientMessage(args) if args.first().map(String::as_str) == Some(PIP_EXIT_MESSAGE) => {
+                    me.set_pip(false);
+                    let _ = app.emit("pip-changed", false);
+                }
                 _ => {}
             }
             if let Some(name) = ev.name() {
@@ -347,7 +357,7 @@ impl Player {
     }
 
     pub fn video_rect(&self, x: f64, y: f64, w: f64, h: f64, cw: f64, ch: f64) -> Result<(), String> {
-        if cw <= 0.0 || ch <= 0.0 {
+        if cw <= 0.0 || ch <= 0.0 || window::pip_active() {
             return Ok(());
         }
         let r = |v: f64| format!("{:.5}", v.clamp(0.0, 1.0));
@@ -357,6 +367,21 @@ impl Player {
         self.mpv.set("video-margin-ratio-bottom", &r((ch - y - h) / ch))?;
         window::keep_video_below(self.parent);
         Ok(())
+    }
+
+    pub fn pip_active(&self) -> bool {
+        window::pip_active()
+    }
+
+    pub fn set_pip(&self, on: bool) {
+        let mut aspect = 16.0 / 9.0;
+        if on {
+            aspect = self.mpv.get("video-params/aspect").and_then(|v| v.parse().ok()).unwrap_or(aspect);
+            for side in ["left", "top", "right", "bottom"] {
+                let _ = self.mpv.set(&format!("video-margin-ratio-{side}"), "0");
+            }
+        }
+        window::set_pip(self.parent, on, aspect);
     }
 
     pub fn keep_video_below(&self) {

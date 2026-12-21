@@ -51,12 +51,23 @@ pub const MPV_WINDOW_TITLE: &str = "AlterTV Video";
 mod mac {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
-    use objc2_foundation::NSRect;
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
     use std::ffi::{c_char, c_void, CStr};
 
     const NS_WINDOW_BELOW: isize = -1;
     const FULL_SCREEN_PRIMARY: usize = 1 << 7;
     const FULL_SCREEN_NONE: usize = 1 << 9;
+    const JOIN_ALL_SPACES: usize = 1 << 0;
+    const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+    const STYLE_RESIZABLE: usize = 1 << 3;
+    const FLOATING_LEVEL: isize = 3;
+    const PIP_WIDTH: f64 = 480.0;
+    const PIP_MARGIN: f64 = 20.0;
+
+    pub static PIP: AtomicBool = AtomicBool::new(false);
+    static SAVED: Mutex<Option<(usize, usize, isize)>> = Mutex::new(None);
 
     extern "C" {
         static _dispatch_main_q: c_void;
@@ -81,27 +92,91 @@ mod mac {
         !s.is_null() && CStr::from_ptr(s).to_bytes() == want.as_bytes()
     }
 
-    pub fn attach(view: isize) -> bool {
+    unsafe fn windows_of(view: isize) -> Option<(*mut AnyObject, *mut AnyObject)> {
+        let view = view as *mut AnyObject;
+        let parent: *mut AnyObject = msg_send![view, window];
+        if parent.is_null() {
+            return None;
+        }
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let windows: *mut AnyObject = msg_send![app, windows];
+        let n: usize = msg_send![windows, count];
+        for i in 0..n {
+            let w: *mut AnyObject = msg_send![windows, objectAtIndex: i];
+            if w != parent && has_title(w, super::MPV_WINDOW_TITLE) {
+                return Some((parent, w));
+            }
+        }
+        None
+    }
+
+    pub fn enter_pip(view: isize, aspect: f64) -> bool {
+        if PIP.load(Ordering::SeqCst) {
+            return true;
+        }
         unsafe {
-            let view = view as *mut AnyObject;
-            let parent: *mut AnyObject = msg_send![view, window];
-            if parent.is_null() {
-                return false;
+            let Some((parent, video)) = windows_of(view) else { return false };
+            let style: usize = msg_send![video, styleMask];
+            let behavior: usize = msg_send![video, collectionBehavior];
+            let level: isize = msg_send![video, level];
+            if let Ok(mut s) = SAVED.lock() {
+                *s = Some((style, behavior, level));
             }
+            PIP.store(true, Ordering::SeqCst);
+            let _: () = msg_send![parent, removeChildWindow: video];
+            let _: () = msg_send![video, setStyleMask: style | STYLE_RESIZABLE];
+            let _: () = msg_send![video, setLevel: FLOATING_LEVEL];
+            let _: () = msg_send![video, setCollectionBehavior: JOIN_ALL_SPACES | FULL_SCREEN_AUXILIARY];
+            let _: () = msg_send![video, setIgnoresMouseEvents: false];
+            let _: () = msg_send![video, setMovableByWindowBackground: true];
+            let _: () = msg_send![video, setHasShadow: true];
+            let aspect = if aspect.is_finite() && aspect > 0.2 && aspect < 5.0 { aspect } else { 16.0 / 9.0 };
+            let size = NSSize::new(PIP_WIDTH, (PIP_WIDTH / aspect).round());
+            let _: () = msg_send![video, setContentAspectRatio: size];
+            let screen: *mut AnyObject = msg_send![parent, screen];
+            let area: NSRect = if screen.is_null() {
+                NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1280.0, 800.0))
+            } else {
+                msg_send![screen, visibleFrame]
+            };
+            let origin = NSPoint::new(
+                area.origin.x + area.size.width - size.width - PIP_MARGIN,
+                area.origin.y + PIP_MARGIN,
+            );
+            let _: () = msg_send![video, setFrame: NSRect::new(origin, size), display: true];
+            let _: () = msg_send![video, setFrameOrigin: origin];
+            let _: () = msg_send![video, orderFrontRegardless];
+            let _: () = msg_send![parent, orderOut: std::ptr::null::<AnyObject>()];
+            true
+        }
+    }
+
+    pub fn exit_pip(view: isize) {
+        if !PIP.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        unsafe {
+            let Some((parent, video)) = windows_of(view) else { return };
+            if let Some((style, behavior, level)) = SAVED.lock().ok().and_then(|mut s| s.take()) {
+                let _: () = msg_send![video, setStyleMask: style];
+                let _: () = msg_send![video, setCollectionBehavior: behavior];
+                let _: () = msg_send![video, setLevel: level];
+            }
+            let _: () = msg_send![video, setMovableByWindowBackground: false];
+            let _: () = msg_send![video, setContentResizeIncrements: NSSize::new(1.0, 1.0)];
+            let _: () = msg_send![parent, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let windows: *mut AnyObject = msg_send![app, windows];
-            let n: usize = msg_send![windows, count];
-            let mut video: *mut AnyObject = std::ptr::null_mut();
-            for i in 0..n {
-                let w: *mut AnyObject = msg_send![windows, objectAtIndex: i];
-                if w != parent && has_title(w, super::MPV_WINDOW_TITLE) {
-                    video = w;
-                    break;
-                }
-            }
-            if video.is_null() {
-                return false;
-            }
+            let _: () = msg_send![app, activateIgnoringOtherApps: true];
+        }
+        attach(view);
+    }
+
+    pub fn attach(view: isize) -> bool {
+        if PIP.load(Ordering::SeqCst) {
+            return true;
+        }
+        unsafe {
+            let Some((parent, video)) = windows_of(view) else { return false };
             let current: *mut AnyObject = msg_send![video, parentWindow];
             if current != parent {
                 let _: () = msg_send![video, setIgnoresMouseEvents: true];
@@ -146,3 +221,29 @@ pub fn keep_video_below(parent: isize) {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn keep_video_below(_parent: isize) {}
+
+#[cfg(target_os = "macos")]
+pub fn pip_active() -> bool {
+    mac::PIP.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn pip_active() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+pub fn set_pip(parent: isize, on: bool, aspect: f64) {
+    mac::on_main(move || {
+        if on {
+            if !mac::enter_pip(parent, aspect) {
+                eprintln!("[player] picture in picture: mpv video window not found");
+            }
+        } else {
+            mac::exit_pip(parent);
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_pip(_parent: isize, _on: bool, _aspect: f64) {}

@@ -4,6 +4,7 @@ export const setClockOffset = (s: number) => {
   clockOffset = s;
 };
 
+export const IS_MAC = /Mac/.test(navigator.userAgent);
 export const nowS = () => Math.floor(Date.now() / 1000) + clockOffset;
 
 export const fmt = (t: number) =>
