@@ -7,7 +7,7 @@ Status: the build and the player are **not verified yet**. Treat each step below
 ## 1. What gets built
 
 - Branch: `feat/macos`
-- Workflow: `.github/workflows/macos.yml` (runs on a GitHub `macos-14` Apple Silicon runner)
+- Workflow: `.github/workflows/macos.yml` (runs on a GitHub `macos-26` Apple Silicon runner)
 - Output: `AlterTV-<version>-macos-arm64.dmg`, uploaded as the artifact `AlterTV-macos-arm64`
 - Architecture: Apple Silicon (M1 or later). Intel Macs are not built yet.
 
