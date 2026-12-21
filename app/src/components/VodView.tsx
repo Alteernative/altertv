@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { ContinueItem, Episode, MovieDetail, Resume, SeriesDetail, Tech, VodItem } from "../api";
 import { openMenu } from "../actions";
 import { useStore } from "../store";
-import { cx, hms } from "../util";
+import { cx, hms, imgSrc } from "../util";
 import {
   refreshContinue, closeDetail, epCode, openDetail, playEpisode, playMovie, resumeEpisode, selectCategory, setSeason, setSort, showMore, SORTS, toggleWatched,
 } from "../vod";
@@ -61,7 +61,7 @@ function Poster({ it }: { it: VodItem }) {
           </span>
         ) : null}
         {it.quality && <span className="ql">{it.quality}</span>}
-        {it.poster && <img loading="lazy" src={it.poster} alt="" onError={e => e.currentTarget.remove()} />}
+        {it.poster && <img loading="lazy" src={imgSrc(it.poster)} alt="" onError={e => e.currentTarget.remove()} />}
         {!it.poster && <span className="ph">{it.title}</span>}
         {it.progress != null && !it.watched && it.progress > 0.01 && (
           <div className="pbar">
@@ -82,7 +82,7 @@ function ContinueCard({ c }: { c: ContinueItem }) {
   const [main, ...rest] = c.title.split(" · ");
   return (
     <button className="cwc" data-vod onClick={open}>
-      {c.poster ? <img src={c.poster} alt="" onError={e => e.currentTarget.remove()} /> : null}
+      {c.poster ? <img src={imgSrc(c.poster)} alt="" onError={e => e.currentTarget.remove()} /> : null}
       <div className="o">
         <b>{c.kind === "movie" ? c.title : main}</b>
         <small>{[...rest, leftText(c)].join(" · ")}</small>
@@ -280,7 +280,7 @@ function EpisodeRow({ d, e }: { d: SeriesDetail; e: Episode }) {
       }
     >
       <span className="no">{e.num}</span>
-      {e.still ? <img loading="lazy" src={e.still} alt="" onError={ev => ev.currentTarget.replaceWith(Object.assign(document.createElement("span"), { className: "noimg" }))} /> : <span className="noimg" />}
+      {e.still ? <img loading="lazy" src={imgSrc(e.still)} alt="" onError={ev => ev.currentTarget.replaceWith(Object.assign(document.createElement("span"), { className: "noimg" }))} /> : <span className="noimg" />}
       <span>
         <span className="d">{[dur(e.duration), tech, e.aired].filter(Boolean).join(" · ")}</span>
         <b>{e.title}</b>
@@ -348,7 +348,7 @@ export function Detail() {
       </button>
       {bd && <div className={cx("bd", !d?.backdrop && "blur")} style={{ backgroundImage: `url("${bd}")` }} />}
       <div className="wrap">
-        {d?.poster ? <img src={d.poster} alt="" onError={e => (e.currentTarget.style.visibility = "hidden")} /> : <span className="poster-ph" />}
+        {d?.poster ? <img src={imgSrc(d.poster)} alt="" onError={e => (e.currentTarget.style.visibility = "hidden")} /> : <span className="poster-ph" />}
         <div>
           {det.kind === "loading" && (
             <>
