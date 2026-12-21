@@ -796,6 +796,35 @@ pub(crate) fn show_main(app: &AppHandle) {
     let _ = app.emit("app-shown", ());
 }
 
+/// Stops mpv on quit (closing any recording file cleanly).
+/// On macOS this is called on the main thread, and mpv's video thread needs the main
+/// thread to close its window: destroying mpv here directly deadlocks and the app
+/// freezes on quit. So mpv shuts down on another thread while this one keeps
+/// running the main run loop, for at most a few seconds.
+fn shutdown_player(p: Arc<Player>) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            static kCFRunLoopDefaultMode: *const std::ffi::c_void;
+            fn CFRunLoopRunInMode(mode: *const std::ffi::c_void, seconds: f64, return_after_source_handled: u8) -> i32;
+        }
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = done.clone();
+        std::thread::spawn(move || {
+            p.shutdown();
+            flag.store(true, Ordering::SeqCst);
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while !done.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+            unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 1) };
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    p.shutdown();
+}
+
 pub(crate) fn hide_to_tray(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = window_fullscreen(&w, false);
@@ -980,7 +1009,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = ev {
                 if let Some(s) = app.try_state::<AppState>() {
                     if let Some(p) = s.player.get() {
-                        p.shutdown();
+                        shutdown_player(p.clone());
                     }
                 }
             }

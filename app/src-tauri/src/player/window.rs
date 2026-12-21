@@ -181,6 +181,8 @@ mod mac {
             if current != parent {
                 let _: () = msg_send![video, setIgnoresMouseEvents: true];
                 let _: () = msg_send![video, setHasShadow: false];
+                // Keep mpv's window out of the Dock and Window menus: it's part of the main window.
+                let _: () = msg_send![video, setExcludedFromWindowsMenu: true];
                 let _: () = msg_send![parent, setIgnoresMouseEvents: false];
                 let behavior: usize = msg_send![parent, collectionBehavior];
                 let behavior = (behavior & !FULL_SCREEN_PRIMARY) | FULL_SCREEN_NONE;
