@@ -37,7 +37,8 @@ async function openHit(h: SHit) {
     await openDetail(h.item);
     return;
   }
-  if (get().view === "settings") setView("live");
+  const v = get().view;
+  if (v !== "live" && v !== "guide") setView("live");
   if (h.type === "group") {
     await loadChannels({ kind: "group", id: h.id });
     return;
