@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Group, type GroupRef } from "../api";
-import { groupMenu, hasReminder, NO_PROG, openLive, openMenu, reminderMenu, renameGroup, selectGroup, selected, stopPlayback, windowRange } from "../actions";
+import { groupMenu, hasReminder, NO_PROG, openLive, openMenu, reminderMenu, renameGroup, selectGroup, selected, stopPlayback, togglePauseRecording, toggleRecord, windowRange } from "../actions";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
 import { requestScrollToSelection } from "../scroll";
@@ -94,6 +94,8 @@ function Preview() {
 }
 
 function Info() {
+  const activeRec = useStore(s => s.activeRec);
+  const recPaused = useStore(s => s.recPaused);
   useStore(s => s.row);
   useStore(s => s.progId);
   useStore(s => s.ft);
@@ -171,6 +173,19 @@ function Info() {
         {nx && (
           <span>
             Next <b>{nx[3]}</b> · {fmt(nx[1])}
+          </span>
+        )}
+        {activeRec != null && (
+          <span className="recctl">
+            <span className={cx("badge rec", recPaused && "paused")}>{recPaused ? "Paused" : "REC"}</span>
+            <button className="recbtn-ctl" onClick={() => togglePauseRecording()} title={recPaused ? "Resume recording. The feed keeps playing" : "Pause the recording only. The feed keeps playing"}>
+              <Icon id={recPaused ? "play" : "pause"} sm />
+              <span>{recPaused ? "Resume rec" : "Pause rec"}</span>
+            </button>
+            <button className="recbtn-ctl" onClick={() => toggleRecord()} title="Stop the recording only. The feed keeps playing">
+              <Icon id="stop" sm />
+              <span>Stop rec</span>
+            </button>
           </span>
         )}
         <span className="act">

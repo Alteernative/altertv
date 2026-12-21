@@ -65,6 +65,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - Audio and subtitle menu in the player moved from `M` to `A` (also `C` and the context-menu key).
 
 ### Fixed
+- While recording, the pause and stop buttons also show in the info panel under the "Next" line.
 - Player channel list: keys other than the list's own navigation now close it and act normally (M mutes, R records).
   Keyboard Enter no longer activates the hidden preview buttons.
 - Lists refresh on their own: the sidebar's favourite, recent and reminder counts every 5 s, and Movies' continue
