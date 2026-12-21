@@ -436,6 +436,18 @@ export function Player() {
                   <span className="badge live">Live</span>
                 )}
                 {activeRec != null && <span className={cx("badge rec", recPaused && "paused")}>{recPaused ? "Paused" : "REC"}</span>}
+                {activeRec != null && (
+                  <span className="recctl">
+                    <button className="recbtn-ctl" onClick={() => togglePauseRecording()} aria-label={recPaused ? "Resume recording (P)" : "Pause recording (P)"} title={recPaused ? "Resume recording (P). The feed keeps playing either way" : "Pause the recording only. The feed keeps playing (P)"}>
+                      <Icon id={recPaused ? "play" : "pause"} sm />
+                      <span>{recPaused ? "Resume rec" : "Pause rec"}</span>
+                    </button>
+                    <button className="recbtn-ctl" onClick={() => toggleRecord()} aria-label="Stop recording (R)" title="Stop the recording only. The feed keeps playing (R)">
+                      <Icon id="stop" sm />
+                      <span>Stop rec</span>
+                    </button>
+                  </span>
+                )}
               </div>
               <h2>{p ? p[3] : "No programme information"}</h2>
               <div className="tm">
@@ -463,16 +475,6 @@ export function Player() {
                 <button className="icon-btn" onClick={() => api.command("cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
                   <Icon id={paused ? "play" : "pause"} />
                 </button>
-              )}
-              {activeRec != null && (
-                <>
-                  <button className="icon-btn recbtn-ctl" onClick={() => togglePauseRecording()} aria-label={recPaused ? "Resume recording (P)" : "Pause recording (P)"} title={recPaused ? "Resume recording (P)" : "Pause recording (P)"}>
-                    <Icon id={recPaused ? "play" : "pause"} />
-                  </button>
-                  <button className="icon-btn recbtn-ctl" onClick={() => toggleRecord()} aria-label="Stop recording (R)" title="Stop recording (R)">
-                    <Icon id="stop" />
-                  </button>
-                </>
               )}
               {activeRec == null && <button className={cx("icon-btn recbtn", activeRec != null && "on")} onClick={() => toggleRecord()} aria-label={activeRec != null ? "Stop recording (R)" : "Record (R)"} title={activeRec != null ? "Stop recording (R)" : "Record (R)"}>
                 <span className="rec-dot-sm" />
