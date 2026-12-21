@@ -14,3 +14,6 @@ app/dev-data/
 mockup/data.js
 mockup/*.jpg
 *.db
+
+# packaged builds for sharing
+app/share/
