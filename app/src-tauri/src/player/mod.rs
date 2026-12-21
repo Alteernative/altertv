@@ -300,7 +300,13 @@ impl Player {
         }
         self.reset_retry();
         let gen = self.gen.load(Ordering::SeqCst);
-        self.open_if_current_with(url, start, gen)
+        self.open_if_current_with(url, start, gen)?;
+        self.unpause();
+        Ok(())
+    }
+
+    fn unpause(&self) {
+        let _ = self.mpv.set("pause", "no");
     }
 
     pub fn load_live(&self, url: &str) -> Result<(), String> {
@@ -310,7 +316,9 @@ impl Player {
         }
         self.reset_retry();
         let gen = self.gen.load(Ordering::SeqCst);
-        self.open_if_current_with(url, None, gen)
+        self.open_if_current_with(url, None, gen)?;
+        self.unpause();
+        Ok(())
     }
 
     fn reset_retry(&self) {
