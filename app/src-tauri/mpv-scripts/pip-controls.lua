@@ -52,7 +52,9 @@ local function layout()
         play = { m, cy - b / 2, m + b, cy + b / 2 },
         mute = { m + b + 4 * s, cy - b / 2, m + 2 * b + 4 * s, cy + b / 2 },
     }
-    local sx0, sx1 = L.mute[3] + 10 * s, W - 16 * s
+    -- a short slider right after the mute button (a full-width line reads as a timeline)
+    local sx0 = L.mute[3] + 10 * s
+    local sx1 = math.min(sx0 + 80 * s, W - 16 * s)
     if sx1 - sx0 >= 40 * s then
         L.slider = { sx0, cy - 10 * s, sx1, cy + 10 * s }
     end
