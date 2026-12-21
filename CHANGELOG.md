@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [Unreleased]
 
 ### Added
+- Stream info shows two live charts for the last 2.5 min: download speed against the stream's bitrate, and buffer ahead in MB.
 - Custom groups: right-click a group in the guide to rename, move (top/up/down/bottom), hide, or hide a whole
   country; Settings › Groups lists countries, hidden groups and a reset. Preferences survive playlist refreshes.
 - Offline data: 9 more movie/series categories (~4,500 titles) and 10 more title details (e.g. Friends, District 31

@@ -1,4 +1,4 @@
-import { api, on, type Channel, type Group, type GroupRef, type Prog } from "./api";
+import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
 import { get, sameGroup, set, type MenuItem, type PlayerUI, type View } from "./store";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
@@ -260,6 +260,20 @@ export async function clearReminders(c?: Channel) {
   await refreshLibrary();
 }
 
+const NET_KEEP = 150;
+
+function netPoint(st: PlayerStats) {
+  const p = st.props;
+  const cache = p["demuxer-cache-state"];
+  const bps = Number(p["video-bitrate"] ?? 0) + Number(p["audio-bitrate"] ?? 0);
+  return {
+    t: Date.now(),
+    down: Number(p["cache-speed"] ?? 0) * 8 / 1e6,
+    bitrate: bps / 1e6,
+    buf: (cache?.["fw-bytes"] ?? 0) / 1048576,
+  };
+}
+
 const VOL_STEP = 5;
 let volTimer = 0;
 
@@ -395,7 +409,8 @@ export async function init() {
     }
   });
   on.playerStats(st => {
-    set({ stats: st });
+    const pt = netPoint(st);
+    set(s => ({ stats: st, net: [...(s.stats ? s.net : []), pt].slice(-NET_KEEP) }));
     onVodStats(st);
   });
   window.setInterval(() => {

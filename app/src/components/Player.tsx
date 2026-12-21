@@ -48,6 +48,49 @@ function badges(st: PlayerStats | null) {
   ].filter(Boolean);
 }
 
+function spark(vals: number[], w: number, h: number, max: number, pad = 2) {
+  if (!vals.length) return "";
+  const n = Math.max(vals.length - 1, 1);
+  return vals
+    .map((v, i) => `${i ? "L" : "M"}${((i / n) * w).toFixed(1)},${(h - pad - Math.max(0, Math.min(1, v / max)) * (h - 2 * pad)).toFixed(1)}`)
+    .join(" ");
+}
+
+function Line({ label, now, unit, vals, dashed, max, color }: { label: string; now: string; unit: string; vals: number[]; dashed?: number[]; max: number; color: string }) {
+  const W = 300, H = 46;
+  const top = Math.max(max, 1);
+  const d = spark(vals, W, H, top);
+  const area = d ? `${d} L${W},${H} L0,${H} Z` : "";
+  return (
+    <div className="nline">
+      <div className="nhead"><span>{label}</span><b>{now}</b><small>{unit} · scale 0–{top.toFixed(top < 10 ? 1 : 0)}</small></div>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${label} over time`}>
+        <line x1="0" x2={W} y1={H - 1} y2={H - 1} className="nbase" />
+        {dashed && <path d={spark(dashed, W, H, top)} className="nref" />}
+        {area && <path d={area} fill={color} opacity=".16" />}
+        {d && <path d={d} className="nline-path" stroke={color} />}
+      </svg>
+    </div>
+  );
+}
+
+function NetChart() {
+  const net = useStore(s => s.net);
+  const last = net[net.length - 1];
+  const down = net.map(x => x.down);
+  const buf = net.map(x => x.buf);
+  const bit = net.map(x => x.bitrate);
+  const peakBuf = Math.max(0, ...buf);
+  const bitMax = Math.max(0, ...bit);
+  const downMax = Math.max(bitMax * 2, 1);
+  return (
+    <div className="nchart">
+      <Line label="Download" now={last ? `${last.down.toFixed(1)} Mb/s` : "—"} unit={`stream needs ${last && last.bitrate ? last.bitrate.toFixed(1) : "—"} Mb/s · dashed = bitrate · start-up burst clipped`} vals={down} dashed={bit} max={downMax} color="var(--ac)" />
+      <Line label="Buffer ahead" now={last ? `${last.buf.toFixed(0)} MB` : "—"} unit={`cap ${Math.max(1, Math.round(peakBuf))} MB peak`} vals={buf} max={Math.max(peakBuf, 1)} color="#7BC47F" />
+    </div>
+  );
+}
+
 function Stats({ st }: { st: PlayerStats | null }) {
   const startRef = useRef(Date.now());
   const p = st?.props ?? {};
@@ -96,6 +139,10 @@ function Stats({ st }: { st: PlayerStats | null }) {
           {row("Format", [codecName(String(p["audio-codec-name"] ?? "")), chTxt(num(p["audio-params/channel-count"])), p["audio-params/samplerate"] ? `${Math.round(num(p["audio-params/samplerate"]) / 1000)} kHz` : ""].filter(Boolean).join(" · "))}
         </>)}
         {sec("Subtitles", row("Track", s ? trackLabel(s) : `Off · ${tracks.filter(t => t.type === "sub").length} available`))}
+        <div className="sg netgraph" style={{ gridColumn: "1 / -1" }}>
+          <div className="sec">Network · last 2.5 min</div>
+          <NetChart />
+        </div>
         {sec("Network", <>
           {row("Bitrate", vb ? `${(vb / 1e6).toFixed(2)} Mb/s video${ab ? ` + ${Math.round(ab / 1000)} kb/s audio` : ""}` : "", "live")}
           {row("Download", speed ? `${((speed * 8) / 1e6).toFixed(1)} Mb/s` : "idle", "live")}
