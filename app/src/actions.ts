@@ -442,11 +442,23 @@ async function restoreLast() {
   await tune(get().channels[row]);
 }
 
+export async function syncRecordingState() {
+  const st = await api.recordingState().catch(() => null);
+  if (st) set({ activeRec: st.id, recPaused: st.paused });
+}
+
+export async function togglePauseRecording() {
+  if (get().activeRec == null) return;
+  const p = get().recPaused ? api.resumeRecording() : api.pauseRecording();
+  await p.then(() => toast(get().recPaused ? "Recording resumed" : "Recording paused"), e => toast(errText(e)));
+  await syncRecordingState();
+}
+
 export async function toggleRecord() {
   const s = get();
   if (s.activeRec != null) {
     await api.stopRecording().catch(e => toast(errText(e)));
-    set({ activeRec: null });
+    set({ activeRec: null, recPaused: false });
     toast("Recording stopped");
     return;
   }
@@ -470,7 +482,7 @@ export async function toggleRecord() {
   if (!(await api.getSetting("recordings_dir")) && !(await chooseRecordingsFolder())) return;
   try {
     const id = await api.recordNow(title, start, stop);
-    set({ activeRec: id });
+    set({ activeRec: id, recPaused: false });
     toast(`Recording: ${title}`);
   } catch (e) {
     toast(errText(e));
@@ -513,8 +525,8 @@ export async function init() {
     set({ player: null, playing: null, playingCatchup: false, playState: "idle", playError: null, stats: null, volFlash: 0 });
   });
   on.recordingWarning(w => set({ recWarn: { ...w, at: Date.now() } }));
-  on.recordingChanged(id => {
-    if (get().activeRec === id) set({ activeRec: null });
+  on.recordingChanged(() => {
+    syncRecordingState();
   });
   on.recordingStarted(r => {
     set({ recWarn: null });

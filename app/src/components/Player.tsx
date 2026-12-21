@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { api, type PlayerStats, type Track } from "../api";
-import { closePlayer, openLive, patchPlayer, setVolume, toast, toggleMute, toggleRecord, volumeStep, zapTo } from "../actions";
+import { closePlayer, openLive, patchPlayer, setVolume, toast, toggleMute, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
 import { playNext } from "../vod";
 import { nextAfter, progAt } from "../epg";
 import { pokePlayerUI } from "../keys";
@@ -358,6 +358,7 @@ export function Player() {
   const playError = useStore(s => s.playError);
   useStore(s => s.epgVersion);
   const activeRec = useStore(s => s.activeRec);
+  const recPaused = useStore(s => s.recPaused);
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (P?.list) listRef.current?.querySelector(".ci.kf")?.scrollIntoView({ block: "nearest" });
@@ -434,7 +435,7 @@ export function Player() {
                 ) : (
                   <span className="badge live">Live</span>
                 )}
-                {activeRec != null && <span className="badge rec">REC</span>}
+                {activeRec != null && <span className={cx("badge rec", recPaused && "paused")}>{recPaused ? "Paused" : "REC"}</span>}
               </div>
               <h2>{p ? p[3] : "No programme information"}</h2>
               <div className="tm">
@@ -463,9 +464,19 @@ export function Player() {
                   <Icon id={paused ? "play" : "pause"} />
                 </button>
               )}
-              <button className={cx("icon-btn recbtn", activeRec != null && "on")} onClick={() => toggleRecord()} aria-label={activeRec != null ? "Stop recording (R)" : "Record (R)"} title={activeRec != null ? "Stop recording (R)" : "Record (R)"}>
+              {activeRec != null && (
+                <>
+                  <button className="icon-btn recbtn-ctl" onClick={() => togglePauseRecording()} aria-label={recPaused ? "Resume recording (P)" : "Pause recording (P)"} title={recPaused ? "Resume recording (P)" : "Pause recording (P)"}>
+                    <Icon id={recPaused ? "play" : "pause"} />
+                  </button>
+                  <button className="icon-btn recbtn-ctl" onClick={() => toggleRecord()} aria-label="Stop recording (R)" title="Stop recording (R)">
+                    <Icon id="stop" />
+                  </button>
+                </>
+              )}
+              {activeRec == null && <button className={cx("icon-btn recbtn", activeRec != null && "on")} onClick={() => toggleRecord()} aria-label={activeRec != null ? "Stop recording (R)" : "Record (R)"} title={activeRec != null ? "Stop recording (R)" : "Record (R)"}>
                 <span className="rec-dot-sm" />
-              </button>
+              </button>}
               <Volume />
               {list.length > 0 && (
                 <button className="icon-btn" onClick={() => patchPlayer({ list: !P.list, lf: Math.max(0, list.findIndex(x => x.id === c.id)) })} aria-label="Channels">

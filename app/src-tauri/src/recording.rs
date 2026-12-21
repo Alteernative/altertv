@@ -41,11 +41,46 @@ pub struct Rec {
     pub ended: Option<i64>,
     pub size: Option<u64>,
     pub folder: Option<String>,
+    pub parts: i64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RecState {
+    pub id: Option<i64>,
+    pub paused: bool,
+}
+
+pub fn file_part(base: &PathBuf, n: i64) -> PathBuf {
+    if n <= 1 {
+        return base.clone();
+    }
+    let s = base.to_string_lossy().to_string();
+    let stem = s.strip_suffix(".ts").unwrap_or(&s);
+    PathBuf::from(format!("{stem} (part {n}).ts"))
+}
+
+fn merge_parts(file: &str, parts: i64) -> Result<(), String> {
+    if parts <= 1 {
+        return Ok(());
+    }
+    let base = PathBuf::from(file);
+    let mut out = std::fs::OpenOptions::new().append(true).open(&base).map_err(|e| e.to_string())?;
+    for n in 2..=parts {
+        let p = file_part(&base, n);
+        if p.is_file() {
+            let mut f = std::fs::File::open(&p).map_err(|e| e.to_string())?;
+            std::io::copy(&mut f, &mut out).map_err(|e| e.to_string())?;
+            drop(f);
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+    Ok(())
 }
 
 pub fn list(c: &Connection) -> rusqlite::Result<Vec<Rec>> {
     let mut st = c.prepare(
-        "SELECT id, source_id, channel_id, channel_name, title, start, stop, status, file, error, catchup, ended
+        "SELECT id, source_id, channel_id, channel_name, title, start, stop, status, file, error, catchup, ended, parts
          FROM recordings ORDER BY start DESC LIMIT 300",
     )?;
     let v = st
@@ -68,6 +103,7 @@ pub fn list(c: &Connection) -> rusqlite::Result<Vec<Rec>> {
                 ended: r.get(11)?,
                 size,
                 folder,
+                parts: r.get::<_, i64>(12)?.max(1),
             })
         })?
         .collect();
@@ -164,13 +200,71 @@ fn release_active(app: &AppHandle, s: &AppState, status: &str, error: Option<&st
         a.take()
     };
     let Some(id) = id else { return };
+    if let Ok(mut p) = s.rec_paused.lock() {
+        *p = false;
+    }
     if let Ok(p) = s.player() {
         let _ = p.set("stream-record", "");
     }
-    if let Ok(c) = s.db.conn.lock() {
-        let _ = set_status(&c, id, status, error, None);
+    let parts = match s.db.conn.lock() {
+        Ok(c) => {
+            let _ = set_status(&c, id, status, error, None);
+            get(&c, id).ok().flatten().map(|r| (r.file, r.parts))
+        }
+        Err(_) => None,
+    };
+    if let Some((Some(file), parts)) = parts {
+        if status == "done" && parts > 1 && merge_parts(&file, parts).is_ok() {
+            if let Ok(c) = s.db.conn.lock() {
+                let _ = c.execute("UPDATE recordings SET parts=1 WHERE id=?", [id]);
+            }
+        }
     }
     let _ = app.emit("recording-changed", id);
+}
+
+pub fn pause_active(app: &AppHandle, s: &AppState) -> Res<()> {
+    let id = s.active_rec.lock().map_err(|_| "lock")?.ok_or("nothing is being recorded")?;
+    if *s.rec_paused.lock().map_err(|_| "lock")? {
+        return Err("already paused".into());
+    }
+    s.player()?.set("stream-record", "")?;
+    {
+        let c = s.db.conn.lock().map_err(|_| "lock")?;
+        set_status(&c, id, "paused", None, None).map_err(|e| e.to_string())?;
+    }
+    *s.rec_paused.lock().map_err(|_| "lock")? = true;
+    let _ = app.emit("recording-changed", id);
+    Ok(())
+}
+
+pub fn resume_active(app: &AppHandle, s: &AppState) -> Res<()> {
+    let id = s.active_rec.lock().map_err(|_| "lock")?.ok_or("nothing is being recorded")?;
+    if !*s.rec_paused.lock().map_err(|_| "lock")? {
+        return Err("not paused".into());
+    }
+    let (file, parts) = {
+        let c = s.db.conn.lock().map_err(|_| "lock")?;
+        let r = get(&c, id).map_err(|e| e.to_string())?.ok_or("not found")?;
+        (r.file.ok_or("no file")?, r.parts)
+    };
+    let next = parts + 1;
+    let path = file_part(&PathBuf::from(&file), next);
+    s.player()?.set("stream-record", &path.to_string_lossy())?;
+    {
+        let c = s.db.conn.lock().map_err(|_| "lock")?;
+        c.execute("UPDATE recordings SET status='recording', parts=? WHERE id=?", params![next, id]).map_err(|e| e.to_string())?;
+    }
+    *s.rec_paused.lock().map_err(|_| "lock")? = false;
+    let _ = app.emit("recording-changed", id);
+    Ok(())
+}
+
+pub fn state(s: &AppState) -> RecState {
+    RecState {
+        id: s.active_rec.lock().ok().and_then(|a| *a),
+        paused: s.rec_paused.lock().map(|p| *p).unwrap_or(false),
+    }
 }
 
 pub fn stop_active(app: &AppHandle, s: &AppState) -> Res<()> {
@@ -255,12 +349,14 @@ pub fn file_of(s: &AppState, id: i64) -> Res<String> {
 pub fn delete(s: &AppState, id: i64, remove_file: bool) -> Res<()> {
     let c = s.db.conn.lock().map_err(|_| "lock")?;
     let r = get(&c, id).map_err(|e| e.to_string())?.ok_or("not found")?;
-    if r.status == "recording" {
+    if r.status == "recording" || r.status == "paused" {
         return Err("stop the recording before deleting it".into());
     }
     if remove_file {
         if let Some(f) = &r.file {
-            let _ = std::fs::remove_file(f);
+            for n in 1..=r.parts {
+                let _ = std::fs::remove_file(file_part(&PathBuf::from(f), n));
+            }
         }
     }
     c.execute("DELETE FROM recordings WHERE id=?", [id]).map_err(|e| e.to_string())?;

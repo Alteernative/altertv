@@ -171,3 +171,6 @@ body.player-open #app, body.player-open .hints { visibility: hidden; }
 .rec-empty b { color: var(--tx); font: 600 16px/1.2 var(--f-display); }
 .rec-empty span { max-width: 420px; font-size: 13px; line-height: 1.5; }
 .rec-empty kbd { margin: 0 2px; }
+.badge.rec.paused { background: var(--warn); color: #111; }
+.rpill.p-recording.paused-pill { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.recbtn-ctl { width: 36px; height: 36px; }
