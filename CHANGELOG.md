@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-21
+
 ## [0.4.0] - 2026-12-21
 
 ### Added
