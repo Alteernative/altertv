@@ -60,18 +60,18 @@ kbd { font: 500 11px/1 var(--f-ui); padding: 3px 6px; border-radius: var(--r-sm)
 .rail {
   position: relative; z-index: 30; width: var(--rail); display: flex; flex-direction: column; gap: 4px;
   padding: 14px 12px; background: var(--s1); border-right: 1px solid var(--line);
-  transition: width 200ms var(--ease), box-shadow 200ms;
+  transition: width 180ms var(--ease), box-shadow 180ms;
 }
-.rail:hover { width: 220px; box-shadow: 20px 0 40px rgba(0,0,0,.45); }
+.rail:hover { width: 220px; box-shadow: 20px 0 40px rgba(0,0,0,.45); transition: width 260ms var(--ease), box-shadow 260ms; transition-delay: 180ms; }
 .brand { height: 40px; display: grid; place-items: start; padding-left: 12px; margin-bottom: 14px; }
 .brand-dot { width: 24px; height: 24px; border-radius: var(--r); background: var(--brand-bg); box-shadow: var(--brand-shadow); }
 .nav {
   display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 12px; border-radius: var(--r-lg);
   color: var(--tx2); white-space: nowrap; overflow: hidden; transition: background var(--t), color var(--t);
 }
-.nav span { flex: 1; text-align: left; opacity: 0; transition: opacity 120ms; }
-.nav kbd { opacity: 0; }
-.rail:hover .nav span, .rail:hover .nav kbd { opacity: 1; }
+.nav span { flex: 1; text-align: left; opacity: 0; transition: opacity 90ms; }
+.nav kbd { opacity: 0; transition: opacity 90ms; }
+.rail:hover .nav span, .rail:hover .nav kbd { opacity: 1; transition: opacity 180ms; transition-delay: 90ms; }
 .nav:hover { background: var(--s3); color: var(--tx); }
 .nav.on { background: var(--ac-soft); color: var(--tx); }
 .nav.on .i { color: var(--ac); }
