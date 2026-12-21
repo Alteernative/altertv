@@ -131,6 +131,19 @@ One stream at a time, `active_cons` checked before and ~6 s after each stop, ≥
 | Catchup M6, programme 14:35–15:10, offset 300 s | `time-pos` 301.5 s of 2096.7 s; frame shows the expected M6 sitcom (UTC formatting S7 holds) | 0 |
 | Movie 1386014 (MKV) 12 s + one 30 s seek | duration 6817.8 s, position 10.8 → 51.1 s after seek | 0 |
 
+### Recording from the real provider (2026-12-21 ~23:04 local)
+
+Watching M6 HD, pressing R, 45 s, pressing R again (stream still playing, provider `active_cons` = 1 throughout):
+
+| Check | Result |
+|---|---|
+| Live stream | H.264 1920×1080, d3d11va |
+| Recording while watching | REC badge on, file grew 29 MB → 51 MB, status "done" after stop |
+| Saved file | 48 s, H.264 1920×1080 + AAC, plays; frame shows the real programme |
+| Connections at the end | 0 after closing the app |
+
+Script: `app/dev-data/real-record-test.sh`.
+
 ## Not tested yet
 
 Display scaling ≠ 100 %, second monitor, M3U from HTTP, HLS live format, HDR
