@@ -46,6 +46,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   clean silent uninstall verified.
 
 ### Changed
+- Sidebar: Library and Groups headings have icons; TV Guide moved to the end of the navigation.
 - Sidebar opens with a short hover delay (180 ms), then slides over 260 ms with the labels fading in; it closes faster (180 ms). Passing the pointer over the edge no longer flashes it open.
 - Executable renamed `iptv.exe` → `altertv.exe`; app identifier `com.alteernative.altertv` (fresh app-data folder).
 - Audio and subtitle menu in the player moved from `M` to `A` (also `C` and the context-menu key).

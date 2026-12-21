@@ -231,9 +231,9 @@ function GroupsList() {
   );
   return (
     <aside className="groups" aria-label="Groups" ref={ref}>
-      <h3>Library</h3>
+      <h3><Icon id="folder" sm /> Library</h3>
       {lib.map((l, i) => button(items[i], i, <Icon id={l.ic} sm />, l.dn, l.count))}
-      <h3>Groups</h3>
+      <h3><Icon id="layers" sm /> Groups</h3>
       {groups.groups.length === 0 && <div style={{ padding: "8px 12px", color: "var(--tx3)" }}>No playlist yet. Add one in Settings.</div>}
       {groups.groups.length > 0 && shown.length === 0 && <div style={{ padding: "8px 12px", color: "var(--tx3)" }}>All groups are hidden. Show them again in Settings › Groups.</div>}
       {shown.map((g, j) => button(items[j + 3], j + 3, <span className="flag">{g.cc || "··"}</span>, g.dn, g.count, g))}

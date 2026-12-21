@@ -119,7 +119,8 @@ kbd { font: 500 11px/1 var(--f-ui); padding: 3px 6px; border-radius: var(--r-sm)
 .bottom { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--groups) 1fr; border-top: 1px solid var(--line); }
 .guide-mode .bottom { border-top: 0; }
 .groups { overflow-y: auto; padding: 10px 8px 40px; background: var(--s1); border-right: 1px solid var(--line); }
-.groups h3 { margin: 14px 12px 6px; font: 600 11px/1 var(--f-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--tx3); }
+.groups h3 { margin: 14px 12px 6px; font: 600 11px/1 var(--f-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--tx3); display: flex; align-items: center; gap: 7px; }
+.groups h3 .i { width: 13px; height: 13px; flex: none; }
 .grp {
   width: 100%; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border-radius: var(--r);
   color: var(--tx2); text-align: left; transition: background var(--t), color var(--t);
