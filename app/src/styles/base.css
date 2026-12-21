@@ -28,6 +28,7 @@
   --hdr-bg: linear-gradient(90deg, #7C3AED, #DB2777); --hdr-tx: #fff;
   --warn-tx: #FCD34D; --rating: #FCD34D;
   --rail: 72px;
+  --hints-h: 28px;
   --groups: 248px;
   --chan: 232px;
   --row: 58px;
@@ -77,7 +78,7 @@ kbd { font: 500 11px/1 var(--f-ui); padding: 3px 6px; border-radius: var(--r-sm)
 .nav.kfocus { outline: 2px solid var(--ac); outline-offset: -2px; }
 .rail-spacer { flex: 1; }
 #main { position: relative; overflow: hidden; }
-.view { position: absolute; inset: 0; display: none; }
+.view { position: absolute; inset: 0 0 var(--hints-h) 0; display: none; }
 .view.on { display: flex; flex-direction: column; }
 .top { display: grid; grid-template-columns: auto 1fr; gap: 24px; padding: 18px 24px 16px; height: clamp(210px, 33vh, 360px); flex: none; }
 .guide-mode .top { display: none; }
@@ -373,10 +374,9 @@ kbd { font: 500 11px/1 var(--f-ui); padding: 3px 6px; border-radius: var(--r-sm)
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .toast { position: fixed; left: 50%; bottom: 46px; z-index: 90; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; padding: 10px 16px; border-radius: var(--r-lg); background: var(--s4); color: var(--tx); font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,.5); display: flex; gap: 8px; align-items: center; transition: opacity 180ms, transform 180ms var(--ease); }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
-.hints { position: fixed; left: var(--rail); right: 0; bottom: 0; z-index: 20; height: 28px; display: flex; align-items: center; gap: 18px; padding: 0 20px; background: var(--s1); border-top: 1px solid var(--line); color: var(--tx3); font-size: 12px; }
+.hints { position: fixed; left: var(--rail); right: 0; bottom: 0; z-index: 20; height: var(--hints-h); display: flex; align-items: center; gap: 18px; padding: 0 20px; background: var(--s1); border-top: 1px solid var(--line); color: var(--tx3); font-size: 12px; }
 .hints kbd { margin-right: 5px; }
 .hints .r { margin-left: auto; }
-#main { padding-bottom: 28px; }
 @keyframes fade { from { opacity: 0; } }
 .info h1, .detail h1, .vod-head h2, .set h2, .epg-toolbar h2, .player .bar h2, .poster .nm { font-family: var(--f-display); }
 .ch .num, .info .row1 .clock, .tl .slot, .tl .corner, .pg .h, .nowpill, .ci .num, .player .bar .tm, .player .bar .chn .num,

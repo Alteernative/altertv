@@ -105,7 +105,7 @@ export function EpgGrid() {
 
   return (
     <div className="epg" ref={ref} tabIndex={-1} onScroll={onScroll}>
-      <div className="epg-inner" style={{ width: `calc(var(--chan) + ${width}px)`, height: HEAD + channels.length * dims.rowH + dims.rowH }}>
+      <div className="epg-inner" style={{ width: `calc(var(--chan) + ${width}px)`, height: HEAD + channels.length * dims.rowH }}>
         <div className="tl">
           <div className="corner">{fmtDay(Math.max(W0, t0 + TIME_MARGIN))}</div>
           {slots.map(s => (
