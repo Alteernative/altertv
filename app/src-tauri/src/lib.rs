@@ -8,6 +8,7 @@ mod player;
 mod search;
 mod urls;
 mod vod;
+mod vod_sync;
 #[cfg(test)]
 mod cached_import_test;
 
@@ -987,6 +988,7 @@ pub fn run() {
             }
             app.manage(state);
             recording::spawn(app.handle().clone());
+            vod_sync::spawn(app.handle().clone());
             let show = MenuItem::with_id(app, "show", "Show AlterTV", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit AlterTV", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;

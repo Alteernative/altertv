@@ -210,6 +210,20 @@ export async function beforeVodClose() {
   if (!P.ended && last.dur && last.pos > 5) await save(last.pos, last.dur);
 }
 
+/** After the daily catalogue download: refresh category counts and the list on screen, quietly. */
+export async function afterVodSync(kind: VodKind) {
+  const v = get().vod;
+  if (v.kind !== kind || !v.cats.length) return;
+  const cats = await api.vodCategories(kind).catch(() => null);
+  if (!cats || get().vod.kind !== kind) return;
+  patchVod({ cats });
+  const c = get().vod.cat;
+  if (!c || get().vod.loading) return;
+  const r = await api.vodItems(c.sourceId, kind, c.id, get().vod.sort, false).catch(() => null);
+  const cur = get().vod;
+  if (r && cur.kind === kind && cur.cat?.id === c.id && cur.cat.sourceId === c.sourceId && r.items.length) patchVod({ items: r.items });
+}
+
 export async function afterVodClose() {
   await Promise.all([reloadDetail(), refreshContinue()]);
   const c = get().vod.cat;

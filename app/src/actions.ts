@@ -5,7 +5,7 @@ import { get, sameGroup, set, subscribe, type MenuItem, type PlayerUI, type View
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
 import { errText, fmt, nowS, setClockOffset } from "./util";
 import { forcePlace } from "./video";
-import { afterVodClose, beforeVodClose, onVodEnded, onVodStats, openVodView } from "./vod";
+import { afterVodClose, afterVodSync, beforeVodClose, onVodEnded, onVodStats, openVodView } from "./vod";
 
 export const NO_PROG = -1;
 const END_EOF = 0;
@@ -548,6 +548,7 @@ export async function init() {
     trayRec = rec;
     api.setTrayRecording(rec).catch(() => undefined);
   });
+  on.vodSynced(kind => void afterVodSync(kind));
   on.pipChanged(v => {
     set({ pip: v });
     if (!v) {
