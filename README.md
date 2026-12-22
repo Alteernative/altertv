@@ -10,6 +10,10 @@ movies and series, in one fast, keyboard-friendly app.
 > with content you have the right to access. AlterTV is not affiliated with any
 > IPTV provider.
 
+![AlterTV: TV guide with a live preview](docs/screenshot-guide.png)
+
+<sub>Shown with a made-up demo playlist and a test stream.</sub>
+
 ## Features
 
 **Live TV**
@@ -44,6 +48,68 @@ movies and series, in one fast, keyboard-friendly app.
 - Four themes, system-tray mode, and the app reopens on the channel you
   left.
 - macOS: picture in picture.
+
+## How it works
+
+AlterTV is one window with three parts: the interface (React, in a web view),
+a core written in Rust (Tauri) that does the importing, storage, recording and
+network work, and libmpv, which plays the video in its own window kept behind
+the interface.
+
+```mermaid
+flowchart TB
+  subgraph App["AlterTV"]
+    direction LR
+    UI["Interface<br/>React + TypeScript<br/>(web view)"]
+    Core["Core<br/>Rust + Tauri"]
+    MPV["Player<br/>libmpv, hardware decoding<br/>(video behind the interface)"]
+    DB[("SQLite<br/>channels, guide, catalogue,<br/>favourites, recordings")]
+    UI <-- "commands and events" --> Core
+    Core <--> DB
+    Core -- "play, record" --> MPV
+  end
+  Provider["Your IPTV provider<br/>Xtream Codes, M3U, XMLTV"]
+  Images["Logo and poster hosts<br/>(cached on disk)"]
+  Disk[("Recordings folder<br/>.ts files")]
+  Core -- "playlist, guide, catalogue" --> Provider
+  Core -- "images" --> Images
+  MPV -- "one stream at a time" --> Provider
+  MPV -- "recording" --> Disk
+```
+
+Everything you browse comes from the local database, so the guide, search and
+the movie and series categories open without waiting for the provider:
+
+```mermaid
+flowchart LR
+  RC["Settings › Refresh channels"] --> CH
+  RA["Settings › Refresh all"] --> CH & EPG & CAT
+  DAY["Once a day,<br/>while AlterTV is open"] --> CAT
+  CH["Channels and groups<br/>(Xtream API or M3U)"] --> DB
+  EPG["TV guide<br/>(XMLTV, read as a stream)"] --> DB
+  CAT["Movie and series catalogue<br/>(one request each)"] --> DB
+  DB[("SQLite with<br/>full-text search")] --> UI["Guide, search,<br/>movies and series"]
+```
+
+Many IPTV accounts allow only one stream at a time, so the player closes the
+old stream before it opens the next one:
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant UI as Interface
+  participant Core as Rust core
+  participant mpv as libmpv
+  participant P as Provider
+  You->>UI: pick a channel
+  UI->>Core: play the channel
+  Core->>mpv: stop the current stream
+  mpv-->>Core: stream closed
+  Core->>mpv: open the new stream
+  mpv->>P: one connection
+  P-->>mpv: video and audio
+  Note over Core,mpv: A live stream that drops after playing<br/>is retried after 5, 10 and 20 s
+```
 
 ## Download and install
 
