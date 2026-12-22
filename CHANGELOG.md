@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-21
+
 ### Added
 - macOS build (Apple silicon): video inside the window, picture in picture with play/pause, volume and mute
   controls, menu-bar icon with a recording indicator, Dock icon.
@@ -12,6 +14,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   old; placeholder cards while a category loads.
 - Channel logos and posters load through the app and are cached on disk for 30 days.
 - `LICENSE` (MIT), `SECURITY.md`, and a disclaimer in the README: AlterTV provides no content.
+
+### Changed
+- Dependencies updated: rusqlite 0.44, quick-xml 0.42 (the guide parser now resolves entities such as `&amp;`
+  itself; a full guide import gives identical results), windows-sys 0.101, libloading 0.9, TypeScript 7.1.
+- README rewritten: features, install steps, keyboard shortcuts, how it works (diagrams) and a screenshot.
 
 ### Security
 - Content Security Policy for the interface.

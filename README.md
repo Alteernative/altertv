@@ -113,20 +113,22 @@ sequenceDiagram
 
 ## Download and install
 
-There are no releases yet. The latest builds are on the
-[Actions tab](https://github.com/Alteernative/altertv/actions): open the newest
-successful **Build** run on `main` and download `AlterTV-windows-x64` or
-`AlterTV-macos-arm64` under **Artifacts** (you need to be signed in to GitHub;
-builds are kept for 14 days).
+Download the latest version from the
+[Releases page](https://github.com/Alteernative/altertv/releases/latest):
+`AlterTV_<version>_x64-setup.exe` for Windows, `AlterTV-<version>-macos-arm64.dmg`
+for macOS. Builds of every change are also on the
+[Actions tab](https://github.com/Alteernative/altertv/actions) (open a **Build**
+run and look under **Artifacts**; you need to be signed in to GitHub, and they
+are kept for 14 days).
 
 **Windows 10 or 11 (64-bit)**
-1. Unzip the artifact and run `AlterTV_<version>_x64-setup.exe`. It installs
+1. Run `AlterTV_<version>_x64-setup.exe`. It installs
    for your user only; no admin rights are needed.
 2. The installer isn't code-signed yet, so Windows SmartScreen may warn the
    first time: click **More info** → **Run anyway**.
 
 **macOS 11 or later, Apple silicon (M1 or later)**
-1. Unzip the artifact, open the `.dmg` and drag AlterTV to **Applications**.
+1. Open the `.dmg` and drag AlterTV to **Applications**.
 2. The app isn't notarised, so the first launch is blocked: right-click
    AlterTV → **Open** → **Open**. Details and a test checklist are in
    [`app/MACOS.md`](app/MACOS.md).
@@ -209,7 +211,7 @@ checks.
 
 ## Status
 
-AlterTV is young (version 0.4) and developed by one person. Windows is the
+AlterTV is young (version 0.5) and developed by one person. Windows is the
 main platform; the macOS build is newer and less tested. Known shortcuts and
 limitations are listed in [`app/README.md`](app/README.md#shortcuts-taken-must-be-replaced-or-hardened),
 and changes in [`CHANGELOG.md`](CHANGELOG.md).
