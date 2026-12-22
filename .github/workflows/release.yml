@@ -130,24 +130,24 @@ jobs:
           APP=src-tauri/target/release/bundle/macos/AlterTV.app
           codesign --force --deep -s - "$APP"
           codesign --verify --deep --verbose=2 "$APP"
-          mkdir -p dist
-          hdiutil create -volname AlterTV -srcfolder "$APP" -ov -format UDZO "dist/AlterTV-$V-macos-arm64.dmg"
+          mkdir -p release-out
+          hdiutil create -volname AlterTV -srcfolder "$APP" -ov -format UDZO "release-out/AlterTV-$V-macos-arm64.dmg"
 
       - name: Pack the update
         env:
           V: ${{ needs.version.outputs.version }}
         run: |
-          TGZ="dist/AlterTV-$V-macos-arm64.app.tar.gz"
+          TGZ="release-out/AlterTV-$V-macos-arm64.app.tar.gz"
           COPYFILE_DISABLE=1 tar -czf "$TGZ" -C src-tauri/target/release/bundle/macos AlterTV.app
           mkdir -p "$RUNNER_TEMP/check"
           tar -xzf "$TGZ" -C "$RUNNER_TEMP/check"
           codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/check/AlterTV.app"
-          ls -la dist
+          ls -la release-out
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-macos
-          path: app/dist/*
+          path: app/release-out/*
           if-no-files-found: error
           retention-days: 7
 
@@ -190,14 +190,14 @@ jobs:
         env:
           V: ${{ needs.version.outputs.version }}
         run: |
-          mkdir -p dist
-          cp "src-tauri/target/release/bundle/nsis/AlterTV_${V}_x64-setup.exe" dist/
-          ls -la dist
+          mkdir -p release-out
+          cp "src-tauri/target/release/bundle/nsis/AlterTV_${V}_x64-setup.exe" release-out/
+          ls -la release-out
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows
-          path: app/dist/*
+          path: app/release-out/*
           if-no-files-found: error
           retention-days: 7
 
