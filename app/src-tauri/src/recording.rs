@@ -2,8 +2,8 @@ use crate::{catalog, now, source_addr, urls, AppState, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::HashSet;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use chrono::TimeZone;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -65,17 +65,67 @@ fn merge_parts(file: &str, parts: i64) -> Result<(), String> {
         return Ok(());
     }
     let base = PathBuf::from(file);
-    let mut out = std::fs::OpenOptions::new().append(true).open(&base).map_err(|e| e.to_string())?;
+    for n in 1..=parts {
+        wait_released(&file_part(&base, n));
+    }
+    let mut out = std::fs::OpenOptions::new().append(true).create(true).open(&base).map_err(|e| e.to_string())?;
     for n in 2..=parts {
         let p = file_part(&base, n);
-        if p.is_file() {
-            let mut f = std::fs::File::open(&p).map_err(|e| e.to_string())?;
-            std::io::copy(&mut f, &mut out).map_err(|e| e.to_string())?;
-            drop(f);
-            let _ = std::fs::remove_file(&p);
+        if !p.is_file() {
+            continue;
+        }
+        let mut f = std::fs::File::open(&p).map_err(|e| e.to_string())?;
+        let len = f.metadata().map_err(|e| e.to_string())?.len();
+        let copied = std::io::copy(&mut f, &mut out).map_err(|e| e.to_string())?;
+        drop(f);
+        if copied != len {
+            return Err(format!("{}: copied {copied} of {len} bytes", p.display()));
+        }
+        remove_released(&p)?;
+    }
+    out.sync_all().map_err(|e| e.to_string())
+}
+
+const RELEASE_WAIT: Duration = Duration::from_secs(10);
+const RELEASE_POLL: Duration = Duration::from_millis(200);
+
+fn wait_released(p: &Path) {
+    let deadline = Instant::now() + RELEASE_WAIT;
+    let mut last = None;
+    while Instant::now() < deadline {
+        let size = std::fs::metadata(p).map(|m| m.len()).ok();
+        if size.is_none() {
+            return;
+        }
+        if size == last && not_open_elsewhere(p) {
+            return;
+        }
+        last = size;
+        std::thread::sleep(RELEASE_POLL);
+    }
+}
+
+#[cfg(windows)]
+fn not_open_elsewhere(p: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).share_mode(0).open(p).is_ok()
+}
+
+#[cfg(not(windows))]
+fn not_open_elsewhere(_p: &Path) -> bool {
+    true
+}
+
+fn remove_released(p: &Path) -> Result<(), String> {
+    let deadline = Instant::now() + RELEASE_WAIT;
+    loop {
+        match std::fs::remove_file(p) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if Instant::now() >= deadline => return Err(format!("{}: {e}", p.display())),
+            Err(_) => std::thread::sleep(RELEASE_POLL),
         }
     }
-    Ok(())
 }
 
 pub fn list(c: &Connection) -> rusqlite::Result<Vec<Rec>> {
@@ -214,10 +264,20 @@ fn release_active(app: &AppHandle, s: &AppState, status: &str, error: Option<&st
         Err(_) => None,
     };
     if let Some((Some(file), parts)) = parts {
-        if status == "done" && parts > 1 && merge_parts(&file, parts).is_ok() {
-            if let Ok(c) = s.db.conn.lock() {
-                let _ = c.execute("UPDATE recordings SET parts=1 WHERE id=?", [id]);
-            }
+        if status == "done" && parts > 1 {
+            let db = s.db.clone();
+            let app = app.clone();
+            std::thread::spawn(move || {
+                match merge_parts(&file, parts) {
+                    Ok(()) => {
+                        if let Ok(c) = db.conn.lock() {
+                            let _ = c.execute("UPDATE recordings SET parts=1 WHERE id=?", [id]);
+                        }
+                    }
+                    Err(e) => eprintln!("[rec] could not join the parts of recording {id}: {e}"),
+                }
+                let _ = app.emit("recording-changed", id);
+            });
         }
     }
     let _ = app.emit("recording-changed", id);
@@ -489,4 +549,25 @@ pub fn spawn(app: AppHandle) {
             tick(&app, &mut warned);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_parts_appends_in_order_and_removes_parts() {
+        let dir = std::env::temp_dir().join(format!("altertv-merge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("rec.ts");
+        std::fs::write(&base, b"one-").unwrap();
+        std::fs::write(file_part(&base, 2), b"two-").unwrap();
+        std::fs::write(file_part(&base, 4), b"four").unwrap();
+        merge_parts(&base.to_string_lossy(), 4).unwrap();
+        assert_eq!(std::fs::read(&base).unwrap(), b"one-two-four");
+        for n in 2..=4 {
+            assert!(!file_part(&base, n).exists());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

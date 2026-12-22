@@ -124,6 +124,7 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S59 | `src-tauri/src/lib.rs` | Hiding to the tray stops live playback (unless a recording is running) to free the connection and decoder; WebView2 stays in memory (about 240 MB hidden vs 300 MB playing) | Keeps the provider connection and the decoder free | Suspend the WebView explicitly to save more memory |
 | S60 | `src-tauri/src/recording.rs` | The window is shown when a scheduled recording's warning starts, even if it was hidden | The warning must be cancellable | Setting to keep it hidden |
 | S61 | `src-tauri/src/lib.rs` | Tray icon position is not verified on screen (Windows hides new icons in the overflow arrow by default) | Checked only through the window state | Check the icon manually once |
+| S62 | `src-tauri/src/recording.rs` | Joining paused recording parts polls (every 200 ms, up to 10 s) until each part's size is stable and, on Windows, no other process has it open | mpv closes `stream-record` files after the property change returns; no event says when | An mpv event or property for "recorder closed" |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)
