@@ -52,6 +52,8 @@ function Hints() {
   const view = useStore(s => s.view);
   const theme = useStore(s => s.theme);
   const pop = useStore(s => s.themePop);
+  const upd = useStore(s => s.upd);
+  const pill = !!upd.info && (upd.state === "available" || upd.state === "downloading" || upd.state === "installing") && view !== "settings";
   const h: Record<View, React.ReactNode> = {
     live: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch / catchup / remind</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span><span><kbd>Esc</kbd>stop</span><span><kbd>L G M S ,</kbd>views</span></>,
     guide: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch full screen</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span></>,
@@ -64,7 +66,12 @@ function Hints() {
     <>
       <div className="hints">
         {h[view]}
-        <span className="r"><kbd>T</kbd>theme</span>
+        {pill && (
+          <button className="upd-pill" title="Open Settings to install the update" onClick={() => setView("settings")}>
+            <Icon id="refresh" sm /> Update {upd.info?.version}
+          </button>
+        )}
+        <span className={cx("r", pill && "after-pill")}><kbd>T</kbd>theme</span>
         <button className="theme-btn" title="Switch theme (T)" onClick={() => set({ themePop: !pop })}>
           <i />{THEMES.find(t => t.id === theme)?.name}
         </button>

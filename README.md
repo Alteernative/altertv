@@ -52,6 +52,9 @@ movies and series, in one fast, keyboard-friendly app.
 - Four themes, system-tray mode, and the app reopens on the channel you
   left.
 - macOS: picture in picture.
+- Updates itself: it checks for a new version when it starts, and one click in
+  Settings installs it and restarts. Updates are signed, so only ones from this
+  project are accepted.
 
 ## How it works
 
@@ -110,6 +113,15 @@ are kept for 14 days).
 2. The app isn't notarised, so the first launch is blocked: right-click
    AlterTV → **Open** → **Open**. Details and a test checklist are in
    [`app/MACOS.md`](app/MACOS.md).
+
+**Updates**
+
+Versions after 0.5.0 update themselves. AlterTV checks for a new version when it
+starts and every 12 hours while it runs; when there is one, an **Update** button
+appears in the status bar and **Settings › Updates** installs it and restarts
+the app. Playlists, favourites, recordings and settings are kept. Each update is
+signed, and the app refuses any file that isn't signed with this project's key.
+If you have 0.5.0 or older, install the next version once by hand.
 
 ## Getting started
 
@@ -183,9 +195,10 @@ testing and the code layout are described in [`app/README.md`](app/README.md).
 
 Your playlist login stays on your computer, in the app's local database (not
 encrypted yet; see [`SECURITY.md`](SECURITY.md)). The app connects only to your
-provider and to the logo and poster hosts your playlist lists; logos and
-posters are cached on disk. There are no accounts, no telemetry and no update
-checks.
+provider, to the logo and poster hosts your playlist lists, and to GitHub to
+check for updates (it reads `latest.json` from this repository's releases and
+sends nothing about you or your playlist); logos and posters are cached on
+disk. There are no accounts and no telemetry.
 
 ## Status
 

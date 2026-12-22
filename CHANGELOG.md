@@ -14,6 +14,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - Group order by dragging: drag a group up or down in the guide's group list, or use the Order list in
   each playlist's Groups card in Settings (drag, or the arrow buttons).
 
+- Updates: AlterTV checks GitHub for a new version when it starts and every 12 hours, shows an Update
+  button in the status bar, and Settings › Updates installs it and restarts the app. Updates are signed
+  and verified before they are installed, and never while a recording is running. Releases are built,
+  signed and drafted by a new Release workflow when a version tag is pushed.
+
 ### Changed
 - Settings › Groups: the reset button is now Reset groups and channel order. Besides group order, names
   and hidden groups, it also puts every group's channels back in the provider's order. It now asks for
