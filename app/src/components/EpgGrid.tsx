@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Channel, Prog } from "../api";
 import { activate } from "../keys";
-import { hasReminder, NO_PROG, openMenu, reminderMenu, rowProgs, selected, tune, windowRange } from "../actions";
+import { channelMenu, hasReminder, moveChannel, NO_PROG, openMenu, reminderMenu, rowProgs, selected, tune, windowRange } from "../actions";
 import { catchupOk, ensureEpg } from "../epg";
 import { get, set, useStore } from "../store";
 import { takeScrollRequest } from "../scroll";
@@ -94,6 +94,67 @@ export function EpgGrid() {
     if (el) setVp({ left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight });
   };
 
+  const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
+
+  const grab = (e: ReactPointerEvent, from: number) => {
+    const el = ref.current;
+    if (group.kind !== "group" || e.button !== 0 || !el) return;
+    const n = channels.length;
+    const rowH = dims.rowH;
+    const y0 = e.clientY;
+    let y = y0, active = false, done = false, to = from, raf = 0;
+    const tick = () => {
+      const rect = el.getBoundingClientRect();
+      const top = rect.top + HEAD + 40, bottom = rect.bottom - 40;
+      const v = y < top ? y - top : y > bottom ? y - bottom : 0;
+      if (v) el.scrollTop += Math.max(-24, Math.min(24, v / 2));
+      to = Math.max(0, Math.min(n, Math.round((y - rect.top + el.scrollTop - HEAD) / rowH)));
+      setDrag(d => (d && d.to === to ? d : { from, to }));
+      raf = requestAnimationFrame(tick);
+    };
+    const swallow = (ev: Event) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+    };
+    const unswallow = () => setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+    const end = (how: "drop" | "esc" | "cancel") => {
+      if (done) return;
+      done = true;
+      cancelAnimationFrame(raf);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", key, true);
+      if (!active) return;
+      document.body.classList.remove("ch-dragging");
+      setDrag(null);
+      if (how !== "cancel") {
+        window.addEventListener("click", swallow, { capture: true, once: true });
+        if (how === "drop") unswallow();
+        else window.addEventListener("pointerup", unswallow, { capture: true, once: true });
+      }
+      if (how === "drop") moveChannel(from, to);
+    };
+    const move = (ev: PointerEvent) => {
+      y = ev.clientY;
+      if (active || Math.abs(y - y0) < 6) return;
+      active = true;
+      document.body.classList.add("ch-dragging");
+      tick();
+    };
+    const up = () => end("drop");
+    const cancel = () => end("cancel");
+    const key = (ev: KeyboardEvent) => {
+      if (!active || ev.key !== "Escape") return;
+      swallow(ev);
+      end("esc");
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", key, true);
+  };
+
   const slots: number[] = [];
   for (let s = Math.max(W0, Math.floor(t0 / 1800) * 1800); s < Math.min(W1, t1); s += 1800) slots.push(s);
 
@@ -129,8 +190,11 @@ export function EpgGrid() {
             now={now}
             X={X}
             playing={playing?.id === c.id}
+            dragging={drag?.from === r0 + i}
+            onGrab={grab}
           />
         ))}
+        {drag && <div className="dropline" style={{ top: HEAD + drag.to * dims.rowH - 2, left: vp.left }} />}
         <div className="nowline" style={{ left: `calc(var(--chan) + ${X(now)}px)` }} />
         <div className="nowpill" style={{ left: `calc(var(--chan) + ${X(now)}px)` }}>{fmt(now)}</div>
       </div>
@@ -141,18 +205,21 @@ export function EpgGrid() {
 function Row(props: {
   c: Channel; r: number; top: number; width: number; sel: boolean; selId: number | null;
   t0: number; t1: number; now: number; X: (t: number) => number; playing: boolean;
+  dragging: boolean; onGrab: (e: ReactPointerEvent, r: number) => void;
 }) {
-  const { c, r, top, width, sel, selId, t0, t1, now, X, playing } = props;
+  const { c, r, top, width, sel, selId, t0, t1, now, X, playing, dragging, onGrab } = props;
   const ps = rowProgs(c).filter(p => p[2] > t0 && p[1] < t1);
   return (
-    <div className={cx("erow", sel && "sel")} style={{ top, width: `calc(var(--chan) + ${width}px)` }}>
+    <div className={cx("erow", sel && "sel", dragging && "dragging")} style={{ top, width: `calc(var(--chan) + ${width}px)` }}>
       <div
         className="ch"
         onClick={() => {
           set({ row: r, progId: null, ft: get().now, zone: "grid" });
           tune(c);
         }}
-        onContextMenu={e => openMenu(e, reminderMenu(c))}
+        onPointerDown={e => onGrab(e, r)}
+        onDragStart={e => e.preventDefault()}
+        onContextMenu={e => openMenu(e, channelMenu(c))}
       >
         <span className="num">{c.num}</span>
         <Logo c={c} />

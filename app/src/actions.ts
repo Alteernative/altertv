@@ -112,6 +112,54 @@ export async function resetGroups(sourceId: number) {
   toast("Group order, names and visibility reset");
 }
 
+const currentGroup = (): Group | undefined => {
+  const g = get().group;
+  return g.kind === "group" ? get().groups?.groups.find(x => x.id === g.id) : undefined;
+};
+
+export async function moveChannel(from: number, to: number) {
+  const s = get();
+  const g = currentGroup();
+  const at = to > from ? to - 1 : to;
+  if (!g || from < 0 || from >= s.channels.length || at === from) return;
+  const group = s.group;
+  const list = [...s.channels];
+  const [c] = list.splice(from, 1);
+  list.splice(Math.max(0, Math.min(list.length, at)), 0, c);
+  set({ channels: list, row: list.indexOf(c), progId: null });
+  try {
+    await api.setChannelOrder(g.sourceId, g.extId, list.map(x => x.key));
+  } catch (e) {
+    toast(`Couldn't save the channel order: ${errText(e)}`);
+    if (sameGroup(get().group, group)) await loadChannels(group, { keepRow: true });
+  }
+}
+
+async function resetChannelOrder(c: Channel) {
+  const g = currentGroup();
+  if (!g) return;
+  const group = get().group;
+  await api.resetChannelOrder(g.sourceId, g.extId);
+  await loadChannels(group, { keepRow: true });
+  const r = get().channels.findIndex(x => x.id === c.id);
+  if (r >= 0) set({ row: r });
+  toast(`Channel order reset: ${g.dn}`);
+}
+
+export function channelMenu(c: Channel): MenuItem[] {
+  if (!currentGroup()) return reminderMenu(c);
+  const n = get().channels.length;
+  const i = get().channels.findIndex(x => x.id === c.id);
+  return [
+    { label: "Move to top", run: () => moveChannel(i, 0), disabled: i <= 0 },
+    { label: "Move up", run: () => moveChannel(i, i - 1), disabled: i <= 0 },
+    { label: "Move down", run: () => moveChannel(i, i + 2), disabled: i < 0 || i >= n - 1 },
+    { label: "Move to bottom", run: () => moveChannel(i, n), disabled: i < 0 || i >= n - 1 },
+    { label: "Reset channel order", run: () => resetChannelOrder(c) },
+    ...reminderMenu(c),
+  ];
+}
+
 export function groupMenu(g: Group): MenuItem[] {
   const vis = visibleGroups().filter(x => x.sourceId === g.sourceId);
   const i = vis.findIndex(x => x.id === g.id);

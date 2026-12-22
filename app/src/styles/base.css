@@ -163,6 +163,11 @@ kbd { font: 500 11px/1 var(--f-ui); padding: 3px 6px; border-radius: var(--r-sm)
   padding: 0 10px 0 14px; background: var(--bg); border-right: 1px solid var(--line); cursor: pointer;
 }
 .erow.sel .ch { background: var(--s2); }
+.ch { user-select: none; -webkit-user-select: none; }
+.ch img { -webkit-user-drag: none; }
+.erow.dragging .ch { opacity: .45; }
+.dropline { position: absolute; z-index: 5; width: var(--chan); height: 4px; border-radius: 2px; background: var(--ac); box-shadow: 0 0 0 1px var(--bg); pointer-events: none; }
+body.ch-dragging, body.ch-dragging * { cursor: grabbing !important; }
 .erow.sel .ch::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--ac); }
 .ch .num { width: 30px; flex: none; color: var(--tx3); font-size: 12px; text-align: right; }
 .logo { position: relative; flex: none; width: calc(var(--row) - 18px); height: calc(var(--row) - 18px); max-width: 52px; max-height: 52px; border-radius: var(--r); background: var(--s3); display: grid; place-items: center; overflow: hidden; }

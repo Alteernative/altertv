@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Added
+- Channel order: drag a channel up or down in the guide to move it within its group, or use Move to top,
+  Move up, Move down and Move to bottom in its right-click menu. The order is kept when the playlist is
+  refreshed, new channels from the provider go at the end, and Reset channel order brings back the
+  provider's order. Channel numbers don't change.
+
 ## [0.5.0] - 2026-12-21
 
 ### Added
