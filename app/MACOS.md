@@ -1,13 +1,12 @@
 # AlterTV on macOS
 
-This guide covers building the macOS version on GitHub, installing it on a Mac, and testing it. It is for personal use and sharing with friends. The app is not signed with an Apple Developer ID and is not published.
+This guide covers getting the macOS version (from GitHub or built on your own Mac), installing it, and testing it. The app is signed ad hoc, not with an Apple Developer ID, and is not notarised.
 
 Status: the build and the player are **not verified yet**. Treat each step below as a test, and report what happens.
 
 ## 1. What gets built
 
-- Branch: `feat/macos`
-- Workflow: `.github/workflows/macos.yml` (runs on a GitHub `macos-26` Apple Silicon runner)
+- Workflow: `.github/workflows/build.yml`, job **macOS** (runs on a GitHub `macos-26` Apple Silicon runner)
 - Output: `AlterTV-<version>-macos-arm64.dmg`, uploaded as the artifact `AlterTV-macos-arm64`
 - Architecture: Apple Silicon (M1 or later). Intel Macs are not built yet.
 
@@ -21,22 +20,19 @@ The workflow does this:
 
 ## 2. Start a build
 
-Either:
-
-- **Automatic:** push a commit to `feat/macos`. The workflow starts on its own.
-- **Manual:** on GitHub, open **Actions → macOS build → Run workflow**, choose branch `feat/macos`, and click **Run workflow**.
+The **Build** workflow runs on its own for every pull request into `main` and every push to `main` or a `feat/...` branch. To run it by hand: **Actions → Build → Run workflow**, choose the branch, and click **Run workflow**.
 
 ## 3. Download the artifact
 
-1. Go to https://github.com/Alteernative/altertv/actions (sign in; the repo is private).
-2. Click **macOS build** in the left list.
-3. Open the newest run for `feat/macos`.
+1. Go to https://github.com/Alteernative/altertv/actions and sign in to GitHub (downloading artifacts needs a GitHub account, even on a public repository).
+2. Click **Build** in the left list.
+3. Open the newest successful run for the branch you want (`main` for the current version).
 4. Scroll to **Artifacts** at the bottom and download `AlterTV-macos-arm64`.
 5. Unzip it. You get the `.dmg`.
 
-If the run has a red cross, there is no artifact. Open the run, click the **build** job, and copy the last 30 lines of the failing step.
+If the run has a red cross, there is no artifact. Open the run, click the **macOS** job, and copy the last 30 lines of the failing step.
 
-Artifacts are kept for 90 days by default.
+Artifacts are kept for 14 days.
 
 ## 4. Install on a Mac
 
@@ -49,6 +45,14 @@ Artifacts are kept for 90 days by default.
      ```sh
      xattr -dr com.apple.quarantine /Applications/AlterTV.app
      ```
+
+An app built on the same Mac (`npx tauri build` there) is not quarantined, so this step is only needed for a downloaded or copied DMG.
+
+### How long it keeps working
+
+There is no expiry. An ad-hoc signed Mac app has no certificate or provisioning profile, so nothing runs out: it keeps working until you replace it. No Apple ID or Xcode account is used, and the 7-day limit of free Apple accounts applies only to iOS, iPadOS and tvOS apps.
+
+Each new build has a different ad-hoc signature, so after an update macOS may ask again for permissions it had granted the old build (for example access to the recordings folder).
 
 ## 5. Test checklist
 
@@ -81,5 +85,5 @@ The provider account allows **one connection at a time**. Do not run AlterTV on 
 
 - Full screen on macOS fills the screen without moving to its own Space (simple full screen), and the green window button zooms instead of entering macOS full screen. macOS full screen would put the video above the interface.
 - Intel (x86_64) builds are not produced.
-- Clicking the Dock icon reopens the window; a dedicated menu bar icon is not set up.
-- The app is not notarised. Friends must use the steps in section 4.
+- Clicking the Dock icon reopens the window.
+- The app is not notarised. Anyone installing a downloaded DMG must use the steps in section 4.
