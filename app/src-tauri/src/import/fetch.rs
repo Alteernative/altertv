@@ -77,6 +77,14 @@ impl Fetch for FileFetch {
     }
 }
 
+fn max_bytes(what: Resource) -> u64 {
+    match what {
+        Resource::Xmltv => 1 << 30,
+        Resource::Playlist => 512 << 20,
+        _ => 256 << 20,
+    }
+}
+
 pub struct HttpFetch {
     pub user_agent: String,
     pub min_gap: Duration,
@@ -142,11 +150,16 @@ impl Fetch for HttpFetch {
     fn open(&self, src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, String> {
         self.pace(self.gap_for(what));
         let url = Self::url_for(src, what);
-        let resp = ureq::get(&url)
-            .header("User-Agent", &self.user_agent)
-            .call()
-            .map_err(|e| crate::redact::redact(&format!("{what:?}: {e}")))?;
-        Ok(Box::new(resp.into_body().into_reader()))
+        let trusted = crate::net::trusted_hosts(&[&src.url]);
+        let opts = crate::net::Opts {
+            user_agent: &self.user_agent,
+            trusted: &trusted,
+            connect: Duration::from_secs(15),
+            response: Duration::from_secs(120),
+            body: Duration::from_secs(30 * 60),
+        };
+        let resp = crate::net::get(&url, &opts).map_err(|e| crate::redact::redact(&format!("{what:?}: {e}")))?;
+        Ok(Box::new(resp.into_body().into_with_config().limit(max_bytes(what)).reader()))
     }
 
 }

@@ -97,6 +97,8 @@ impl Player {
             ("network-timeout", "15"),
             ("user-agent", &cfg.user_agent),
             ("terminal", "no"),
+            ("ytdl", "no"),
+            ("load-scripts", "no"),
             ("alang", "fre,fra,fr,eng,en"),
             ("slang", ""),
         ];
@@ -124,6 +126,9 @@ impl Player {
         }
         for (k, v) in options {
             m.set_option(k, v)?;
+        }
+        for k in ["load-stats-overlay", "load-console", "load-auto-profiles", "load-select", "load-commands", "load-positioning", "load-context-menu"] {
+            let _ = m.set_option(k, "no");
         }
         m.init("info")?;
         #[cfg(target_os = "macos")]
@@ -153,6 +158,7 @@ impl Player {
             let ev = me.mpv.wait_event(0.5);
             match &ev {
                 Event::Log(l) => {
+                    let l = &crate::redact::redact(l);
                     println!("[mpv] {l}");
                     if is_problem(l) && !l.starts_with("[ytdl") {
                         let text = l.split_once("] ").map(|x| x.1).unwrap_or(l).to_string();
@@ -217,6 +223,7 @@ impl Player {
                 let mut props = serde_json::Map::new();
                 for k in STRING_PROPS {
                     if let Some(v) = me.mpv.get(k) {
+                        let v = if *k == "media-title" { crate::redact::redact(&v) } else { v };
                         props.insert((*k).into(), serde_json::Value::String(v));
                     }
                 }
@@ -330,6 +337,7 @@ impl Player {
     }
 
     fn open_if_current_with(&self, url: &str, start: Option<f64>, gen: u64) -> Result<(), String> {
+        crate::guard::stream_url(url)?;
         let _guard = self.load_lock.lock().map_err(|_| "lock")?;
         if self.gen.load(Ordering::SeqCst) != gen {
             return Ok(());

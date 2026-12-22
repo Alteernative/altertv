@@ -40,6 +40,17 @@ FFmpeg themselves (please report those upstream).
   use, and every release run waits for the maintainer's approval before it can
   read the key. Only admins can create version tags, and nothing that runs on
   pull requests can see the key.
-- Logins are masked in the app's log output (`username=***`, `/live/***/***/`).
+- Logins are masked in the app's log output and in player messages (`username=***`,
+  `/live/***/***/`, and the playlist's own username and password wherever they
+  appear). The account information saved from the provider doesn't keep them, and
+  the edit form never shows the saved password.
+- Provider data is treated as untrusted: only http and https stream addresses are
+  played, mpv runs with no youtube-dl/yt-dlp, no user config and no scripts, and
+  the interface can only send mpv the few commands it uses. Downloads have
+  timeouts and size limits, and private-network addresses are only contacted when
+  they are the playlist's own server. The main window can only show the app.
 - The interface runs under a strict Content Security Policy; logos and posters
-  are fetched by the app itself and shown only if they are images.
+  are fetched by the app itself and shown only if they are ordinary images (not
+  SVG), with a response policy that forbids scripts.
+- Release builds can't read the update signing key. A separate job, which runs
+  no build tools, signs the finished files after the maintainer approves the run.

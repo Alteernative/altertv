@@ -85,10 +85,10 @@ function AddSource({ kind, editId, onDone }: { kind: "xtream" | "m3u"; editId?: 
       },
     );
   }, [editId]);
-  const field = (k: keyof NewSource, label: string, type = "text") => (
+  const field = (k: keyof NewSource, label: string, type = "text", placeholder?: string) => (
     <>
       <label htmlFor={`f-${k}`}>{label}</label>
-      <input id={`f-${k}`} type={type} value={f[k] ?? ""} onChange={e => setF({ ...f, [k]: e.target.value })} autoComplete="off" spellCheck={false} />
+      <input id={`f-${k}`} type={type} value={f[k] ?? ""} placeholder={placeholder} onChange={e => setF({ ...f, [k]: e.target.value })} autoComplete="off" spellCheck={false} />
     </>
   );
   const save = async () => {
@@ -116,7 +116,7 @@ function AddSource({ kind, editId, onDone }: { kind: "xtream" | "m3u"; editId?: 
         {field("name", "Name")}
         {field("url", kind === "xtream" ? "Server URL" : "Playlist URL")}
         {kind === "xtream" && field("username", "Username")}
-        {kind === "xtream" && field("password", "Password", "password")}
+        {kind === "xtream" && field("password", "Password", "password", editId != null ? "Leave empty to keep the saved password" : undefined)}
         {field("epgUrl", kind === "xtream" ? "EPG URL (optional)" : "XMLTV EPG URL")}
         <div className="actions">
           <button className="btn sm pri" onClick={save}>{editId != null ? "Save and refresh" : "Add and import"}</button>

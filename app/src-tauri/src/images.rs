@@ -13,6 +13,9 @@ const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_PARALLEL: usize = 6;
 const KEEP_FOR: Duration = Duration::from_secs(30 * 24 * 3600);
+const MAX_CACHE_BYTES: u64 = 1 << 30;
+const MAX_FAILED: usize = 5000;
+const RASTER: [&str; 9] = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "image/avif", "image/bmp", "image/x-icon", "image/vnd.microsoft.icon"];
 
 static FAILED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static SLOTS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
@@ -34,7 +37,7 @@ pub fn serve(app: &AppHandle, uri: &Uri, user_agent: &str) -> Response<Vec<u8>> 
             return r;
         }
     }
-    match fetch(&url, user_agent) {
+    match fetch(&url, user_agent, &source_hosts(app)) {
         Ok((mime, bytes)) => {
             if let Some(f) = &file {
                 store(f, &mime, &bytes);
@@ -43,6 +46,9 @@ pub fn serve(app: &AppHandle, uri: &Uri, user_agent: &str) -> Response<Vec<u8>> 
         }
         Err(_) => {
             if let Ok(mut f) = failed.lock() {
+                if f.len() >= MAX_FAILED {
+                    f.clear();
+                }
                 f.insert(url);
             }
             status(StatusCode::NOT_FOUND)
@@ -54,35 +60,53 @@ pub fn prune(app: &AppHandle) {
     let Some(dir) = cache_dir(app) else { return };
     let Ok(entries) = std::fs::read_dir(&dir) else { return };
     let now = SystemTime::now();
+    let mut kept = Vec::new();
     for e in entries.flatten() {
-        let old = e
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| now.duration_since(t).ok())
-            .is_some_and(|age| age > KEEP_FOR);
-        if old {
+        let Ok(m) = e.metadata() else { continue };
+        let modified = m.modified().unwrap_or(now);
+        if now.duration_since(modified).is_ok_and(|age| age > KEEP_FOR) {
             let _ = std::fs::remove_file(e.path());
+        } else {
+            kept.push((modified, m.len(), e.path()));
+        }
+    }
+    let mut total: u64 = kept.iter().map(|k| k.1).sum();
+    kept.sort_by_key(|k| k.0);
+    for (_, len, path) in kept {
+        if total <= MAX_CACHE_BYTES {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= len;
         }
     }
 }
 
-fn fetch(url: &str, user_agent: &str) -> Result<(String, Vec<u8>), String> {
+fn source_hosts(app: &AppHandle) -> Vec<String> {
+    let Some(s) = app.try_state::<crate::AppState>() else { return Vec::new() };
+    let urls: Vec<String> = s
+        .db
+        .with(|c| {
+            let mut st = c.prepare("SELECT url, coalesce(epg_url, '') FROM sources")?;
+            let rows = st.query_map([], |r| Ok([r.get::<_, String>(0)?, r.get::<_, String>(1)?]))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map(|v| v.into_iter().flatten().filter(|u| !u.is_empty()).collect())
+        .unwrap_or_default();
+    crate::net::trusted_hosts(&urls.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+fn fetch(url: &str, user_agent: &str, trusted: &[String]) -> Result<(String, Vec<u8>), String> {
     let _slot = Slot::take();
-    let mut resp = ureq::get(url)
-        .header("User-Agent", user_agent)
-        .config()
-        .timeout_global(Some(TIMEOUT))
-        .build()
-        .call()
-        .map_err(|e| e.to_string())?;
+    let opts = crate::net::Opts { user_agent, trusted, connect: TIMEOUT, response: TIMEOUT, body: TIMEOUT };
+    let mut resp = crate::net::get(url, &opts)?;
     let mime = resp
         .headers()
         .get("content-type")
         .and_then(|v| v.to_str().ok())
         .map(|v| v.split(';').next().unwrap_or("").trim().to_ascii_lowercase())
         .unwrap_or_default();
-    if !mime.starts_with("image/") {
+    if !RASTER.contains(&mime.as_str()) {
         return Err(format!("not an image: {mime}"));
     }
     let bytes = resp.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(|e| e.to_string())?;
@@ -104,7 +128,7 @@ fn from_cache(file: &Path) -> Option<Response<Vec<u8>>> {
     let data = std::fs::read(file).ok()?;
     let nl = data.iter().position(|&b| b == b'\n')?;
     let mime = std::str::from_utf8(&data[..nl]).ok()?.to_string();
-    if !mime.starts_with("image/") {
+    if !RASTER.contains(&mime.as_str()) {
         return None;
     }
     if let Ok(f) = std::fs::File::options().append(true).open(file) {
@@ -130,6 +154,7 @@ fn image(mime: &str, bytes: Vec<u8>) -> Response<Vec<u8>> {
         .header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "max-age=86400")
         .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "default-src 'none'; sandbox")
         .body(bytes)
         .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR))
 }
