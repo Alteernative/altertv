@@ -115,7 +115,9 @@ export async function renameGroup(g: Group, name: string) {
 export async function resetGroups(sourceId: number) {
   await api.resetGroups(sourceId);
   await groupsChanged();
-  toast("Group order, names and visibility reset");
+  const g = get().group;
+  if (g.kind === "group" && get().groups?.groups.some(x => x.id === g.id && x.sourceId === sourceId)) await loadChannels(g, { keepRow: true });
+  toast("Groups and channel order reset");
 }
 
 const currentGroup = (): Group | undefined => {

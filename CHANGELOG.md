@@ -14,6 +14,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - Group order by dragging: drag a group up or down in the guide's group list, or use the Order list in
   each playlist's Groups card in Settings (drag, or the arrow buttons).
 
+### Changed
+- Settings › Groups: the reset button is now Reset groups and channel order. Besides group order, names
+  and hidden groups, it also puts every group's channels back in the provider's order.
+
 ## [0.5.0] - 2026-12-21
 
 ### Added

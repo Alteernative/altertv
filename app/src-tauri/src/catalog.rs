@@ -144,6 +144,11 @@ mod channel_order_tests {
         assert_eq!(order(&c, gid), ["c", "a", "b", "d"]);
         reset_channel_order(&c, 1, "g").unwrap();
         assert_eq!(order(&c, gid), ["d", "a", "b", "c"]);
+        set_channel_order(&c, 1, "g", &["c".into()]).unwrap();
+        set_channel_order(&c, 2, "g", &["c".into()]).unwrap();
+        reset_groups(&c, 1).unwrap();
+        assert_eq!(order(&c, gid), ["d", "a", "b", "c"]);
+        assert_eq!(c.query_row("SELECT count(*) FROM channel_prefs WHERE source_id=2", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     }
 }
 
@@ -236,7 +241,10 @@ pub fn reset_channel_order(c: &Connection, source_id: i64, group_ext: &str) -> r
 }
 
 pub fn reset_groups(c: &Connection, source_id: i64) -> rusqlite::Result<usize> {
-    c.execute("DELETE FROM group_prefs WHERE source_id=?", [source_id])
+    let tx = c.unchecked_transaction()?;
+    let n = tx.execute("DELETE FROM group_prefs WHERE source_id=?", [source_id])? + tx.execute("DELETE FROM channel_prefs WHERE source_id=?", [source_id])?;
+    tx.commit()?;
+    Ok(n)
 }
 
 #[derive(Deserialize, Debug, Clone)]

@@ -230,7 +230,7 @@ function GroupsManager() {
                 <small>{gs.length - hidden.length} of {gs.length} groups shown · right-click a group in the guide to rename or hide it</small>
               </div>
               <button className="btn sm" onClick={() => resetGroups(src.id)}>
-                <Icon id="refresh" sm /> Reset order, names and visibility
+                <Icon id="refresh" sm /> Reset groups and channel order
               </button>
             </div>
             <div className="gm-sec">Order <small>drag a group, or use the arrows · hidden groups stay at the end</small></div>
