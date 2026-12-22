@@ -56,60 +56,34 @@ a core written in Rust (Tauri) that does the importing, storage, recording and
 network work, and libmpv, which plays the video in its own window kept behind
 the interface.
 
-```mermaid
-flowchart TB
-  subgraph App["AlterTV"]
-    direction LR
-    UI["Interface<br/>React + TypeScript<br/>(web view)"]
-    Core["Core<br/>Rust + Tauri"]
-    MPV["Player<br/>libmpv, hardware decoding<br/>(video behind the interface)"]
-    DB[("SQLite<br/>channels, guide, catalogue,<br/>favourites, recordings")]
-    UI <-- "commands and events" --> Core
-    Core <--> DB
-    Core -- "play, record" --> MPV
-  end
-  Provider["Your IPTV provider<br/>Xtream Codes, M3U, XMLTV"]
-  Images["Logo and poster hosts<br/>(cached on disk)"]
-  Disk[("Recordings folder<br/>.ts files")]
-  Core -- "playlist, guide, catalogue" --> Provider
-  Core -- "images" --> Images
-  MPV -- "one stream at a time" --> Provider
-  MPV -- "recording" --> Disk
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/architecture-dark.svg">
+  <img alt="Architecture: the interface sends commands to the Rust core, which reads and writes the SQLite database, asks libmpv to play or record, downloads the playlist, guide and catalogue from the provider, and serves logos and posters from a disk cache. libmpv opens one stream at a time and writes recordings to the recordings folder." src="docs/diagrams/architecture-light.svg">
+</picture>
 
 Everything you browse comes from the local database, so the guide, search and
-the movie and series categories open without waiting for the provider:
+the movie and series lists open without waiting for the provider. The movie and
+series catalogue is downloaded for Xtream Codes playlists only.
 
-```mermaid
-flowchart LR
-  RC["Settings › Refresh channels"] --> CH
-  RA["Settings › Refresh all"] --> CH & EPG & CAT
-  DAY["Once a day,<br/>while AlterTV is open"] --> CAT
-  CH["Channels and groups<br/>(Xtream API or M3U)"] --> DB
-  EPG["TV guide<br/>(XMLTV, read as a stream)"] --> DB
-  CAT["Movie and series catalogue<br/>(one request each)"] --> DB
-  DB[("SQLite with<br/>full-text search")] --> UI["Guide, search,<br/>movies and series"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/data-flow-dark.svg">
+  <img alt="Data flow: Refresh channels imports channels; Refresh all also imports the XMLTV guide and, for Xtream playlists, the full catalogue, which a daily check also downloads. All of it is written to SQLite with full-text search, and the guide, search and movie views read from there." src="docs/diagrams/data-flow-light.svg">
+</picture>
 
 Many IPTV accounts allow only one stream at a time, so the player closes the
-old stream before it opens the next one:
+old stream and waits for it to end before it opens the next one:
 
-```mermaid
-sequenceDiagram
-  actor You
-  participant UI as Interface
-  participant Core as Rust core
-  participant mpv as libmpv
-  participant P as Provider
-  You->>UI: pick a channel
-  UI->>Core: play the channel
-  Core->>mpv: stop the current stream
-  mpv-->>Core: stream closed
-  Core->>mpv: open the new stream
-  mpv->>P: one connection
-  P-->>mpv: video and audio
-  Note over Core,mpv: A live stream that drops after playing<br/>is retried after 5, 10 and 20 s
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/channel-switch-dark.svg">
+  <img alt="Switching channel: the interface calls play_channel, the core asks the player to load the stream, the player closes the old stream (waiting up to 5 seconds, and refusing to open a second connection if it stays open), then opens the new one. A live stream that drops after playing is retried after 5, 10 and 20 seconds." src="docs/diagrams/channel-switch-light.svg">
+</picture>
+
+Each diagram also has an interactive version where every part links to the code
+it was drawn from: [architecture](docs/diagrams/architecture.html),
+[data flow](docs/diagrams/data-flow.html) and
+[channel switch](docs/diagrams/channel-switch.html). Download one and open it in
+a browser; it works offline. Diagrams made with
+[Archify](https://github.com/tt-a1i/archify) from the code at commit `cc7daca`.
 
 ## Download and install
 
