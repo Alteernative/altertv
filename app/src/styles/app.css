@@ -103,7 +103,11 @@ body.player-open #app, body.player-open .hints { visibility: hidden; }
 .grp-rename { flex: 1; min-width: 0; height: 26px; padding: 0 8px; background: var(--s1); border: 1px solid var(--ac); border-radius: var(--r-sm); color: var(--tx); font: inherit; outline: none; }
 .upd .upd-bar { height: 6px; margin-top: 12px; border-radius: 3px; background: var(--s3); overflow: hidden; }
 .upd .upd-bar i { display: block; height: 100%; background: var(--ac); transition: width .3s; }
-.upd .upd-notes { margin-top: 12px; padding: 10px 12px; max-height: 220px; overflow-y: auto; border-radius: var(--r); background: var(--s1); border: 1px solid var(--line); color: var(--tx2); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; }
+.upd .upd-notes { margin-top: 12px; padding: 10px 12px; max-height: 220px; overflow-y: auto; border-radius: var(--r); background: var(--s1); border: 1px solid var(--line); color: var(--tx2); font-size: 12.5px; line-height: 1.5; }
+.upd .upd-notes h5 { margin: 10px 0 4px; font-size: 12px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--tx); }
+.upd .upd-notes h5:first-child { margin-top: 0; }
+.upd .upd-notes p { position: relative; margin: 0 0 6px; padding-left: 14px; }
+.upd .upd-notes p::before { content: ""; position: absolute; left: 3px; top: .62em; width: 4px; height: 4px; border-radius: 50%; background: var(--tx3); }
 .upd .upd-note { margin-top: 10px; color: var(--tx2); font-size: 12.5px; }
 .upd .upd-note.err { color: var(--live); }
 .upd-pill { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; height: 24px; padding: 0 10px; border-radius: var(--r-chip); background: var(--ac); color: var(--ac-tx); font: 600 11.5px/1 var(--f-ui); }

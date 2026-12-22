@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-22
+
+### Fixed
+- Settings › Updates: the notes of a new version are shown as headings and bullet points instead of raw
+  text with Markdown marks.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

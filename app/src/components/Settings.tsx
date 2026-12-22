@@ -350,6 +350,24 @@ function TrackMemory() {
   );
 }
 
+function ReleaseNotes({ text }: { text: string }) {
+  const items: { head: boolean; text: string }[] = [];
+  for (const raw of text.replace(/`/g, "").split("\n")) {
+    const line = raw.trim();
+    const last = items[items.length - 1];
+    if (!line) continue;
+    if (line.startsWith("#")) items.push({ head: true, text: line.replace(/^#+\s*/, "") });
+    else if (line.startsWith("- ")) items.push({ head: false, text: line.slice(2) });
+    else if (last && !last.head) last.text += ` ${line}`;
+    else items.push({ head: false, text: line });
+  }
+  return (
+    <div className="upd-notes">
+      {items.map((it, i) => (it.head ? <h5 key={i}>{it.text}</h5> : <p key={i}>{it.text}</p>))}
+    </div>
+  );
+}
+
 function UpdatesCard() {
   const info = useStore(s => s.info);
   const upd = useStore(s => s.upd);
@@ -393,7 +411,7 @@ function UpdatesCard() {
         <div className="upd-bar"><i style={{ width: `${upd.state === "installing" ? 100 : pct ?? 8}%` }} /></div>
       )}
       {canInstall && activeRec !== null && <div className="upd-note">A recording is in progress. Install the update after it ends.</div>}
-      {canInstall && upd.info?.notes && <div className="upd-notes">{upd.info.notes.replace(/^#+\s*/gm, "")}</div>}
+      {canInstall && upd.info?.notes && <ReleaseNotes text={upd.info.notes} />}
       {upd.state === "error" && upd.error && (
         <div className="upd-note err">{upd.error} You can also download the latest version from github.com/Alteernative/altertv/releases.</div>
       )}
