@@ -1,21 +1,8 @@
--- AlterTV picture-in-picture controls (macOS).
---
--- mpv draws these inside its own video window while AlterTV is in picture in
--- picture: a "back to AlterTV" button top left, and play/pause, mute and a
--- volume slider along the bottom. They appear when the pointer moves over the
--- window and fade out after a moment. The app turns them on and off with
--- `script-message altertv-pip-mode on|off`; outside picture in picture the
--- script draws nothing and binds nothing.
---
--- Clicks on the controls use mpv input sections with a mouse area, so they do
--- not start a window drag; anywhere else the window still drags, and a
--- double-click still returns to the app.
-
 local EXIT_MESSAGE = "altertv-pip-exit"
-local HIDE_AFTER = 2.5 -- seconds without pointer movement
+local HIDE_AFTER = 2.5
 local VOL_STEP = 5
 
-local AMBER = "00B0FF" -- #FFB000 as ASS BGR
+local AMBER = "00B0FF"
 local WHITE = "FFFFFF"
 local BLACK = "000000"
 
@@ -25,10 +12,8 @@ local hide_timer = nil
 local dragging_vol = false
 local mouse = { x = -1, y = -1, hover = false }
 local W, H, S = 0, 0, 1
-local L = nil -- layout, in OSD pixels
+local L = nil
 local ov = mp.create_osd_overlay("ass-events")
-
--- geometry ------------------------------------------------------------------
 
 local function inside(r, x, y)
     return r and x >= r[1] and x <= r[3] and y >= r[2] and y <= r[4]
@@ -52,7 +37,6 @@ local function layout()
         play = { m, cy - b / 2, m + b, cy + b / 2 },
         mute = { m + b + 4 * s, cy - b / 2, m + 2 * b + 4 * s, cy + b / 2 },
     }
-    -- a short slider right after the mute button (a full-width line reads as a timeline)
     local sx0 = L.mute[3] + 10 * s
     local sx1 = math.min(sx0 + 80 * s, W - 16 * s)
     if sx1 - sx0 >= 40 * s then
@@ -61,14 +45,10 @@ local function layout()
     L.cy = cy
 end
 
--- drawing -------------------------------------------------------------------
-
--- An event that fills `path` (ASS drawing commands in OSD pixels).
 local function fill(path, color, alpha)
     return string.format("{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H%s&\\1a&H%s&\\p1}%s{\\p0}", color, alpha or "00", path)
 end
 
--- An event that strokes `path` with a line `width` pixels wide.
 local function stroke(path, color, width)
     return string.format("{\\an7\\pos(0,0)\\bord%.1f\\shad0\\3c&H%s&\\1a&HFF&\\p1}%s{\\p0}", width / 2, color, path)
 end
@@ -88,7 +68,6 @@ local function circle(cx, cy, r)
         cx - k, cy + r, cx - r, cy + k, cx - r, cy)
 end
 
--- Maps a path drawn on a 24x24 grid into the box `r`, inset to 70%.
 local function icon(path, r)
     local size = (r[3] - r[1]) * 0.7
     local x0 = r[1] + (r[3] - r[1] - size) / 2
@@ -109,8 +88,6 @@ local function icon(path, r)
 end
 
 local ICONS = {
-    -- "back to tab" (as in Chrome and YouTube): a window frame with an arrow
-    -- pointing into its top-left corner
     back_frame = "m 3 5 l 21 5 l 21 19 l 3 19",
     back_head = "m 6.5 8 l 12.5 8 l 6.5 14",
     back_shaft = "m 10.5 10 l 16.5 16 l 15 17.5 l 9 11.5",
@@ -142,13 +119,11 @@ local function render()
     local function add(s) a[#a + 1] = s end
     local function col(r) return inside(r, mx, my) and AMBER or WHITE end
 
-    -- back to the app
     add(button_bg(L.back, inside(L.back, mx, my)))
     add(stroke(icon(ICONS.back_frame, L.back), col(L.back), (L.back[3] - L.back[1]) * 0.7 / 24 * 2))
     add(fill(icon(ICONS.back_head, L.back), col(L.back)))
     add(fill(icon(ICONS.back_shaft, L.back), col(L.back)))
 
-    -- bottom bar
     add(fill(rect(L.bar[1], L.bar[2], L.bar[3], L.bar[4]), BLACK, "70"))
     if paused then
         add(fill(icon(ICONS.play, L.play), col(L.play)))
@@ -180,8 +155,6 @@ local function render()
     ov:update()
 end
 
--- showing and hiding ---------------------------------------------------------
-
 local function over_controls()
     return L and (inside(L.back, mouse.x, mouse.y) or inside(L.bar, mouse.x, mouse.y))
 end
@@ -203,8 +176,6 @@ local function show()
     render()
     schedule_hide()
 end
-
--- actions -------------------------------------------------------------------
 
 local function set_volume(v)
     v = math.max(0, math.min(100, math.floor(v + 0.5)))
@@ -237,7 +208,6 @@ local function on_bar_up()
         show()
         return
     end
-    -- a click can arrive as one "press" with no separate button-down
     if on_slider() then
         volume_from_x(mouse.x)
     elseif inside(L.play, mouse.x, mouse.y) then
@@ -250,7 +220,6 @@ end
 
 local function noop() end
 
--- input sections: each has a mouse area, which also stops window dragging there
 local SECTIONS = {
     back = {
         { "mbtn_left", function() mp.commandv("script-message", EXIT_MESSAGE) end, noop },
@@ -308,8 +277,6 @@ local function set_active(on)
     end
     update_areas()
 end
-
--- events ----------------------------------------------------------------------
 
 mp.register_script_message("altertv-pip-mode", function(mode)
     set_active(mode == "on")

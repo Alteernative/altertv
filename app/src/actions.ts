@@ -353,7 +353,6 @@ export function toggleMute() {
   announceAudio();
 }
 
-/** Volume and mute can change in picture in picture (mpv's own controls): read them back. */
 async function syncAudioFromPlayer() {
   const [v, m] = await Promise.all([api.get("volume"), api.get("mute")]).catch(() => [null, null]);
   const volume = v != null && Number.isFinite(Number(v)) ? Math.max(0, Math.min(100, Math.round(Number(v)))) : get().volume;

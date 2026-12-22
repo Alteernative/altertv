@@ -1,11 +1,3 @@
-//! Masks logins before text reaches a log or the screen.
-//!
-//! Provider URLs carry the account in three places: Xtream query strings
-//! (`username=…&password=…`), Xtream stream paths (`/live/USER/PASS/123.ts`), and
-//! `user:pass@host`. M3U links often carry a token parameter instead. mpv prints the
-//! full URL it opens, and download errors can quote it, so everything printed goes
-//! through `redact` first.
-
 const MASK: &str = "***";
 const SECRET_PARAMS: [&str; 7] = ["username", "password", "user", "pass", "token", "auth", "key"];
 const XTREAM_PATHS: [&str; 5] = ["live", "movie", "series", "timeshift", "hls"];
@@ -16,7 +8,6 @@ pub fn redact(s: &str) -> String {
     mask_paths(&s)
 }
 
-/// `scheme://user:pass@host` → `scheme://***@host`.
 fn mask_userinfo(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -33,7 +24,6 @@ fn mask_userinfo(s: &str) -> String {
     out
 }
 
-/// `?username=a&password=b` → `?username=***&password=***` (also `token`, `auth`, …).
 fn mask_params(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
@@ -58,7 +48,6 @@ fn mask_params(s: &str) -> String {
     out
 }
 
-/// `/live/USER/PASS/123.ts` → `/live/***/***/123.ts` (also movie, series, timeshift).
 fn mask_paths(s: &str) -> String {
     let mut out = s.to_string();
     for p in XTREAM_PATHS {
@@ -67,7 +56,6 @@ fn mask_paths(s: &str) -> String {
         while let Some(rel) = out[from..].find(&needle) {
             let start = from + rel + needle.len();
             let segs: Vec<&str> = out[start..].splitn(3, '/').collect();
-            // Needs USER/PASS/rest, where neither segment is empty or a mask already.
             if segs.len() == 3 && !segs[0].is_empty() && !segs[1].is_empty() && segs[0] != MASK && !segs[0].contains(char::is_whitespace) && !segs[1].contains(char::is_whitespace) {
                 let end = start + segs[0].len() + 1 + segs[1].len();
                 out.replace_range(start..end, &format!("{MASK}/{MASK}"));

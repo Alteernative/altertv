@@ -110,8 +110,8 @@ impl Mpv {
             let lib = Library::new(dll).map_err(|e| format!("load {}: {e}", dll.display()))?;
             macro_rules! sym {
                 ($n:literal) => {{
-                    let s: Symbol<*const c_void> = lib.get($n).map_err(|e| format!("{}: {e}", stringify!($n)))?;
-                    std::mem::transmute(*s)
+                    let s: Symbol<_> = lib.get($n).map_err(|e| format!("{}: {e}", stringify!($n)))?;
+                    *s
                 }};
             }
             let create: unsafe extern "C" fn() -> Handle = sym!(b"mpv_create\0");
@@ -200,7 +200,6 @@ impl Mpv {
                 EV_SHUTDOWN => Event::Shutdown,
                 EV_LOG_MESSAGE if !ev.data.is_null() => {
                     let m = &*(ev.data as *const RawLogMessage);
-                    // mpv prints the URLs it opens; mask the login in them.
                     Event::Log(crate::redact::redact(&format!(
                         "[{}] {}",
                         CStr::from_ptr(m.prefix).to_string_lossy(),

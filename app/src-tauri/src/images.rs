@@ -1,14 +1,3 @@
-//! Channel logos and posters, fetched by the app instead of the web view.
-//!
-//! Providers serve most images over plain `http://`. The interface is a secure
-//! page, so macOS's web view will not load them directly. The interface asks
-//! for `img://localhost/<url>` (`http://img.localhost/<url>` on Windows)
-//! instead, which lands here: the image is downloaded once, kept in the app's
-//! cache folder, and served from there afterwards.
-//!
-//! Only http(s) URLs are fetched, at most a few at a time, and only responses
-//! that are images (by content type) are passed on or cached.
-
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
@@ -25,7 +14,6 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_PARALLEL: usize = 6;
 const KEEP_FOR: Duration = Duration::from_secs(30 * 24 * 3600);
 
-/// URLs that failed this session, so a broken logo isn't fetched again on every scroll.
 static FAILED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static SLOTS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
@@ -62,7 +50,6 @@ pub fn serve(app: &AppHandle, uri: &Uri, user_agent: &str) -> Response<Vec<u8>> 
     }
 }
 
-/// Deletes cached images not used for a while. Run once at startup.
 pub fn prune(app: &AppHandle) {
     let Some(dir) = cache_dir(app) else { return };
     let Ok(entries) = std::fs::read_dir(&dir) else { return };
@@ -102,7 +89,6 @@ fn fetch(url: &str, user_agent: &str) -> Result<(String, Vec<u8>), String> {
     Ok((mime, bytes))
 }
 
-/// A cached file is the content type, a newline, then the image bytes.
 fn store(file: &Path, mime: &str, bytes: &[u8]) {
     let mut data = Vec::with_capacity(mime.len() + 1 + bytes.len());
     data.extend_from_slice(mime.as_bytes());
@@ -121,7 +107,6 @@ fn from_cache(file: &Path) -> Option<Response<Vec<u8>>> {
     if !mime.starts_with("image/") {
         return None;
     }
-    // Touch it, so pruning keeps images that are still in use.
     if let Ok(f) = std::fs::File::options().append(true).open(file) {
         let _ = f.set_modified(SystemTime::now());
     }
@@ -172,7 +157,6 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Limits how many images download at once.
 struct Slot;
 
 impl Slot {

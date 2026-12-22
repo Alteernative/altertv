@@ -51,9 +51,9 @@ pub struct RecState {
     pub paused: bool,
 }
 
-pub fn file_part(base: &PathBuf, n: i64) -> PathBuf {
+pub fn file_part(base: &Path, n: i64) -> PathBuf {
     if n <= 1 {
-        return base.clone();
+        return base.to_path_buf();
     }
     let s = base.to_string_lossy().to_string();
     let stem = s.strip_suffix(".ts").unwrap_or(&s);
@@ -191,7 +191,7 @@ pub fn dir(c: &Connection) -> rusqlite::Result<Option<PathBuf>> {
     Ok(v.filter(|s| !s.trim().is_empty()).map(PathBuf::from))
 }
 
-fn file_for(dir: &PathBuf, channel: &str, title: &str, start: i64) -> PathBuf {
+fn file_for(dir: &Path, channel: &str, title: &str, start: i64) -> PathBuf {
     let stamp = chrono::Local
         .timestamp_opt(start, 0)
         .single()
@@ -378,7 +378,7 @@ pub fn release_for_playback(app: &AppHandle, s: &AppState) {
 }
 
 pub fn cancel(app: &AppHandle, s: &AppState, id: i64) -> Res<()> {
-    let active = s.active_rec.lock().map_err(|_| "lock")?.map_or(false, |a| a == id);
+    let active = s.active_rec.lock().map_err(|_| "lock")?.is_some_and(|a| a == id);
     if active {
         release_active(app, s, "done", Some("stopped by you"));
         if let Ok(p) = s.player() {
@@ -431,7 +431,7 @@ fn stream_id(s: &AppState, channel_id: i64) -> Result<i64, String> {
     sid.ok_or_else(|| "channel has no stream id".to_string())
 }
 
-fn start_live(app: &AppHandle, s: &AppState, c_dir: &PathBuf, r: &Rec) -> Result<(), String> {
+fn start_live(app: &AppHandle, s: &AppState, c_dir: &Path, r: &Rec) -> Result<(), String> {
     let sid = stream_id(s, r.channel_id)?;
     let src = source_addr(s, r.source_id)?;
     let url = s.playable(urls::xtream_live(&src.addr, sid, "ts"))?;
@@ -444,7 +444,7 @@ fn start_live(app: &AppHandle, s: &AppState, c_dir: &PathBuf, r: &Rec) -> Result
     mark_started(app, s, r, &path)
 }
 
-fn start_catchup(app: &AppHandle, s: &AppState, c_dir: &PathBuf, r: &Rec) -> Result<(), String> {
+fn start_catchup(app: &AppHandle, s: &AppState, c_dir: &Path, r: &Rec) -> Result<(), String> {
     let sid = stream_id(s, r.channel_id)?;
     let src = source_addr(s, r.source_id)?;
     let url = s.playable(urls::xtream_catchup(&src.addr, sid, r.start, r.stop))?;
@@ -457,7 +457,7 @@ fn start_catchup(app: &AppHandle, s: &AppState, c_dir: &PathBuf, r: &Rec) -> Res
     mark_started(app, s, r, &path)
 }
 
-fn mark_started(app: &AppHandle, s: &AppState, r: &Rec, path: &PathBuf) -> Result<(), String> {
+fn mark_started(app: &AppHandle, s: &AppState, r: &Rec, path: &Path) -> Result<(), String> {
     {
         let c = s.db.conn.lock().map_err(|_| "lock")?;
         set_status(&c, r.id, "recording", None, Some(&path.to_string_lossy())).map_err(|e| e.to_string())?;

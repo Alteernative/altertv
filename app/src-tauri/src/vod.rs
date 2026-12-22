@@ -4,8 +4,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
 
-/// A category list counts as fresh for a little over a day: the daily catalogue download
-/// (vod_sync.rs) refreshes every category, so opening one rarely needs its own request.
 pub const ITEMS_TTL: i64 = 26 * 3600;
 pub const INFO_TTL: i64 = 24 * 3600;
 pub const WATCHED_AT: f64 = 0.9;
@@ -218,7 +216,6 @@ pub struct Category {
     pub fetched: Option<i64>,
 }
 
-/// Only the fields the app uses; serde skips the rest of each (large) entry.
 #[derive(serde::Deserialize)]
 struct RawItem {
     stream_id: Option<Value>,
@@ -235,8 +232,6 @@ struct RawItem {
     plot: Option<Value>,
 }
 
-/// The whole movie or series catalogue in one request, as (category id, item) pairs in
-/// provider order.
 pub fn fetch_all(fetch: &dyn Fetch, src: &SourceAddr, kind: Kind) -> Result<Vec<(i64, NewItem)>, String> {
     let what = match kind {
         Kind::Movie => Resource::VodStreamsAll,
@@ -269,8 +264,6 @@ pub fn fetch_all(fetch: &dyn Fetch, src: &SourceAddr, kind: Kind) -> Result<Vec<
         .collect())
 }
 
-/// Replaces a source's whole movie or series catalogue, and marks every category as
-/// just downloaded (with its new item count).
 pub fn write_all(c: &mut Connection, source_id: i64, kind: Kind, items: &[(i64, NewItem)]) -> rusqlite::Result<usize> {
     let tx = c.transaction()?;
     tx.execute("DELETE FROM vod WHERE source_id=? AND kind=?", params![source_id, kind.as_str()])?;
@@ -389,7 +382,7 @@ pub fn search(c: &Connection, q: &str, limit: i64) -> rusqlite::Result<Vec<Item>
     if n.chars().count() < 2 {
         return Ok(vec![]);
     }
-    let like = format!("%{}%", n.replace('%', "").replace('_', ""));
+    let like = format!("%{}%", n.replace(['%', '_'], ""));
     let mut st = c.prepare(&format!(
         "SELECT {ITEM_COLS} FROM vod v WHERE v.nn LIKE ? GROUP BY v.source_id, v.kind, v.ext_id
          ORDER BY (v.nn = ?) DESC, (v.nn LIKE ?) DESC, v.added DESC LIMIT ?"

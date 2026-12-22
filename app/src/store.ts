@@ -35,7 +35,6 @@ export interface VodState {
   shown: number;
   sort: string;
   loading: boolean;
-  /** A saved list is on screen while a fresh one downloads. */
   updating: boolean;
   error: string | null;
   offline: boolean;

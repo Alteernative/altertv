@@ -2,10 +2,6 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 
 let clockOffset = 0;
 
-/**
- * Logos and posters go through the app (src-tauri/src/images.rs): providers mostly
- * serve them over plain http, which the web view will not load in the app's page.
- */
 export const imgSrc = (url: string | null | undefined): string | undefined =>
   url && /^https?:\/\//i.test(url) ? convertFileSrc(url, "img") : undefined;
 
