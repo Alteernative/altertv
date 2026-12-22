@@ -248,6 +248,18 @@ struct Warning {
     seconds: i64,
 }
 
+fn explain_later(app: &AppHandle, id: i64, source_id: i64) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let s = app.state::<AppState>();
+        let Some(e) = crate::account::explain_failure(&s, source_id) else { return };
+        let msg = format!("stopped early: {e}");
+        if s.db.with(|c| c.execute("UPDATE recordings SET error=? WHERE id=?", rusqlite::params![msg, id])).is_ok() {
+            let _ = app.emit("recording-changed", id);
+        }
+    });
+}
+
 fn release_active(app: &AppHandle, s: &AppState, status: &str, error: Option<&str>) {
     let id = {
         let mut a = match s.active_rec.lock() {
@@ -501,15 +513,12 @@ fn tick(app: &AppHandle, warned: &mut HashSet<i64>) {
                 }
             } else if s.player().map(|p| !p.is_open()).unwrap_or(true) {
                 let finished = t >= r.stop - 30;
-                let why = if finished {
-                    None
+                if finished {
+                    release_active(app, &s, "done", None);
                 } else {
-                    Some(match crate::account::explain_failure(&s, r.source_id) {
-                        Some(e) => format!("stopped early: {e}"),
-                        None => "stopped early (connection lost or changed)".into(),
-                    })
-                };
-                release_active(app, &s, "done", why.as_deref());
+                    release_active(app, &s, "done", Some("stopped early (connection lost or changed)"));
+                    explain_later(app, id, r.source_id);
+                }
             }
         }
         return;

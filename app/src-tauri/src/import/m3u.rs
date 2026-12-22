@@ -72,12 +72,19 @@ fn split_extinf(rest: &str) -> (&str, &str) {
 
 pub struct Header {
     pub epg_url: Option<String>,
+    pub unsupported: u64,
+}
+
+fn stream_address(line: &str) -> Option<String> {
+    let u = line.split_once('|').map_or(line, |x| x.0).trim();
+    let u = if u.contains(' ') { u.replace(' ', "%20") } else { u.to_string() };
+    crate::guard::web_url(&u).ok().map(|_| u)
 }
 
 pub fn parse<R: Read>(src: R, mut on_entry: impl FnMut(Entry) -> Result<(), String>) -> Result<(Header, u64), String> {
     let mut rd = BufReader::with_capacity(1 << 20, src);
     let mut line = String::new();
-    let mut header = Header { epg_url: None };
+    let mut header = Header { epg_url: None, unsupported: 0 };
     let mut pending: Option<Entry> = None;
     let mut extgrp: Option<String> = None;
     let mut count = 0u64;
@@ -104,10 +111,11 @@ pub fn parse<R: Read>(src: R, mut on_entry: impl FnMut(Entry) -> Result<(), Stri
         } else if l.starts_with('#') {
             continue;
         } else if let Some(mut e) = pending.take() {
-            if crate::guard::web_url(l).is_err() {
+            let Some(url) = stream_address(l) else {
+                header.unsupported += 1;
                 continue;
-            }
-            e.url = l.to_string();
+            };
+            e.url = url;
             if let Some(g) = extgrp.take() {
                 e.attrs.entry("group-title".into()).or_insert(g);
             }
@@ -144,12 +152,35 @@ mod tests {
     fn skips_entries_that_are_not_web_addresses() {
         let src = "#EXTM3U\n#EXTINF:-1,Local\nfile:///C:/Windows/win.ini\n#EXTINF:-1,Share\n\\\\attacker\\share\\x.ts\n#EXTINF:-1,Filter\nav://lavfi:sine\n#EXTINF:-1,Good\nhttp://h/live/1.ts\n";
         let mut v = vec![];
-        let (_, n) = parse(src.as_bytes(), |e| {
+        let (h, n) = parse(src.as_bytes(), |e| {
             v.push(e);
             Ok(())
         })
         .unwrap();
         assert_eq!(n, 1);
+        assert_eq!(h.unsupported, 3);
         assert_eq!(v[0].name, "Good");
+    }
+
+    #[test]
+    fn keeps_addresses_with_spaces_or_options() {
+        let src = "#EXTM3U
+#EXTINF:-1,Spaced
+http://h/series/u/p/Show Name S01.mkv
+#EXTINF:-1,Opts
+http://h/live/2.ts|User-Agent=Foo
+#EXTINF:-1,Rtmp
+rtmp://h/live/3
+";
+        let mut v = vec![];
+        let (h, n) = parse(src.as_bytes(), |e| {
+            v.push(e);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(h.unsupported, 1);
+        assert_eq!(v[0].url, "http://h/series/u/p/Show%20Name%20S01.mkv");
+        assert_eq!(v[1].url, "http://h/live/2.ts");
     }
 }

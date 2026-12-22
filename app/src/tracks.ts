@@ -56,6 +56,7 @@ export async function remember(prop: "aid" | "sid", t: Track | null) {
   if (!current || !get().player?.vod) return;
   const which = prop === "aid" ? "audio" : "sub";
   if (which === "audio" && !t?.lang) return;
+  if (t && !t.lang) return;
   const lang = t?.lang ?? null;
   const hint = t && which === "sub" ? trackHint(t) : null;
   const pref = current.pref ?? { audio: null, sub: null, subHint: null };

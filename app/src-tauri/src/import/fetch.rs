@@ -148,15 +148,18 @@ impl HttpFetch {
 
 impl Fetch for HttpFetch {
     fn open(&self, src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, String> {
-        self.pace(self.gap_for(what));
+        let quick = matches!(what, Resource::Account);
+        if !quick {
+            self.pace(self.gap_for(what));
+        }
         let url = Self::url_for(src, what);
         let trusted = crate::net::trusted_hosts(&[&src.url]);
         let opts = crate::net::Opts {
             user_agent: &self.user_agent,
             trusted: &trusted,
-            connect: Duration::from_secs(15),
-            response: Duration::from_secs(120),
-            body: Duration::from_secs(30 * 60),
+            connect: Duration::from_secs(if quick { 5 } else { 15 }),
+            response: Duration::from_secs(if quick { 8 } else { 120 }),
+            body: Duration::from_secs(if quick { 8 } else { 30 * 60 }),
         };
         let resp = crate::net::get(&url, &opts).map_err(|e| crate::redact::redact(&format!("{what:?}: {e}")))?;
         Ok(Box::new(resp.into_body().into_with_config().limit(max_bytes(what)).reader()))

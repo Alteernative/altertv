@@ -130,7 +130,7 @@ export interface ImportDone {
   sourceId: number;
   ok: boolean;
   error?: string;
-  summary?: { groups: number; channels: number; programmes: number; titles: number; seconds: number };
+  summary?: { groups: number; channels: number; programmes: number; unsupported?: number; titles: number; seconds: number };
 }
 
 export interface Track {
@@ -150,6 +150,7 @@ export interface Connections {
   active: number;
   max: number;
   thisDevice: boolean;
+  recentOwn: boolean;
 }
 
 export interface TrackKey {

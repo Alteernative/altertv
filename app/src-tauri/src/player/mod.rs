@@ -49,6 +49,7 @@ pub struct Player {
     live_url: Mutex<Option<String>>,
     retry: Mutex<Retry>,
     log_tail: Mutex<Option<String>>,
+    own_closed: Mutex<Option<Instant>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -146,6 +147,7 @@ impl Player {
             live_url: Mutex::new(None),
             retry: Mutex::new(Retry::default()),
             log_tail: Mutex::new(None),
+            own_closed: Mutex::new(None),
         });
         p.spawn_event_thread(app.clone());
         p.spawn_stats_thread(app.clone());
@@ -185,8 +187,13 @@ impl Player {
                     me.set_open(false);
                     let detail = me.log_tail.lock().ok().and_then(|mut t| t.take());
                     if let Ok(mut r) = me.retry.lock() {
-                        if r.connected_at.take().is_some_and(|t| t.elapsed() >= Duration::from_secs(STABLE_SECS)) {
-                            r.attempts = 0;
+                        if let Some(t) = r.connected_at.take() {
+                            if let Ok(mut c) = me.own_closed.lock() {
+                                *c = Some(Instant::now());
+                            }
+                            if t.elapsed() >= Duration::from_secs(STABLE_SECS) {
+                                r.attempts = 0;
+                            }
                         }
                     }
                     if me.should_reconnect(*reason) {
@@ -244,6 +251,10 @@ impl Player {
         }
     }
 
+    pub fn connected_stream_closed_within(&self, d: Duration) -> bool {
+        self.own_closed.lock().ok().and_then(|g| *g).is_some_and(|t| t.elapsed() < d)
+    }
+
     pub fn is_open(&self) -> bool {
         self.conn.open.lock().map(|g| *g).unwrap_or(false)
     }
@@ -299,13 +310,25 @@ impl Player {
     }
 
     pub fn load(&self, url: &str, start: Option<f64>) -> Result<(), String> {
+        crate::guard::stream_url(url)?;
+        self.load_any(url, start)
+    }
+
+    pub fn load_local(&self, path: &std::path::Path) -> Result<(), String> {
+        if !path.is_absolute() || !path.is_file() {
+            return Err("the file is no longer on disk".into());
+        }
+        self.load_any(&path.to_string_lossy(), None)
+    }
+
+    fn load_any(&self, target: &str, start: Option<f64>) -> Result<(), String> {
         self.gen.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut u) = self.live_url.lock() {
             *u = None;
         }
         self.reset_retry();
         let gen = self.gen.load(Ordering::SeqCst);
-        self.open_if_current_with(url, start, gen)?;
+        self.open_unchecked(target, start, gen)?;
         self.unpause();
         Ok(())
     }
@@ -338,6 +361,10 @@ impl Player {
 
     fn open_if_current_with(&self, url: &str, start: Option<f64>, gen: u64) -> Result<(), String> {
         crate::guard::stream_url(url)?;
+        self.open_unchecked(url, start, gen)
+    }
+
+    fn open_unchecked(&self, url: &str, start: Option<f64>, gen: u64) -> Result<(), String> {
         let _guard = self.load_lock.lock().map_err(|_| "lock")?;
         if self.gen.load(Ordering::SeqCst) != gen {
             return Ok(());
