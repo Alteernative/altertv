@@ -24,6 +24,8 @@ The **Build** workflow runs on its own for every pull request into `main` and ev
 
 ## 3. Download the artifact
 
+Released versions are on the [Releases page](https://github.com/Alteernative/altertv/releases) (`AlterTV-<version>-macos-arm64.dmg`); no sign-in needed. For a build of a newer change:
+
 1. Go to https://github.com/Alteernative/altertv/actions and sign in to GitHub (downloading artifacts needs a GitHub account, even on a public repository).
 2. Click **Build** in the left list.
 3. Open the newest successful run for the branch you want (`main` for the current version).
