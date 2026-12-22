@@ -241,6 +241,7 @@ export async function playRecording(r: RecordingItem) {
 }
 
 export function setView(view: View) {
+  if (get().reorder) set({ reorder: false });
   if (view === "movies" || view === "series") {
     openVodView(view === "movies" ? "movie" : "series");
     return;

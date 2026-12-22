@@ -22,7 +22,8 @@ movies and series, in one fast, keyboard-friendly app.
 - Favourites, recently watched, and reminders for upcoming shows.
 - Custom groups: rename, reorder or hide groups, or a whole country at once. Drag groups into order in
   the guide's group list or in Settings.
-- Custom channel order: drag channels into the order you want inside a group, or use the right-click menu.
+- Custom channel order: press Reorder above the group list, then drag channels into the order you want
+  inside a group, or use the right-click menu.
   The order survives playlist refreshes.
 - Zapping with the arrow keys or by typing a channel number, and an in-player
   channel list.

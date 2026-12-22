@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [Unreleased]
 
 ### Added
+- Reorder button in the guide's group list: while it is on, drag groups in the list and channels in the guide
+  into your own order (Done or Esc turns it off, so nothing moves by accident).
 - Channel order: drag a channel up or down in the guide to move it within its group, or use Move to top,
   Move up, Move down and Move to bottom in its right-click menu. The order is kept when the playlist is
   refreshed, new channels from the provider go at the end, and Reset channel order brings back the

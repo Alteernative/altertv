@@ -29,6 +29,7 @@ export function EpgGrid() {
   const now = useStore(s => s.now);
   const density = useStore(s => s.density);
   const playing = useStore(s => s.playing);
+  const reorder = useStore(s => s.reorder);
   useStore(s => s.epgVersion);
   useStore(s => s.reminders);
   useStore(s => s.range);
@@ -99,7 +100,7 @@ export function EpgGrid() {
 
   const grab = (e: ReactPointerEvent, from: number) => {
     const el = ref.current;
-    if (group.kind !== "group" || !el) return;
+    if (group.kind !== "group" || !reorder || !el) return;
     startRowDrag(e, {
       el,
       from,
@@ -121,10 +122,12 @@ export function EpgGrid() {
           : "This group is empty.";
 
   return (
-    <div className="epg" ref={ref} tabIndex={-1} onScroll={onScroll}>
+    <div className={cx("epg", reorder && group.kind === "group" && "reorder")} ref={ref} tabIndex={-1} onScroll={onScroll}>
       <div className="epg-inner" style={{ width: `calc(var(--chan) + ${width}px)`, height: HEAD + channels.length * dims.rowH }}>
         <div className="tl">
-          <div className="corner">{fmtDay(Math.max(W0, t0 + TIME_MARGIN))}</div>
+          <div className={cx("corner", reorder && "hint")}>
+            {reorder ? (group.kind === "group" ? "Drag channels to reorder" : "This list can't be reordered") : fmtDay(Math.max(W0, t0 + TIME_MARGIN))}
+          </div>
           {slots.map(s => (
             <div key={s} className="slot" style={{ left: `calc(var(--chan) + ${X(s)}px)`, width: 30 * PPM }}>
               {fmt(s)}

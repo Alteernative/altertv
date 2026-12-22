@@ -203,6 +203,7 @@ function GroupsList() {
   const zone = useStore(s => s.zone);
   const gfocus = useStore(s => s.gfocus);
   const renaming = useStore(s => s.renaming);
+  const reorder = useStore(s => s.reorder);
   const ref = useRef<HTMLElement>(null);
   const [drag, setDrag] = useState<{ from: number; to: number; top: number; rowH: number } | null>(null);
   useEffect(() => {
@@ -219,7 +220,7 @@ function GroupsList() {
   const grab = (e: ReactPointerEvent, from: number) => {
     const el = ref.current;
     const rows = el?.querySelectorAll<HTMLElement>(".grp[data-gi]");
-    if (!el || !rows?.length || renaming !== null) return;
+    if (!reorder || !el || !rows?.length || renaming !== null) return;
     const base = el.getBoundingClientRect().top - el.scrollTop;
     const r0 = rows[0].getBoundingClientRect();
     const top = r0.top - base;
@@ -280,13 +281,26 @@ function GroupsList() {
     </button>
   );
   return (
-    <aside className="groups" aria-label="Groups" ref={ref}>
+    <aside className={cx("groups", reorder && "reorder")} aria-label="Groups" ref={ref}>
       <h3><Icon id="folder" sm /> Library</h3>
       {lib.map((l, i) => button(items[i], i, <Icon id={l.ic} sm />, l.dn, l.count))}
-      <h3><Icon id="layers" sm /> Groups</h3>
+      <h3>
+        <Icon id="layers" sm /> Groups
+        {groups.groups.length > 0 && (
+          <button
+            className={cx("reorder-btn", reorder && "on")}
+            aria-pressed={reorder}
+            title={reorder ? "Stop reordering (Esc)" : "Drag groups and channels into your own order"}
+            onClick={() => set({ reorder: !reorder })}
+          >
+            <Icon id={reorder ? "check" : "grip"} sm /> {reorder ? "Done" : "Reorder"}
+          </button>
+        )}
+      </h3>
+      {reorder && <div className="reorder-hint">Drag groups here, and channels in the guide, into your own order.</div>}
       {groups.groups.length === 0 && <div style={{ padding: "8px 12px", color: "var(--tx3)" }}>No playlist yet. Add one in Settings.</div>}
       {groups.groups.length > 0 && shown.length === 0 && <div style={{ padding: "8px 12px", color: "var(--tx3)" }}>All groups are hidden. Show them again in Settings › Groups.</div>}
-      {shown.map((g, j) => button(items[j + 3], j + 3, <span className="flag">{g.cc || "··"}</span>, g.dn, g.count, g, j))}
+      {shown.map((g, j) => button(items[j + 3], j + 3, <>{reorder && <Icon id="grip" sm className="grip" />}<span className="flag">{g.cc || "··"}</span></>, g.dn, g.count, g, j))}
       {drag && <div className="grp-drop" style={{ top: drag.top + drag.to * drag.rowH - 3 }} />}
     </aside>
   );

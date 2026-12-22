@@ -110,6 +110,7 @@ export interface State {
   muted: boolean;
   volFlash: number;
   renaming: number | null;
+  reorder: boolean;
 }
 
 let state: State = {
@@ -154,6 +155,7 @@ let state: State = {
   muted: false,
   volFlash: 0,
   renaming: null,
+  reorder: false,
 };
 
 applyLook(state.theme, state.density);
