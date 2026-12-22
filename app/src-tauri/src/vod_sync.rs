@@ -1,17 +1,3 @@
-//! Daily download of the full movie and series catalogue of each Xtream source.
-//!
-//! With the whole catalogue saved, every category opens without a request and search
-//! finds any title, not only those from categories already opened.
-//!
-//! Kept light on the provider: one request for all movies and one for all series
-//! (compressed, about 15 MB together on a large provider), at most once a day per
-//! source, a minute apart, never while that playlist is refreshing, and after a failure
-//! no new attempt for six hours. An empty answer never replaces saved lists.
-//!
-//! "Refresh all" in Settings downloads the catalogue too (import::refresh). Only one
-//! refresh of a playlist runs at a time: the daily download claims the same
-//! `importing` slot as the Settings buttons, which are refused while it runs.
-
 use std::time::Duration;
 
 use rusqlite::{params, Connection};
@@ -58,11 +44,9 @@ fn run_due(app: &AppHandle) {
             if !first {
                 std::thread::sleep(BETWEEN);
             }
-            // Claim the playlist's refresh slot; skip if a Settings refresh holds it.
             if !s.importing.lock().map(|mut g| g.insert(id)).unwrap_or(false) {
                 continue;
             }
-            // "Refresh all" may have downloaded it while this thread waited.
             if now() - last(&ok_key) < EVERY {
                 if let Ok(mut g) = s.importing.lock() {
                     g.remove(&id);
@@ -92,8 +76,6 @@ pub fn label(kind: vod::Kind) -> String {
     }
 }
 
-/// Downloads and saves one catalogue, then records when it succeeded. Shared with
-/// "Refresh all".
 pub fn download(c: &mut Connection, fetch: &dyn Fetch, src: &SourceRow, kind: vod::Kind) -> Result<usize, String> {
     let items = vod::fetch_all(fetch, &src.addr, kind)?;
     if items.is_empty() {

@@ -59,8 +59,6 @@ pub(crate) struct AppState {
     importing: Mutex<HashSet<i64>>,
     http: OnceLock<Arc<HttpFetch>>,
     vod_fetch: Mutex<()>,
-    /// The movie or series category most recently asked for: a request still waiting
-    /// for its turn is dropped once the user has clicked another category.
     vod_want: Mutex<Option<(i64, &'static str, i64)>>,
     clock_offset: i64,
 }
@@ -162,7 +160,6 @@ struct SourceInfo {
     host: String,
     last_refresh: Option<i64>,
     last_epg: Option<i64>,
-    /// When both the movie and the series catalogue were last downloaded (the older one).
     last_vod: Option<i64>,
     info: Option<serde_json::Value>,
     groups: i64,
@@ -428,7 +425,7 @@ fn schedule_recording(s: State<AppState>, channel_id: i64, title: String, start:
 
 #[tauri::command(async)]
 fn list_recordings(s: State<AppState>) -> Res<Vec<recording::Rec>> {
-    s.db.with(|c| recording::list(c))
+    s.db.with(recording::list)
 }
 
 #[tauri::command(async)]
@@ -602,7 +599,6 @@ struct VodItems {
     fetched: Option<i64>,
     error: Option<String>,
     offline: bool,
-    /// The saved list is older than vod::ITEMS_TTL: the interface refreshes it in the background.
     stale: bool,
 }
 
@@ -620,8 +616,6 @@ fn split_offline(e: String) -> (String, bool) {
 #[tauri::command(async)]
 fn vod_items(s: State<AppState>, source_id: i64, kind: String, cat: i64, sort: String, refresh: bool) -> Res<VodItems> {
     let k = vod::Kind::parse(&kind)?;
-    // A saved list is returned straight away, even if old; only a missing list, or an
-    // explicit refresh, waits for the provider.
     let before = s.db.with(|c| vod::category_fetched(c, source_id, k, cat))?;
     let mut error = None;
     let mut offline = false;
@@ -632,8 +626,6 @@ fn vod_items(s: State<AppState>, source_id: i64, kind: String, cat: i64, sort: S
         }
         let _g = s.vod_fetch.lock().map_err(|_| "lock")?;
         let still_wanted = s.vod_want.lock().map(|w| *w == Some(me)).unwrap_or(true);
-        // Skip if the user moved on to another category, or if another request
-        // downloaded this one while this request waited for its turn.
         if still_wanted && s.db.with(|c| vod::category_fetched(c, source_id, k, cat))? == before {
             let src = source_addr(&s, source_id)?;
             match s.fetcher().and_then(|f| vod::fetch_items(f.as_ref(), &src.addr, k, cat)) {
@@ -801,7 +793,6 @@ fn window_fullscreen(window: &tauri::WebviewWindow, on: bool) -> tauri::Result<(
     #[cfg(target_os = "macos")]
     {
         window.set_simple_fullscreen(on)?;
-        // Keep the keyboard on the interface, so Escape works straight away.
         return window.set_focus();
     }
     #[cfg(not(target_os = "macos"))]
@@ -823,11 +814,6 @@ pub(crate) fn show_main(app: &AppHandle) {
     let _ = app.emit("app-shown", ());
 }
 
-/// Stops mpv on quit (closing any recording file cleanly).
-/// On macOS this is called on the main thread, and mpv's video thread needs the main
-/// thread to close its window: destroying mpv here directly deadlocks and the app
-/// freezes on quit. So mpv shuts down on another thread while this one keeps
-/// running the main run loop, for at most a few seconds.
 fn shutdown_player(p: Arc<Player>) {
     #[cfg(target_os = "macos")]
     {
@@ -982,8 +968,6 @@ pub fn run() {
             if std::env::var_os("VK_DRIVER_FILES").is_none() && std::env::var_os("VK_ICD_FILENAMES").is_none() {
                 std::env::set_var("VK_DRIVER_FILES", dll.with_file_name("MoltenVK_icd.json"));
             }
-            // Without this, mpv replaces the app's Dock icon with its own purple logo
-            // when its video window opens (video/out/mac/common.swift, setAppIcon).
             #[cfg(target_os = "macos")]
             std::env::set_var("MPVBUNDLE", "true");
             let read_ahead = state.db.setting("read_ahead_mib").and_then(|v| v.parse().ok()).unwrap_or(32);

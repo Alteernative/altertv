@@ -86,7 +86,6 @@ export async function selectCategory(sourceId: number, id: number, refresh = fal
   }
 }
 
-/** Downloads a fresh copy of an old saved list while the saved one stays on screen. */
 async function refreshInBackground(sourceId: number, kind: VodKind, id: number) {
   patchVod({ updating: true });
   const r = await api.vodItems(sourceId, kind, id, get().vod.sort, true).catch(() => null);
@@ -210,7 +209,6 @@ export async function beforeVodClose() {
   if (!P.ended && last.dur && last.pos > 5) await save(last.pos, last.dur);
 }
 
-/** After the daily catalogue download: refresh category counts and the list on screen, quietly. */
 export async function afterVodSync(kind: VodKind) {
   const v = get().vod;
   if (v.kind !== kind || !v.cats.length) return;

@@ -14,9 +14,7 @@ pub enum Resource {
     SeriesCategories,
     VodStreams(i64),
     SeriesList(i64),
-    /// Every movie in one request (the daily catalogue download, see vod_sync.rs).
     VodStreamsAll,
-    /// Every series in one request.
     SeriesListAll,
     VodInfo(i64),
     SeriesInfo(i64),
@@ -90,8 +88,6 @@ impl HttpFetch {
         HttpFetch { user_agent: user_agent.into(), min_gap: Duration::from_secs(4), last: Mutex::new(None) }
     }
 
-    /// Requests the user is waiting for (opening a movie or series category, or a title's
-    /// details) are spaced less than bulk imports.
     fn gap_for(&self, what: Resource) -> Duration {
         match what {
             Resource::VodStreams(_) | Resource::SeriesList(_) | Resource::VodInfo(_) | Resource::SeriesInfo(_) => ON_DEMAND_GAP,

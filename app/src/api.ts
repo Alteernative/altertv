@@ -84,7 +84,6 @@ export interface SourceInfo {
   host: string;
   lastRefresh: number | null;
   lastEpg: number | null;
-  /** When the full movie and series catalogue was last downloaded. */
   lastVod: number | null;
   info: Record<string, unknown> | null;
   groups: number;
@@ -180,7 +179,6 @@ export interface VodItems {
   fetched: number | null;
   error: string | null;
   offline: boolean;
-  /** The saved list is old; refresh it in the background. */
   stale: boolean;
 }
 
@@ -405,7 +403,6 @@ export const on = {
   importDone: (f: (p: ImportDone) => void): Promise<UnlistenFn> => listen<ImportDone>("import-done", e => f(e.payload)),
   playerEvent: (f: (name: string) => void): Promise<UnlistenFn> => listen<string>("player-event", e => f(e.payload)),
   pipChanged: (f: (on: boolean) => void): Promise<UnlistenFn> => listen<boolean>("pip-changed", e => f(e.payload)),
-  /** The full movie or series catalogue was downloaded (src-tauri/src/vod_sync.rs). */
   vodSynced: (f: (d: { sourceId: number; kind: VodKind; ok: boolean }) => void): Promise<UnlistenFn> =>
     listen<{ sourceId: number; kind: VodKind; ok: boolean }>("vod-synced", e => f(e.payload)),
   playerEnded: (f: (p: { reason: number; error: number; detail?: string | null }) => void): Promise<UnlistenFn> =>

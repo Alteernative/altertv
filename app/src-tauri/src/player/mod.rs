@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 const PIP_EXIT_MESSAGE: &str = "altertv-pip-exit";
-/// Tells mpv-scripts/pip-controls.lua to show or hide its controls.
 const PIP_MODE_MESSAGE: &str = "altertv-pip-mode";
 #[cfg(target_os = "macos")]
 const PIP_SCRIPT: &str = "pip-controls.lua";
@@ -76,7 +75,6 @@ impl Player {
         #[cfg(not(any(windows, target_os = "macos")))]
         let wid = (parent as usize).to_string();
         let read_ahead = format!("{}MiB", cfg.read_ahead_mib);
-        // Picture-in-picture controls, drawn by mpv in its own window (macOS only).
         #[cfg(target_os = "macos")]
         let pip_script = dll.with_file_name(PIP_SCRIPT).to_string_lossy().into_owned();
         #[allow(unused_mut)]
@@ -407,6 +405,7 @@ impl Player {
         let _ = self.mpv.command(&["script-message", PIP_MODE_MESSAGE, if on { "on" } else { "off" }]);
     }
 
+    #[cfg(target_os = "macos")]
     pub fn keep_video_below(&self) {
         window::keep_video_below(self.parent);
     }
