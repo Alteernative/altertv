@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { api, type Group, type NewSource, type SourceInfo } from "../api";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { api, type Connections, type Group, type NewSource, type SourceInfo } from "../api";
 import { checkForUpdate, chooseRecordingsFolder, hideGroups, installUpdate, moveGroupTo, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
 import { startRowDrag } from "../drag";
 import { set, useStore } from "../store";
@@ -21,6 +21,15 @@ function SourceCard({ s }: { s: SourceInfo }) {
   const progress = useStore(st => st.importing[s.id]);
   const busy = s.importing || !!progress;
   const [editing, setEditing] = useState(false);
+  const [cons, setCons] = useState<Connections | null | "error">(null);
+  const xtream = s.kind === "xtream";
+  const checkCons = useCallback(
+    (fresh: boolean) => {
+      if (xtream) api.accountConnections(s.id, fresh).then(setCons, () => setCons("error"));
+    },
+    [s.id, xtream],
+  );
+  useEffect(() => checkCons(false), [checkCons]);
   if (editing) return <AddSource kind={s.kind} editId={s.id} onDone={() => setEditing(false)} />;
   const refresh = (epg: boolean) =>
     api.refreshSource(s.id, epg).then(() => set(st => ({ sources: st.sources.map(x => (x.id === s.id ? { ...x, importing: true } : x)) })), e => toast(errText(e)));
@@ -57,6 +66,16 @@ function SourceCard({ s }: { s: SourceInfo }) {
         <div><b>{s.lastRefresh ? `${fmtDay(s.lastRefresh)} ${fmt(s.lastRefresh)}` : "never"}</b>Channels updated</div>
         <div><b>{s.lastEpg ? `${fmtDay(s.lastEpg)} ${fmt(s.lastEpg)}` : "never"}</b>Guide updated</div>
         {s.kind === "xtream" && <div><b>{s.lastVod ? `${fmtDay(s.lastVod)} ${fmt(s.lastVod)}` : "never"}</b>Movies &amp; series updated</div>}
+        {xtream && cons && cons !== "error" && (
+          <div
+            className={cx("cons", cons.max > 0 && cons.active >= cons.max && !cons.thisDevice && "full")}
+            title="According to your provider; it can take a minute to update. Click to check again."
+            onClick={() => checkCons(true)}
+          >
+            <b>{cons.active} / {cons.max}</b>
+            {cons.thisDevice ? "Connections in use (this device)" : cons.max > 0 && cons.active >= cons.max ? "Connections in use (another device)" : "Connections in use"}
+          </div>
+        )}
       </div>
       {busy && (
         <div style={{ gridColumn: "1 / -1" }}>

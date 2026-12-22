@@ -1,0 +1,102 @@
+use crate::import::fetch::Resource;
+use crate::{AppState, Res};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+const FRESH_FOR: Duration = Duration::from_secs(20);
+
+static CACHE: Mutex<Option<HashMap<i64, (Instant, Connections)>>> = Mutex::new(None);
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Connections {
+    pub active: i64,
+    pub max: i64,
+    pub this_device: bool,
+}
+
+impl Connections {
+    pub fn full_elsewhere(&self) -> bool {
+        self.max > 0 && self.active >= self.max && !self.this_device
+    }
+
+    pub fn describe(&self) -> String {
+        format!("{} of {} connections in use, according to your provider", self.active, self.max)
+    }
+}
+
+fn number(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+pub fn parse(account: &Value) -> Option<(i64, i64)> {
+    let u = account.get("user_info")?;
+    Some((number(u.get("active_cons"))?, number(u.get("max_connections"))?))
+}
+
+pub fn check(s: &AppState, source_id: i64, fresh: bool) -> Res<Option<Connections>> {
+    let src = crate::source_addr(s, source_id)?;
+    if src.kind != "xtream" {
+        return Ok(None);
+    }
+    let this_device = s.stream_source.lock().map(|g| *g == Some(source_id)).unwrap_or(false) && s.player().map(|p| p.is_open()).unwrap_or(false);
+    if !fresh {
+        if let Some((at, c)) = CACHE.lock().ok().and_then(|g| g.as_ref().and_then(|m| m.get(&source_id).cloned())) {
+            if at.elapsed() < FRESH_FOR {
+                return Ok(Some(Connections { this_device, ..c }));
+            }
+        }
+    }
+    let fetch = s.fetcher()?;
+    let reader = fetch.open(&src.addr, Resource::Account)?;
+    let mut account: Value = serde_json::from_reader(reader).map_err(|e| format!("account: {e}"))?;
+    let Some((active, max)) = parse(&account) else { return Ok(None) };
+    if let Some(u) = account.get_mut("user_info").and_then(Value::as_object_mut) {
+        u.remove("username");
+        u.remove("password");
+        let info = Value::Object(u.clone()).to_string();
+        let _ = s.db.with(|c| c.execute("UPDATE sources SET info=? WHERE id=?", rusqlite::params![info, source_id]));
+    }
+    let c = Connections { active, max, this_device };
+    if let Ok(mut g) = CACHE.lock() {
+        g.get_or_insert_with(HashMap::new).insert(source_id, (Instant::now(), c.clone()));
+    }
+    Ok(Some(c))
+}
+
+pub fn explain_failure(s: &AppState, source_id: i64) -> Option<String> {
+    let c = check(s, source_id, true).ok().flatten()?;
+    c.full_elsewhere().then(|| format!("your account is already in use on another device ({})", c.describe()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_counts_as_numbers_or_strings() {
+        assert_eq!(parse(&json!({"user_info": {"active_cons": "1", "max_connections": "1"}})), Some((1, 1)));
+        assert_eq!(parse(&json!({"user_info": {"active_cons": 0, "max_connections": 2}})), Some((0, 2)));
+        assert_eq!(parse(&json!({"user_info": {"active_cons": "x", "max_connections": "1"}})), None);
+        assert_eq!(parse(&json!({"user_info": {}})), None);
+        assert_eq!(parse(&json!([])), None);
+    }
+
+    #[test]
+    fn only_blames_other_devices() {
+        let full = Connections { active: 1, max: 1, this_device: false };
+        assert!(full.full_elsewhere());
+        assert!(!Connections { this_device: true, ..full.clone() }.full_elsewhere());
+        assert!(!Connections { active: 1, max: 2, this_device: false }.full_elsewhere());
+        assert!(!Connections { active: 0, max: 0, this_device: false }.full_elsewhere());
+        assert_eq!(full.describe(), "1 of 1 connections in use, according to your provider");
+    }
+}

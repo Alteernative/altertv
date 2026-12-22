@@ -603,6 +603,12 @@ export async function installUpdate() {
   }
 }
 
+async function explainFailure(sourceId: number) {
+  const why = await api.explainStreamFailure(sourceId).catch(() => null);
+  if (!why || get().playState !== "error") return;
+  set({ playError: why.charAt(0).toUpperCase() + why.slice(1) });
+}
+
 let started = false;
 export async function init() {
   if (started) return;
@@ -673,11 +679,15 @@ export async function init() {
     const s = get();
     if (s.player?.vod) {
       if (e.reason === END_EOF) onVodEnded();
-      else if (e.reason === END_ERROR) set({ playState: "error", playError: "This title could not be opened" });
+      else if (e.reason === END_ERROR) {
+        set({ playState: "error", playError: "This title could not be opened" });
+        explainFailure(s.player.vod.sourceId);
+      }
       return;
     }
     if (e.reason === END_ERROR && s.playState !== "idle") {
       set({ playState: "error", playError: "Stream could not be opened", playDetail: e.detail ?? null });
+      if (s.playing) explainFailure(s.playing.sourceId);
     } else if (e.reason === END_EOF && s.playing) {
       set({ playState: "error", playError: "Stream ended", playDetail: e.detail ?? null });
     }

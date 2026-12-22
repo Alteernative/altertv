@@ -447,6 +447,7 @@ fn start_live(app: &AppHandle, s: &AppState, c_dir: &Path, r: &Rec) -> Result<()
     crate::apply_audio_order(s);
     player.load_live(&url)?;
     set_playing(s, Some(Playing { source_id: r.source_id, channel_id: r.channel_id, catchup: false }));
+    crate::set_stream_source(s, r.source_id);
     player.set("stream-record", &path.to_string_lossy())?;
     mark_started(app, s, r, &path)
 }
@@ -460,6 +461,7 @@ fn start_catchup(app: &AppHandle, s: &AppState, c_dir: &Path, r: &Rec) -> Result
     crate::apply_audio_order(s);
     player.load(&url, None)?;
     set_playing(s, Some(Playing { source_id: r.source_id, channel_id: r.channel_id, catchup: true }));
+    crate::set_stream_source(s, r.source_id);
     player.set("stream-record", &path.to_string_lossy())?;
     mark_started(app, s, r, &path)
 }
@@ -499,7 +501,15 @@ fn tick(app: &AppHandle, warned: &mut HashSet<i64>) {
                 }
             } else if s.player().map(|p| !p.is_open()).unwrap_or(true) {
                 let finished = t >= r.stop - 30;
-                release_active(app, &s, "done", if finished { None } else { Some("stopped early (connection lost or changed)") });
+                let why = if finished {
+                    None
+                } else {
+                    Some(match crate::account::explain_failure(&s, r.source_id) {
+                        Some(e) => format!("stopped early: {e}"),
+                        None => "stopped early (connection lost or changed)".into(),
+                    })
+                };
+                release_active(app, &s, "done", why.as_deref());
             }
         }
         return;
