@@ -1,6 +1,7 @@
 import { api, type Episode, type MovieDetail, type PlayerStats, type SeriesDetail, type VodItem, type VodKind } from "./api";
 import { toast } from "./actions";
 import { get, set, type VodPlay, type VodState } from "./store";
+import * as tracks from "./tracks";
 import { errText } from "./util";
 
 export const PAGE = 120;
@@ -188,6 +189,7 @@ async function save(pos: number, dur: number) {
 export function onVodStats(st: PlayerStats) {
   const P = get().player;
   if (!P?.vod || P.ended) return;
+  tracks.apply(st);
   const pos = Number(st.props["time-pos"]);
   const dur = Number(st.props.duration);
   if (!Number.isFinite(pos) || !Number.isFinite(dur) || dur <= 0) return;
@@ -247,7 +249,8 @@ async function openVodPlayer(v: VodPlay, start?: number) {
   document.body.classList.add("player-open");
   await api.setFullscreen(true).catch(() => undefined);
   try {
-    await api.playVod(v.sourceId, v.kind, v.id, v.ext, start);
+    const key = await tracks.prepare(v);
+    await api.playVod(v.sourceId, v.kind, v.id, v.ext, start, key);
   } catch (e) {
     set({ playState: "error", playError: friendly(e) });
     toast(friendly(e));

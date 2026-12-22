@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { api, type PlayerStats, type Track } from "../api";
 import { closePlayer, openLive, patchPlayer, setVolume, toast, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
+import { remember as rememberTrack } from "../tracks";
 import { playNext } from "../vod";
 import { nextAfter, progAt } from "../epg";
 import { pokePlayerUI } from "../keys";
@@ -170,7 +171,11 @@ function Menu({ st }: { st: PlayerStats | null }) {
   const tracks = st?.props["track-list"] ?? [];
   const audio = tracks.filter(t => t.type === "audio");
   const subs = tracks.filter(t => t.type === "sub");
-  const pick = (prop: "aid" | "sid", id: number | "no") => api.set(prop, String(id)).catch(e => toast(errText(e)));
+  const pick = (prop: "aid" | "sid", id: number | "no") =>
+    api.set(prop, String(id)).then(
+      () => rememberTrack(prop, id === "no" ? null : tracks.find(t => t.id === id && t.type === (prop === "aid" ? "audio" : "sub")) ?? null),
+      e => toast(errText(e)),
+    );
   return (
     <div className="menu" onClick={e => e.stopPropagation()}>
       <h4>Audio</h4>

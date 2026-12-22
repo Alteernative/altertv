@@ -13,6 +13,7 @@ mod vod_sync;
 mod updates;
 mod guard;
 mod net;
+mod tracks;
 #[cfg(test)]
 mod cached_import_test;
 
@@ -327,7 +328,7 @@ fn update_source(app: AppHandle, s: State<AppState>, id: i64, src: NewSource) ->
 fn delete_source(s: State<AppState>, id: i64) -> Res<()> {
     s.db.with(|c| {
         c.execute_batch("BEGIN")?;
-        for t in ["programmes", "channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress", "group_prefs", "channel_prefs"] {
+        for t in ["programmes", "channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress", "group_prefs", "channel_prefs", "track_prefs"] {
             c.execute(&format!("DELETE FROM {t} WHERE source_id=?"), [id])?;
         }
         c.execute("DELETE FROM sources WHERE id=?", [id])?;
@@ -581,10 +582,37 @@ pub(crate) fn audio_languages(order: &str) -> &'static str {
 }
 
 pub(crate) fn apply_audio_order(s: &AppState) {
+    apply_tracks(s, None);
+}
+
+fn apply_tracks(s: &AppState, pref: Option<&tracks::TrackPref>) {
     let order = s.db.setting("audio_order").unwrap_or_else(|| "french".into());
     if let Ok(p) = s.player() {
-        let _ = p.set("alang", audio_languages(&order));
+        let _ = p.set("aid", "auto");
+        let _ = p.set("sid", if tracks::subs_off(pref) { "no" } else { "auto" });
+        let _ = p.set("alang", &tracks::alang(pref, audio_languages(&order)));
+        let _ = p.set("slang", &tracks::slang(pref));
     }
+}
+
+#[tauri::command(async)]
+fn get_track_pref(s: State<AppState>, source_id: i64, key: tracks::TrackKey) -> Res<Option<tracks::TrackPref>> {
+    s.db.with(|c| Ok(tracks::get(c, source_id, &key)))?
+}
+
+#[tauri::command(async)]
+fn save_track_pref(s: State<AppState>, source_id: i64, key: tracks::TrackKey, which: String, lang: Option<String>, hint: Option<String>) -> Res<()> {
+    s.db.with(|c| Ok(tracks::save(c, source_id, &key, &which, lang.as_deref(), hint.as_deref())))?
+}
+
+#[tauri::command(async)]
+fn count_track_prefs(s: State<AppState>) -> Res<i64> {
+    s.db.with(tracks::count)
+}
+
+#[tauri::command(async)]
+fn reset_track_prefs(s: State<AppState>) -> Res<usize> {
+    s.db.with(tracks::reset)
 }
 
 #[tauri::command(async)]
@@ -743,9 +771,13 @@ fn series_info(s: State<AppState>, source_id: i64, id: i64, refresh: bool) -> Re
 }
 
 #[tauri::command(async)]
-fn play_vod(app: AppHandle, s: State<AppState>, source_id: i64, kind: String, id: i64, ext: String, start: Option<f64>) -> Res<()> {
+fn play_vod(app: AppHandle, s: State<AppState>, source_id: i64, kind: String, id: i64, ext: String, start: Option<f64>, tracks: Option<tracks::TrackKey>) -> Res<()> {
     recording::release_for_playback(&app, &s);
-    apply_audio_order(&s);
+    let pref = match &tracks {
+        Some(k) => s.db.with(|c| Ok(tracks::get(c, source_id, k)))?.unwrap_or(None),
+        None => None,
+    };
+    apply_tracks(&s, pref.as_ref());
     let src = source_addr(&s, source_id)?;
     if src.kind != "xtream" {
         return Err("movies and series need an Xtream Codes source".into());
@@ -1081,7 +1113,8 @@ pub fn run() {
             play_channel, play_catchup, player_stop,
             vod_categories, vod_items, movie_info, series_info, play_vod, save_progress, set_watched,
             continue_watching, search_vod, player_command, player_set, player_get,
-            video_rect, set_fullscreen, set_pip, set_tray_recording, updates::check_update, updates::install_update
+            video_rect, set_fullscreen, set_pip, set_tray_recording, updates::check_update, updates::install_update,
+            get_track_pref, save_track_pref, count_track_prefs, reset_track_prefs
         ])
         .build(tauri::generate_context!())
         .expect("failed to build app")

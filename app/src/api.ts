@@ -146,6 +146,17 @@ export interface Track {
   external?: boolean;
 }
 
+export interface TrackKey {
+  kind: "movie" | "series";
+  extId: string;
+}
+
+export interface TrackPref {
+  audio: string | null;
+  sub: string | null;
+  subHint: string | null;
+}
+
 export interface PlayerStats {
   props: Record<string, string | number | boolean | Record<string, unknown> | Track[] | undefined> & {
     "track-list"?: Track[];
@@ -351,8 +362,13 @@ export const api = {
     invoke<VodItems>("vod_items", { sourceId, kind, cat, sort, refresh }),
   movieInfo: (sourceId: number, id: number, refresh = false) => invoke<MovieDetail>("movie_info", { sourceId, id, refresh }),
   seriesInfo: (sourceId: number, id: number, refresh = false) => invoke<SeriesDetail>("series_info", { sourceId, id, refresh }),
-  playVod: (sourceId: number, kind: "movie" | "episode", id: number, ext: string, start?: number) =>
-    invoke<void>("play_vod", { sourceId, kind, id, ext, start: start ?? null }),
+  playVod: (sourceId: number, kind: "movie" | "episode", id: number, ext: string, start?: number, tracks?: TrackKey | null) =>
+    invoke<void>("play_vod", { sourceId, kind, id, ext, start: start ?? null, tracks: tracks ?? null }),
+  getTrackPref: (sourceId: number, key: TrackKey) => invoke<TrackPref | null>("get_track_pref", { sourceId, key }),
+  saveTrackPref: (sourceId: number, key: TrackKey, which: "audio" | "sub", lang: string | null, hint: string | null) =>
+    invoke<void>("save_track_pref", { sourceId, key, which, lang, hint }),
+  countTrackPrefs: () => invoke<number>("count_track_prefs"),
+  resetTrackPrefs: () => invoke<number>("reset_track_prefs"),
   saveProgress: (p: ProgressIn) => invoke<void>("save_progress", { p }),
   setWatched: (sourceId: number, kind: "movie" | "episode", id: number, watched: boolean) =>
     invoke<void>("set_watched", { sourceId, kind, id, watched }),

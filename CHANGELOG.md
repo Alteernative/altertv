@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [Unreleased]
 
 ### Added
+- Audio and subtitle choices are remembered: pick a track in the player and the same language is used
+  for every episode of that series (other seasons and the next episode too) or for that movie next time.
+  Turning subtitles off is remembered as well. A subtitle kind such as SDH or Forced is matched when the
+  episode has it. Settings › Player › Remembered audio and subtitles forgets them.
 - Reorder button in the guide's group list: while it is on, drag groups in the list and channels in the guide
   into your own order (Done or Esc turns it off, so nothing moves by accident).
 - Channel order: drag a channel up or down in the guide to move it within its group, or use Move to top,
