@@ -104,6 +104,9 @@ pub fn parse<R: Read>(src: R, mut on_entry: impl FnMut(Entry) -> Result<(), Stri
         } else if l.starts_with('#') {
             continue;
         } else if let Some(mut e) = pending.take() {
+            if crate::guard::web_url(l).is_err() {
+                continue;
+            }
             e.url = l.to_string();
             if let Some(g) = extgrp.take() {
                 e.attrs.entry("group-title".into()).or_insert(g);
@@ -135,5 +138,18 @@ mod tests {
         assert_eq!(v[0].name, "FR ★ M6 FHD");
         assert_eq!(v[1].attr("group-title"), Some("Misc"));
         assert!(v[2].is_vod());
+    }
+
+    #[test]
+    fn skips_entries_that_are_not_web_addresses() {
+        let src = "#EXTM3U\n#EXTINF:-1,Local\nfile:///C:/Windows/win.ini\n#EXTINF:-1,Share\n\\\\attacker\\share\\x.ts\n#EXTINF:-1,Filter\nav://lavfi:sine\n#EXTINF:-1,Good\nhttp://h/live/1.ts\n";
+        let mut v = vec![];
+        let (_, n) = parse(src.as_bytes(), |e| {
+            v.push(e);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(v[0].name, "Good");
     }
 }

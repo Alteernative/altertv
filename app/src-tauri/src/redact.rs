@@ -2,8 +2,40 @@ const MASK: &str = "***";
 const SECRET_PARAMS: [&str; 7] = ["username", "password", "user", "pass", "token", "auth", "key"];
 const XTREAM_PATHS: [&str; 5] = ["live", "movie", "series", "timeshift", "hls"];
 
+static KNOWN: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+pub fn remember<'a>(values: impl IntoIterator<Item = &'a str>) {
+    let Ok(mut k) = KNOWN.write() else { return };
+    for v in values {
+        let v = v.trim();
+        if v.chars().count() >= 3 && v != MASK && !k.iter().any(|x| x == v) {
+            k.push(v.to_string());
+        }
+    }
+    k.sort_by_key(|x| std::cmp::Reverse(x.len()));
+}
+
+pub fn remember_url(url: &str) {
+    let Ok(u) = url::Url::parse(url) else { return };
+    let mut found: Vec<String> = u.query_pairs().filter(|(k, _)| SECRET_PARAMS.iter().any(|p| p.eq_ignore_ascii_case(k))).map(|(_, v)| v.into_owned()).collect();
+    found.extend([u.username().to_string(), u.password().unwrap_or("").to_string()]);
+    remember(found.iter().map(String::as_str));
+}
+
+fn mask_known(s: &str) -> String {
+    let Ok(k) = KNOWN.read() else { return s.to_string() };
+    let mut out = s.to_string();
+    for v in k.iter() {
+        if out.contains(v.as_str()) {
+            out = out.replace(v.as_str(), MASK);
+        }
+    }
+    out
+}
+
 pub fn redact(s: &str) -> String {
-    let s = mask_userinfo(s);
+    let s = mask_known(s);
+    let s = mask_userinfo(&s);
     let s = mask_params(&s);
     mask_paths(&s)
 }
@@ -70,7 +102,7 @@ fn mask_paths(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::redact;
+    use super::{redact, remember, remember_url};
 
     #[test]
     fn masks_logins() {
@@ -86,5 +118,15 @@ mod tests {
         assert_eq!(redact("timeshift http://h/timeshift/u/p/60/2026-12-21:10-00/5.ts"), "timeshift http://h/timeshift/***/***/60/2026-12-21:10-00/5.ts");
         assert_eq!(redact("série « Été » sans URL"), "série « Été » sans URL");
         assert_eq!(redact("http://h/movie/42.mkv and /series/ text"), "http://h/movie/42.mkv and /series/ text");
+    }
+
+    #[test]
+    fn masks_remembered_logins_anywhere() {
+        remember(["alterdemo", "Pa55word!"]);
+        remember_url("http://h.example/get.php?username=m3uuser&password=m3upass&type=m3u_plus");
+        assert_eq!(redact("Opening http://cdn.example/alterdemo/Pa55word!/1234.ts"), "Opening http://cdn.example/***/***/1234.ts");
+        assert_eq!(redact("[ffmpeg] http://x/m3uuser/m3upass/9 403 Forbidden"), "[ffmpeg] http://x/***/***/9 403 Forbidden");
+        remember(["ab", "  "]);
+        assert_eq!(redact("ab cd"), "ab cd");
     }
 }

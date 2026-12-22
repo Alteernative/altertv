@@ -51,6 +51,7 @@ dependencies = [
  "tauri-plugin-updater",
  "unicode-normalization",
  "ureq",
+ "url",
  "windows-sys 0.101.0",
 ]
 

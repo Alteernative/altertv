@@ -173,7 +173,7 @@ pub fn set_status(c: &Connection, id: i64, status: &str, error: Option<&str>, fi
     Ok(())
 }
 
-fn sanitize(s: &str) -> String {
+fn sanitize(s: &str, max: usize) -> String {
     let t: String = s
         .chars()
         .map(|c| if c.is_alphanumeric() || " -_.,()'".contains(c) { c } else { '_' })
@@ -182,7 +182,7 @@ fn sanitize(s: &str) -> String {
     if t.is_empty() {
         "recording".into()
     } else {
-        t.chars().take(120).collect()
+        t.chars().take(max).collect::<String>().trim_end().trim_end_matches('.').to_string()
     }
 }
 
@@ -197,7 +197,14 @@ fn file_for(dir: &Path, channel: &str, title: &str, start: i64) -> PathBuf {
         .single()
         .map(|t| t.format("%Y-%m-%d %H-%M").to_string())
         .unwrap_or_else(|| start.to_string());
-    dir.join(format!("{} {} - {}.ts", sanitize(&stamp), sanitize(channel), sanitize(title)))
+    let name = format!("{} {} - {}", sanitize(&stamp, 20), sanitize(channel, 60), sanitize(title, 100));
+    let mut path = dir.join(format!("{name}.ts"));
+    let mut n = 2;
+    while path.exists() || file_part(&path, 2).exists() {
+        path = dir.join(format!("{name} ({n}).ts"));
+        n += 1;
+    }
+    path
 }
 
 pub fn schedule(c: &Connection, channel_id: i64, title: &str, start: i64, stop: i64) -> Res<i64> {

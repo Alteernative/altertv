@@ -19,6 +19,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   and verified before they are installed, and never while a recording is running. Releases are built,
   signed and drafted by a new Release workflow when a version tag is pushed.
 
+### Security
+- The player only accepts the commands and settings the app itself uses (pause, seek, volume, mute, audio
+  and subtitle track); anything else sent to it is refused.
+- Channels, movies and recordings only play http and https addresses. A playlist entry pointing to a file,
+  a network share or another kind of address is skipped on import and refused at playback.
+- mpv no longer runs youtube-dl/yt-dlp or loads scripts and built-in helper scripts.
+- Downloads of playlists, guides and catalogues have connection and response timeouts and size limits, and
+  addresses on your private network (router, NAS, localhost) are only contacted when they are your
+  playlist's own server, also after redirects. The same applies to logos and posters.
+- Logos and posters must be ordinary images (SVG is refused) and are served with a policy that forbids
+  scripts. The image cache is limited to 1 GiB.
+- The main window can only show the app itself.
+- Logins are masked in player messages and stream titles, including M3U addresses that carry them in the
+  path. The account information saved from the provider no longer keeps the username and password, and
+  editing a playlist no longer shows the saved password (leave it empty to keep it).
+- A guide with a malformed time offset no longer stops the import or leaves the playlist stuck refreshing.
+- Recording file names are shorter than the Windows limit and never overwrite another recording.
+- Settings sent by the interface are limited to the known ones, and the recordings folder must exist.
+- Release builds no longer have access to the update signing key: a separate job signs the files after
+  the build, with approval required, and builds use the exact locked dependency versions.
+
 ### Changed
 - Settings › Groups: the reset button is now Reset groups and channel order. Besides group order, names
   and hidden groups, it also puts every group's channels back in the provider's order. It now asks for

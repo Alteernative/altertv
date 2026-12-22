@@ -22,6 +22,20 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
+const MAX_FIELD: usize = 16 * 1024;
+
+fn push_capped(dst: &mut String, s: &str) {
+    let room = MAX_FIELD.saturating_sub(dst.len());
+    if room == 0 {
+        return;
+    }
+    let mut end = s.len().min(room);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    dst.push_str(&s[..end]);
+}
+
 pub fn parse_time(s: &str) -> Option<i64> {
     let s = s.trim();
     let digits = s.get(0..14)?;
@@ -29,9 +43,12 @@ pub fn parse_time(s: &str) -> Option<i64> {
     let (y, mo, d, h, mi, se) = (n(0, 4)?, n(4, 6)?, n(6, 8)?, n(8, 10)?, n(10, 12)?, n(12, 14)?);
     let mut t = days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se;
     let tz = s[14..].trim();
+    let part = |a: usize, b: usize| tz.get(a..b).and_then(|x| x.parse::<i64>().ok());
     if tz.len() == 5 && (tz.starts_with('+') || tz.starts_with('-')) {
-        let off = tz[1..3].parse::<i64>().ok()? * 3600 + tz[3..5].parse::<i64>().ok()? * 60;
-        t -= if tz.starts_with('-') { -off } else { off };
+        if let (Some(h), Some(m)) = (part(1, 3), part(3, 5)) {
+            let off = h * 3600 + m * 60;
+            t -= if tz.starts_with('-') { -off } else { off };
+        }
     }
     Some(t)
 }
@@ -93,19 +110,19 @@ fn parse_reader<B: BufRead>(
             Ok(Event::Text(t)) if field != Field::None => {
                 if let Some(p) = cur.as_mut() {
                     let s = t.xml10_content();
-                    if field == Field::Title { p.title.push_str(&s) } else { p.desc.push_str(&s) }
+                    push_capped(if field == Field::Title { &mut p.title } else { &mut p.desc }, &s);
                 }
             }
             Ok(Event::GeneralRef(r)) if field != Field::None => {
                 if let Some(p) = cur.as_mut() {
                     let s = entity(&r);
-                    if field == Field::Title { p.title.push_str(&s) } else { p.desc.push_str(&s) }
+                    push_capped(if field == Field::Title { &mut p.title } else { &mut p.desc }, &s);
                 }
             }
             Ok(Event::CData(t)) if field != Field::None => {
                 if let Some(p) = cur.as_mut() {
                     let s: &str = t.as_ref();
-                    if field == Field::Title { p.title.push_str(s) } else { p.desc.push_str(s) }
+                    push_capped(if field == Field::Title { &mut p.title } else { &mut p.desc }, s);
                 }
             }
             Ok(Event::End(e)) => match e.name().as_ref() {
@@ -139,6 +156,18 @@ mod tests {
         assert_eq!(parse_time("20261217170000 +0000"), Some(1797526800));
         assert_eq!(parse_time("20261217180000 +0100"), Some(1797526800));
         assert_eq!(parse_time("20261217120000 -0500"), Some(1797526800));
+        assert_eq!(parse_time("20261217170000 +1é2"), Some(1797526800));
+        assert_eq!(parse_time("20261217170000 -é00"), Some(1797526800));
+    }
+
+    #[test]
+    fn caps_long_fields_on_a_char_boundary() {
+        let mut s = String::new();
+        push_capped(&mut s, &"é".repeat(MAX_FIELD));
+        assert!(s.len() <= MAX_FIELD && s.len() >= MAX_FIELD - 1);
+        assert!(s.chars().all(|c| c == 'é'));
+        push_capped(&mut s, "more");
+        assert!(s.len() <= MAX_FIELD);
     }
 
     #[test]

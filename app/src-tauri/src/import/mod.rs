@@ -128,7 +128,11 @@ fn read_json(fetch: &dyn Fetch, src: &SourceAddr, what: Resource) -> Result<Valu
 fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64), String> {
     let send = |stage, done, message: String| p(Progress { source_id: s.id, stage, done, message });
     if let Ok(acct) = read_json(fetch, &s.addr, Resource::Account) {
-        let info = acct.get("user_info").cloned().unwrap_or(Value::Null);
+        let mut info = acct.get("user_info").cloned().unwrap_or(Value::Null);
+        if let Some(o) = info.as_object_mut() {
+            o.remove("username");
+            o.remove("password");
+        }
         c.execute("UPDATE sources SET info=? WHERE id=?", params![info.to_string(), s.id]).map_err(|e| e.to_string())?;
     }
     send("groups", 0, "Downloading categories".into());

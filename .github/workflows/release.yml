@@ -10,7 +10,9 @@ name: Release
 #
 # The updater signing key is in the protected "release" environment: only v*
 # tags and main may use it, and each run waits for the maintainer's approval
-# before the signing jobs start. Tags must point to a commit on main, only
+# before the sign job starts. The builds never see the key: they upload
+# unsigned files, and the sign job, which runs no build tools or dependency
+# install scripts, signs them. Tags must point to a commit on main, only
 # admins can create v* tags, and only the publish job can write to the
 # repository. Nothing here runs on pull requests.
 
@@ -76,7 +78,6 @@ jobs:
   macos:
     name: macOS
     needs: version
-    environment: release
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -120,7 +121,7 @@ jobs:
       - run: npm ci
 
       - name: Build the app
-        run: npx tauri build --bundles app
+        run: npx tauri build --bundles app -- --locked
 
       - name: Sign the app ad hoc and package a DMG
         env:
@@ -132,19 +133,15 @@ jobs:
           mkdir -p dist
           hdiutil create -volname AlterTV -srcfolder "$APP" -ov -format UDZO "dist/AlterTV-$V-macos-arm64.dmg"
 
-      - name: Pack and sign the update
+      - name: Pack the update
         env:
           V: ${{ needs.version.outputs.version }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           TGZ="dist/AlterTV-$V-macos-arm64.app.tar.gz"
           COPYFILE_DISABLE=1 tar -czf "$TGZ" -C src-tauri/target/release/bundle/macos AlterTV.app
           mkdir -p "$RUNNER_TEMP/check"
           tar -xzf "$TGZ" -C "$RUNNER_TEMP/check"
           codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/check/AlterTV.app"
-          npx tauri signer sign --app-version "$V" "$TGZ"
-          test -s "$TGZ.sig"
           ls -la dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -157,7 +154,6 @@ jobs:
   windows:
     name: Windows
     needs: version
-    environment: release
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -187,20 +183,15 @@ jobs:
 
       - run: npm ci
 
-      - name: Build and sign the installer
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+      - name: Build the installer
+        run: npx tauri build -- --locked
 
       - name: Collect the files
         env:
           V: ${{ needs.version.outputs.version }}
         run: |
           mkdir -p dist
-          cp "src-tauri/target/release/bundle/nsis/AlterTV_${V}_x64-setup.exe" \
-             "src-tauri/target/release/bundle/nsis/AlterTV_${V}_x64-setup.exe.sig" dist/
-          test -s "dist/AlterTV_${V}_x64-setup.exe.sig"
+          cp "src-tauri/target/release/bundle/nsis/AlterTV_${V}_x64-setup.exe" dist/
           ls -la dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -210,9 +201,51 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  sign:
+    name: Sign the updates
+    needs: [version, macos, windows]
+    environment: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install the Tauri CLI from the lockfile, without install scripts
+        working-directory: app
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Sign
+        env:
+          V: ${{ needs.version.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for f in "dist/AlterTV_${V}_x64-setup.exe" "dist/AlterTV-$V-macos-arm64.app.tar.gz"; do
+            app/node_modules/.bin/tauri signer sign --app-version "$V" "$f"
+            test -s "$f.sig"
+          done
+          mkdir -p sigs && mv dist/*.sig sigs/ && ls -la sigs
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-signatures
+          path: sigs/*
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Draft release
-    needs: [version, macos, windows]
+    needs: [version, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -276,4 +309,4 @@ jobs:
         with:
           name: release-dry-run
           path: dist/*
-          retention-days: 7
+          retention-days: 1

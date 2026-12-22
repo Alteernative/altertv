@@ -11,6 +11,8 @@ mod redact;
 mod vod;
 mod vod_sync;
 mod updates;
+mod guard;
+mod net;
 #[cfg(test)]
 mod cached_import_test;
 
@@ -102,6 +104,7 @@ impl AppState {
         if !self.dev.allow_network {
             return Err("provider streams are disabled in dev builds (set IPTV_DEV_STREAM, or IPTV_ALLOW_NETWORK=1)".into());
         }
+        guard::stream_url(&url)?;
         Ok(url)
     }
 
@@ -174,7 +177,32 @@ struct SourceInfo {
 
 fn host_of(url: &str) -> String {
     let rest = url.split("://").nth(1).unwrap_or(url);
-    rest.split(['/', '?']).next().unwrap_or("").to_string()
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    host.rsplit('@').next().unwrap_or("").to_string()
+}
+
+fn check_source(src: &NewSource) -> Res<()> {
+    guard::web_url(src.url.trim()).map_err(|e| format!("Playlist address: {e}"))?;
+    if let Some(e) = src.epg_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        guard::web_url(e).map_err(|e| format!("EPG address: {e}"))?;
+    }
+    redact::remember([src.username.as_deref().unwrap_or(""), src.password.as_deref().unwrap_or("")]);
+    redact::remember_url(src.url.trim());
+    Ok(())
+}
+
+fn remember_secrets(db: &Db) {
+    let rows: Vec<(String, String, String)> = db
+        .with(|c| {
+            let mut st = c.prepare("SELECT url, coalesce(username, ''), coalesce(password, '') FROM sources")?;
+            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect();
+            v
+        })
+        .unwrap_or_default();
+    for (url, u, p) in rows {
+        redact::remember([u.as_str(), p.as_str()]);
+        redact::remember_url(&url);
+    }
 }
 
 #[tauri::command(async)]
@@ -241,6 +269,7 @@ fn add_source(app: AppHandle, s: State<AppState>, src: NewSource) -> Res<i64> {
     if src.url.trim().is_empty() {
         return Err("URL is required".into());
     }
+    check_source(&src)?;
     let id = s.db.with(|c| {
         c.execute(
             "INSERT INTO sources(kind, name, url, username, password, epg_url) VALUES(?,?,?,?,?,?)",
@@ -264,7 +293,7 @@ fn get_source_for_edit(s: State<AppState>, id: i64) -> Res<NewSource> {
                     name: r.get(1)?,
                     url: r.get(2)?,
                     username: Some(r.get(3)?),
-                    password: Some(r.get(4)?),
+                    password: Some(String::new()),
                     epg_url: Some(r.get(5)?),
                 })
             },
@@ -277,15 +306,16 @@ fn update_source(app: AppHandle, s: State<AppState>, id: i64, src: NewSource) ->
     if src.url.trim().is_empty() {
         return Err("URL is required".into());
     }
+    check_source(&src)?;
     s.db.with(|c| {
         c.execute(
-            "UPDATE sources SET name=?, url=?, username=?, password=?, epg_url=? WHERE id=?",
+            "UPDATE sources SET name=?, url=?, username=?, password=coalesce(?, password), epg_url=? WHERE id=?",
             params![
                 if src.name.trim().is_empty() { "Playlist" } else { src.name.trim() },
                 src.url.trim(),
                 src.username.filter(|v| !v.is_empty()),
-                src.password.filter(|v| !v.is_empty()),
-                src.epg_url.filter(|u| !u.trim().is_empty()),
+                src.password.as_deref().filter(|v| !v.is_empty()),
+                src.epg_url.as_deref().filter(|u| !u.trim().is_empty()),
                 id
             ],
         )
@@ -328,7 +358,8 @@ fn start_refresh(app: &AppHandle, s: &AppState, id: i64, with_epg: bool) -> Res<
         let emit = |p: import::Progress| {
             let _ = app.emit("import-progress", p);
         };
-        let r = import::refresh(&path, id, with_epg, fetch.as_ref(), &emit);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| import::refresh(&path, id, with_epg, fetch.as_ref(), &emit)))
+            .unwrap_or_else(|_| Err("the import stopped unexpectedly".into()));
         if let Some(st) = app.try_state::<AppState>() {
             if let Ok(mut g) = st.importing.lock() {
                 g.remove(&id);
@@ -520,6 +551,19 @@ fn get_setting(s: State<AppState>, key: String) -> Res<Option<String>> {
 
 #[tauri::command(async)]
 fn set_setting(s: State<AppState>, key: String, value: String) -> Res<()> {
+    const KEYS: [&str; 12] = [
+        "last_channel", "last_view", "muted", "volume", "preferred_country", "audio_order",
+        "close_to_tray", "live_format", "read_ahead_mib", "vod_cat_movie", "vod_cat_series", recording::DIR_KEY,
+    ];
+    if !KEYS.contains(&key.as_str()) {
+        return Err(format!("unknown setting: {key}"));
+    }
+    if key == recording::DIR_KEY && !value.is_empty() {
+        let p = std::path::Path::new(&value);
+        if !p.is_absolute() || !p.is_dir() {
+            return Err("the recordings folder must be an existing folder".into());
+        }
+    }
     s.db.set_setting(&key, &value)
 }
 
@@ -746,20 +790,19 @@ fn player_stop(app: AppHandle, s: State<AppState>) -> Res<()> {
 
 #[tauri::command(async)]
 fn player_command(s: State<AppState>, args: Vec<String>) -> Res<()> {
-    let a: Vec<&str> = args.iter().map(|x| x.as_str()).collect();
-    if a.first() == Some(&"loadfile") {
-        return Err("use play_channel / play_catchup".into());
-    }
+    let a = guard::player_command(&args)?;
     s.player()?.command(&a)
 }
 
 #[tauri::command(async)]
 fn player_set(s: State<AppState>, name: String, value: String) -> Res<()> {
+    guard::player_property(&name, &value)?;
     s.player()?.set(&name, &value)
 }
 
 #[tauri::command(async)]
 fn player_get(s: State<AppState>, name: String) -> Res<Option<String>> {
+    guard::player_readable(&name)?;
     Ok(s.player()?.get(&name))
 }
 
@@ -908,6 +951,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard").on_navigation(|_, url| guard::app_page(url)).build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Pending::default())
         .on_window_event(|window, event| {
@@ -939,6 +983,8 @@ pub fn run() {
                 .map(PathBuf::from)
                 .unwrap_or(app.path().app_data_dir()?.join("iptv.db"));
             let db = Arc::new(Db::init(&db_path)?);
+            remember_secrets(&db);
+            db.with(|c| c.execute("UPDATE sources SET info=json_remove(info, '$.username', '$.password') WHERE json_valid(info) AND (json_extract(info, '$.password') IS NOT NULL OR json_extract(info, '$.username') IS NOT NULL)", []))?;
             println!("[app] database {}", db_path.display());
             let guide: Option<(i64, i64)> = db
                 .with(|c| c.query_row("SELECT min(start), max(stop) FROM programmes", [], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))))
