@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS progress(source_id INTEGER NOT NULL, kind TEXT NOT NU
   title TEXT NOT NULL, poster TEXT, parent INTEGER, ext TEXT, PRIMARY KEY(source_id, kind, ext_id));
 CREATE TABLE IF NOT EXISTS group_prefs(source_id INTEGER NOT NULL, ext_id TEXT NOT NULL,
   hidden INTEGER NOT NULL DEFAULT 0, pos INTEGER, name TEXT, PRIMARY KEY(source_id, ext_id));
+CREATE TABLE IF NOT EXISTS channel_prefs(source_id INTEGER NOT NULL, group_ext TEXT NOT NULL, ext_key TEXT NOT NULL,
+  pos INTEGER NOT NULL, PRIMARY KEY(source_id, group_ext, ext_key));
 CREATE TABLE IF NOT EXISTS recordings(id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, channel_id INTEGER NOT NULL,
   channel_name TEXT NOT NULL, title TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, status TEXT NOT NULL,
   file TEXT, error TEXT, catchup INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL DEFAULT (unixepoch()));

@@ -83,18 +83,24 @@ export async function hideGroups(gs: Group[], hidden: boolean) {
   toast(gs.length === 1 ? `${hidden ? "Hidden" : "Shown"}: ${gs[0].dn}` : `${hidden ? "Hidden" : "Shown"}: ${gs.length} groups`);
 }
 
-export async function moveGroup(g: Group, where: "top" | "up" | "down" | "bottom") {
+export async function moveGroupTo(g: Group, target: number) {
   const all = (get().groups?.groups ?? []).filter(x => x.sourceId === g.sourceId);
   const vis = all.filter(x => !x.hidden);
   const vi = vis.findIndex(x => x.id === g.id);
-  const target = where === "top" ? 0 : where === "bottom" ? vis.length - 1 : vi + (where === "up" ? -1 : 1);
-  if (vi < 0 || target < 0 || target >= vis.length || target === vi) return;
+  if (vi < 0 || target < 0 || target >= vis.length || target === vi) return false;
   const order = vis.filter(x => x.id !== g.id);
   order.splice(target, 0, g);
   const hidden = all.filter(x => x.hidden);
   await api.setGroupOrder(g.sourceId, [...order, ...hidden].map(x => x.extId));
   await loadGroups();
-  set({ gfocus: 3 + visibleGroups().findIndex(x => x.id === g.id) });
+  return true;
+}
+
+export async function moveGroup(g: Group, where: "top" | "up" | "down" | "bottom") {
+  const vis = visibleGroups().filter(x => x.sourceId === g.sourceId);
+  const vi = vis.findIndex(x => x.id === g.id);
+  const target = where === "top" ? 0 : where === "bottom" ? vis.length - 1 : vi + (where === "up" ? -1 : 1);
+  if (await moveGroupTo(g, target)) set({ gfocus: 3 + visibleGroups().findIndex(x => x.id === g.id) });
 }
 
 export async function renameGroup(g: Group, name: string) {
@@ -109,7 +115,57 @@ export async function renameGroup(g: Group, name: string) {
 export async function resetGroups(sourceId: number) {
   await api.resetGroups(sourceId);
   await groupsChanged();
-  toast("Group order, names and visibility reset");
+  const g = get().group;
+  if (g.kind === "group" && get().groups?.groups.some(x => x.id === g.id && x.sourceId === sourceId)) await loadChannels(g, { keepRow: true });
+  toast("Groups and channel order reset");
+}
+
+const currentGroup = (): Group | undefined => {
+  const g = get().group;
+  return g.kind === "group" ? get().groups?.groups.find(x => x.id === g.id) : undefined;
+};
+
+export async function moveChannel(from: number, to: number) {
+  const s = get();
+  const g = currentGroup();
+  const at = to > from ? to - 1 : to;
+  if (!g || from < 0 || from >= s.channels.length || at === from) return;
+  const group = s.group;
+  const list = [...s.channels];
+  const [c] = list.splice(from, 1);
+  list.splice(Math.max(0, Math.min(list.length, at)), 0, c);
+  set({ channels: list, row: list.indexOf(c), progId: null });
+  try {
+    await api.setChannelOrder(g.sourceId, g.extId, list.map(x => x.key));
+  } catch (e) {
+    toast(`Couldn't save the channel order: ${errText(e)}`);
+    if (sameGroup(get().group, group)) await loadChannels(group, { keepRow: true });
+  }
+}
+
+async function resetChannelOrder(c: Channel) {
+  const g = currentGroup();
+  if (!g) return;
+  const group = get().group;
+  await api.resetChannelOrder(g.sourceId, g.extId);
+  await loadChannels(group, { keepRow: true });
+  const r = get().channels.findIndex(x => x.id === c.id);
+  if (r >= 0) set({ row: r });
+  toast(`Channel order reset: ${g.dn}`);
+}
+
+export function channelMenu(c: Channel): MenuItem[] {
+  if (!currentGroup()) return reminderMenu(c);
+  const n = get().channels.length;
+  const i = get().channels.findIndex(x => x.id === c.id);
+  return [
+    { label: "Move to top", run: () => moveChannel(i, 0), disabled: i <= 0 },
+    { label: "Move up", run: () => moveChannel(i, i - 1), disabled: i <= 0 },
+    { label: "Move down", run: () => moveChannel(i, i + 2), disabled: i < 0 || i >= n - 1 },
+    { label: "Move to bottom", run: () => moveChannel(i, n), disabled: i < 0 || i >= n - 1 },
+    { label: "Reset channel order", run: () => resetChannelOrder(c) },
+    ...reminderMenu(c),
+  ];
 }
 
 export function groupMenu(g: Group): MenuItem[] {
@@ -187,6 +243,7 @@ export async function playRecording(r: RecordingItem) {
 }
 
 export function setView(view: View) {
+  if (get().reorder) set({ reorder: false });
   if (view === "movies" || view === "series") {
     openVodView(view === "movies" ? "movie" : "series");
     return;

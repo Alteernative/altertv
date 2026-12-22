@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Group, type GroupRef } from "../api";
-import { groupMenu, hasReminder, NO_PROG, openLive, openMenu, reminderMenu, renameGroup, selectGroup, selected, stopPlayback, togglePauseRecording, toggleRecord, windowRange } from "../actions";
+import { groupMenu, hasReminder, moveGroupTo, NO_PROG, openLive, openMenu, reminderMenu, renameGroup, selectGroup, selected, stopPlayback, togglePauseRecording, toggleRecord, windowRange } from "../actions";
+import { startRowDrag } from "../drag";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
 import { requestScrollToSelection } from "../scroll";
@@ -202,7 +203,9 @@ function GroupsList() {
   const zone = useStore(s => s.zone);
   const gfocus = useStore(s => s.gfocus);
   const renaming = useStore(s => s.renaming);
+  const reorder = useStore(s => s.reorder);
   const ref = useRef<HTMLElement>(null);
+  const [drag, setDrag] = useState<{ from: number; to: number; top: number; rowH: number } | null>(null);
   useEffect(() => {
     if (zone === "groups") ref.current?.querySelector(".grp.kfocus")?.scrollIntoView({ block: "nearest" });
   }, [zone, gfocus]);
@@ -214,7 +217,32 @@ function GroupsList() {
     { dn: "Reminders", ic: "bell", count: groups.library.reminders },
   ];
   const shown = groups.groups.filter(g => !g.hidden);
-  const button = (ref: GroupRef, i: number, label: React.ReactNode, name: string, count: number, g?: Group) =>
+  const grab = (e: ReactPointerEvent, from: number) => {
+    const el = ref.current;
+    const rows = el?.querySelectorAll<HTMLElement>(".grp[data-gi]");
+    if (!reorder || !el || !rows?.length || renaming !== null) return;
+    const base = el.getBoundingClientRect().top - el.scrollTop;
+    const r0 = rows[0].getBoundingClientRect();
+    const top = r0.top - base;
+    const rowH = rows.length > 1 ? rows[1].getBoundingClientRect().top - r0.top : r0.height;
+    startRowDrag(e, {
+      el,
+      from,
+      count: shown.length,
+      rowH,
+      top,
+      edge: 0,
+      onTarget: to => setDrag(d => (to === null ? null : d && d.to === to ? d : { from, to, top, rowH })),
+      onDrop: (f, t) => {
+        const g = shown[f];
+        const mine = shown.filter(x => x.sourceId === g.sourceId);
+        const first = shown.indexOf(mine[0]);
+        const at = (t > f ? t - 1 : t) - first;
+        moveGroupTo(g, Math.max(0, Math.min(mine.length - 1, at)));
+      },
+    });
+  };
+  const button = (ref: GroupRef, i: number, label: React.ReactNode, name: string, count: number, g?: Group, j?: number) =>
     g && renaming === g.id ? (
       <div key={i} className="grp on renaming">
         {label}
@@ -236,7 +264,10 @@ function GroupsList() {
     ) : (
     <button
       key={i}
-      className={cx("grp", sameGroup(ref, group) && "on", zone === "groups" && gfocus === i && "kfocus")}
+      className={cx("grp", sameGroup(ref, group) && "on", zone === "groups" && gfocus === i && "kfocus", j !== undefined && drag?.from === j && "dragging")}
+      data-gi={j}
+      onPointerDown={j !== undefined ? e => grab(e, j) : undefined}
+      onDragStart={e => e.preventDefault()}
       onClick={() => {
         set({ gfocus: i });
         selectGroup(ref);
@@ -250,13 +281,27 @@ function GroupsList() {
     </button>
   );
   return (
-    <aside className="groups" aria-label="Groups" ref={ref}>
+    <aside className={cx("groups", reorder && "reorder")} aria-label="Groups" ref={ref}>
       <h3><Icon id="folder" sm /> Library</h3>
       {lib.map((l, i) => button(items[i], i, <Icon id={l.ic} sm />, l.dn, l.count))}
-      <h3><Icon id="layers" sm /> Groups</h3>
+      <h3>
+        <Icon id="layers" sm /> Groups
+        {groups.groups.length > 0 && (
+          <button
+            className={cx("reorder-btn", reorder && "on")}
+            aria-pressed={reorder}
+            title={reorder ? "Stop reordering (Esc)" : "Drag groups and channels into your own order"}
+            onClick={() => set({ reorder: !reorder })}
+          >
+            <Icon id={reorder ? "check" : "grip"} sm /> {reorder ? "Done" : "Reorder"}
+          </button>
+        )}
+      </h3>
+      {reorder && <div className="reorder-hint">Drag groups here, and channels in the guide, into your own order.</div>}
       {groups.groups.length === 0 && <div style={{ padding: "8px 12px", color: "var(--tx3)" }}>No playlist yet. Add one in Settings.</div>}
       {groups.groups.length > 0 && shown.length === 0 && <div style={{ padding: "8px 12px", color: "var(--tx3)" }}>All groups are hidden. Show them again in Settings › Groups.</div>}
-      {shown.map((g, j) => button(items[j + 3], j + 3, <span className="flag">{g.cc || "··"}</span>, g.dn, g.count, g))}
+      {shown.map((g, j) => button(items[j + 3], j + 3, <>{reorder && <Icon id="grip" sm className="grip" />}<span className="flag">{g.cc || "··"}</span></>, g.dn, g.count, g, j))}
+      {drag && <div className="grp-drop" style={{ top: drag.top + drag.to * drag.rowH - 3 }} />}
     </aside>
   );
 }

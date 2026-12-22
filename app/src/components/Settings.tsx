@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { api, type NewSource, type SourceInfo } from "../api";
-import { chooseRecordingsFolder, hideGroups, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { api, type Group, type NewSource, type SourceInfo } from "../api";
+import { chooseRecordingsFolder, hideGroups, moveGroupTo, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
+import { startRowDrag } from "../drag";
 import { set, useStore } from "../store";
 import { THEMES, type Density } from "../themes";
 import { cx, errText, fmt, fmtDay } from "../util";
@@ -171,9 +172,48 @@ function RecordingsFolder() {
   );
 }
 
+function GroupOrder({ list }: { list: Group[] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{ from: number; to: number; rowH: number } | null>(null);
+  const grab = (e: ReactPointerEvent, from: number) => {
+    const el = ref.current;
+    if (!el || (e.target as HTMLElement).closest("button")) return;
+    const rowH = el.querySelector<HTMLElement>(".gm-row")?.offsetHeight ?? 36;
+    startRowDrag(e, {
+      el,
+      from,
+      count: list.length,
+      rowH,
+      top: 0,
+      onTarget: to => setDrag(d => (to === null ? null : d && d.to === to ? d : { from, to, rowH })),
+      onDrop: (f, t) => moveGroupTo(list[f], t > f ? t - 1 : t),
+    });
+  };
+  return (
+    <div className="gm-order" ref={ref}>
+      {list.map((g, i) => (
+        <div key={g.id} className={cx("gm-row", drag?.from === i && "dragging")} onPointerDown={e => grab(e, i)}>
+          <Icon id="grip" sm className="grip" />
+          <span className="flag">{g.cc || "··"}</span>
+          <span className="nm">{g.dn}</span>
+          <small>{g.count}</small>
+          <button className="gm-mv" title="Move up" aria-label={`Move ${g.dn} up`} disabled={i === 0} onClick={() => moveGroupTo(g, i - 1)}>
+            <Icon id="up" sm />
+          </button>
+          <button className="gm-mv" title="Move down" aria-label={`Move ${g.dn} down`} disabled={i === list.length - 1} onClick={() => moveGroupTo(g, i + 1)}>
+            <Icon id="down" sm />
+          </button>
+        </div>
+      ))}
+      {drag && <div className="gm-drop" style={{ top: drag.to * drag.rowH - 2 }} />}
+    </div>
+  );
+}
+
 function GroupsManager() {
   const groups = useStore(s => s.groups);
   const sources = useStore(s => s.sources);
+  const [confirming, setConfirming] = useState<number | null>(null);
   if (!groups?.groups.length) return null;
   return (
     <>
@@ -188,12 +228,44 @@ function GroupsManager() {
             <div className="opt">
               <div>
                 {src.name}
-                <small>{gs.length - hidden.length} of {gs.length} groups shown · right-click a group in the guide to rename, move or hide it</small>
+                <small>{gs.length - hidden.length} of {gs.length} groups shown · right-click a group in the guide to rename or hide it</small>
               </div>
-              <button className="btn sm" onClick={() => resetGroups(src.id)}>
-                <Icon id="refresh" sm /> Reset order, names and visibility
+              <button className="btn sm" disabled={confirming === src.id} onClick={() => setConfirming(src.id)}>
+                <Icon id="refresh" sm /> Reset groups and channel order
               </button>
             </div>
+            {confirming === src.id && (
+              <div className="gm-confirm" role="alertdialog" aria-label="Confirm reset">
+                <div>
+                  <b>Reset everything for {src.name}?</b>
+                  <small>Group order, renamed groups, hidden groups and the channel order in every group go back to the provider's defaults. This can't be undone.</small>
+                </div>
+                <button
+                  className="btn sm"
+                  autoFocus
+                  onClick={() => setConfirming(null)}
+                  onKeyDown={e => {
+                    if (e.key === "Escape") {
+                      e.stopPropagation();
+                      setConfirming(null);
+                    }
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="btn sm danger"
+                  onClick={() => {
+                    setConfirming(null);
+                    resetGroups(src.id);
+                  }}
+                >
+                  Reset
+                </button>
+              </div>
+            )}
+            <div className="gm-sec">Order <small>drag a group, or use the arrows · hidden groups stay at the end</small></div>
+            <GroupOrder list={gs.filter(g => !g.hidden)} />
             <div className="gm-sec">Countries <small>click to hide or show every group of a country</small></div>
             <div className="gm-chips">
               {[...byCc.entries()].map(([cc, list]) => {

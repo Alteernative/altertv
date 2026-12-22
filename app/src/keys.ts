@@ -374,6 +374,10 @@ export function onKeyDown(e: KeyboardEvent) {
     set({ themePop: false });
     return;
   }
+  if (k === "Escape" && s.reorder) {
+    set({ reorder: false });
+    return;
+  }
   if ((k === "+" || k === "=" || k === "-" || k === "_") && !e.ctrlKey && !e.altKey) {
     volumeStep(k === "+" || k === "=" ? 1 : -1);
     return;

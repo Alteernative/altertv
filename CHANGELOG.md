@@ -4,6 +4,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Added
+- Reorder button in the guide's group list: while it is on, drag groups in the list and channels in the guide
+  into your own order (Done or Esc turns it off, so nothing moves by accident).
+- Channel order: drag a channel up or down in the guide to move it within its group, or use Move to top,
+  Move up, Move down and Move to bottom in its right-click menu. The order is kept when the playlist is
+  refreshed, new channels from the provider go at the end, and Reset channel order brings back the
+  provider's order. Channel numbers don't change.
+- Group order by dragging: drag a group up or down in the guide's group list, or use the Order list in
+  each playlist's Groups card in Settings (drag, or the arrow buttons).
+
+### Changed
+- Settings › Groups: the reset button is now Reset groups and channel order. Besides group order, names
+  and hidden groups, it also puts every group's channels back in the provider's order. It now asks for
+  confirmation first.
+
 ## [0.5.0] - 2026-12-21
 
 ### Added

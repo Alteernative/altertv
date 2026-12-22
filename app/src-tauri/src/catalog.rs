@@ -111,6 +111,48 @@ pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
 }
 
 #[cfg(test)]
+mod channel_order_tests {
+    use super::*;
+
+    fn import(c: &Connection, keys: &[&str]) -> i64 {
+        c.execute("DELETE FROM channels", []).unwrap();
+        c.execute("DELETE FROM groups", []).unwrap();
+        c.execute("INSERT INTO groups(source_id,ext_id,name,dn,cc,nn,sort) VALUES(1,'g','G','G','','',0)", []).unwrap();
+        let gid = c.last_insert_rowid();
+        for (i, k) in keys.iter().enumerate() {
+            c.execute(
+                "INSERT INTO channels(source_id,group_id,ext_key,num,name,dn,cc,quality,ini,nn,sort) VALUES(1,?,?,?,?,?,'','','','',?)",
+                params![gid, k, i as i64 + 1, k, k, i as i64],
+            )
+            .unwrap();
+        }
+        gid
+    }
+
+    fn order(c: &Connection, gid: i64) -> Vec<String> {
+        channels(c, &GroupRef::Group(gid), 0).unwrap().into_iter().map(|x| x.key).collect()
+    }
+
+    #[test]
+    fn order_survives_reimport() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        let gid = import(&c, &["a", "b", "c"]);
+        set_channel_order(&c, 1, "g", &["c".into(), "a".into(), "b".into()]).unwrap();
+        assert_eq!(order(&c, gid), ["c", "a", "b"]);
+        let gid = import(&c, &["d", "a", "b", "c"]);
+        assert_eq!(order(&c, gid), ["c", "a", "b", "d"]);
+        reset_channel_order(&c, 1, "g").unwrap();
+        assert_eq!(order(&c, gid), ["d", "a", "b", "c"]);
+        set_channel_order(&c, 1, "g", &["c".into()]).unwrap();
+        set_channel_order(&c, 2, "g", &["c".into()]).unwrap();
+        reset_groups(&c, 1).unwrap();
+        assert_eq!(order(&c, gid), ["d", "a", "b", "c"]);
+        assert_eq!(c.query_row("SELECT count(*) FROM channel_prefs WHERE source_id=2", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+}
+
+#[cfg(test)]
 mod group_tests {
     use super::*;
 
@@ -182,8 +224,27 @@ pub fn set_group_order(c: &Connection, source_id: i64, ext_ids: &[String]) -> ru
     tx.commit()
 }
 
+pub fn set_channel_order(c: &Connection, source_id: i64, group_ext: &str, ext_keys: &[String]) -> rusqlite::Result<()> {
+    let tx = c.unchecked_transaction()?;
+    tx.execute("DELETE FROM channel_prefs WHERE source_id=? AND group_ext=?", params![source_id, group_ext])?;
+    {
+        let mut st = tx.prepare("INSERT OR IGNORE INTO channel_prefs(source_id, group_ext, ext_key, pos) VALUES(?,?,?,?)")?;
+        for (i, k) in ext_keys.iter().enumerate() {
+            st.execute(params![source_id, group_ext, k, i as i64])?;
+        }
+    }
+    tx.commit()
+}
+
+pub fn reset_channel_order(c: &Connection, source_id: i64, group_ext: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM channel_prefs WHERE source_id=? AND group_ext=?", params![source_id, group_ext])
+}
+
 pub fn reset_groups(c: &Connection, source_id: i64) -> rusqlite::Result<usize> {
-    c.execute("DELETE FROM group_prefs WHERE source_id=?", [source_id])
+    let tx = c.unchecked_transaction()?;
+    let n = tx.execute("DELETE FROM group_prefs WHERE source_id=?", [source_id])? + tx.execute("DELETE FROM channel_prefs WHERE source_id=?", [source_id])?;
+    tx.commit()?;
+    Ok(n)
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -208,7 +269,15 @@ fn first_per_key(list: Vec<Channel>) -> Vec<Channel> {
 
 pub fn channels(c: &Connection, g: &GroupRef, now: i64) -> rusqlite::Result<Vec<Channel>> {
     match g {
-        GroupRef::Group(id) => collect(c, &format!("SELECT {CHANNEL_COLS} FROM channels c WHERE c.group_id=? ORDER BY c.sort"), [id]),
+        GroupRef::Group(id) => collect(
+            c,
+            &format!(
+                "SELECT {CHANNEL_COLS} FROM channels c JOIN groups g ON g.id=c.group_id
+                 LEFT JOIN channel_prefs cp ON cp.source_id=c.source_id AND cp.group_ext=g.ext_id AND cp.ext_key=c.ext_key
+                 WHERE c.group_id=? ORDER BY (cp.pos IS NULL), cp.pos, c.sort"
+            ),
+            [id],
+        ),
         GroupRef::Favourites => collect(
             c,
             &format!("SELECT {CHANNEL_COLS} FROM favourites f JOIN channels c ON c.source_id=f.source_id AND c.ext_key=f.ext_key ORDER BY f.added, c.sort"),

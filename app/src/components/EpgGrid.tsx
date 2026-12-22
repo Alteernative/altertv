@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Channel, Prog } from "../api";
 import { activate } from "../keys";
-import { hasReminder, NO_PROG, openMenu, reminderMenu, rowProgs, selected, tune, windowRange } from "../actions";
+import { channelMenu, hasReminder, moveChannel, NO_PROG, openMenu, reminderMenu, rowProgs, selected, tune, windowRange } from "../actions";
 import { catchupOk, ensureEpg } from "../epg";
 import { get, set, useStore } from "../store";
+import { startRowDrag } from "../drag";
 import { takeScrollRequest } from "../scroll";
 import { cx, fmt, fmtDay } from "../util";
 import { Icon, Logo } from "./Icon";
@@ -28,6 +29,7 @@ export function EpgGrid() {
   const now = useStore(s => s.now);
   const density = useStore(s => s.density);
   const playing = useStore(s => s.playing);
+  const reorder = useStore(s => s.reorder);
   useStore(s => s.epgVersion);
   useStore(s => s.reminders);
   useStore(s => s.range);
@@ -94,6 +96,22 @@ export function EpgGrid() {
     if (el) setVp({ left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight });
   };
 
+  const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
+
+  const grab = (e: ReactPointerEvent, from: number) => {
+    const el = ref.current;
+    if (group.kind !== "group" || !reorder || !el) return;
+    startRowDrag(e, {
+      el,
+      from,
+      count: channels.length,
+      rowH: dims.rowH,
+      top: HEAD,
+      onTarget: to => setDrag(d => (to === null ? null : d && d.to === to ? d : { from, to })),
+      onDrop: moveChannel,
+    });
+  };
+
   const slots: number[] = [];
   for (let s = Math.max(W0, Math.floor(t0 / 1800) * 1800); s < Math.min(W1, t1); s += 1800) slots.push(s);
 
@@ -104,10 +122,12 @@ export function EpgGrid() {
           : "This group is empty.";
 
   return (
-    <div className="epg" ref={ref} tabIndex={-1} onScroll={onScroll}>
+    <div className={cx("epg", reorder && group.kind === "group" && "reorder")} ref={ref} tabIndex={-1} onScroll={onScroll}>
       <div className="epg-inner" style={{ width: `calc(var(--chan) + ${width}px)`, height: HEAD + channels.length * dims.rowH }}>
         <div className="tl">
-          <div className="corner">{fmtDay(Math.max(W0, t0 + TIME_MARGIN))}</div>
+          <div className={cx("corner", reorder && "hint")}>
+            {reorder ? (group.kind === "group" ? "Drag channels to reorder" : "This list can't be reordered") : fmtDay(Math.max(W0, t0 + TIME_MARGIN))}
+          </div>
           {slots.map(s => (
             <div key={s} className="slot" style={{ left: `calc(var(--chan) + ${X(s)}px)`, width: 30 * PPM }}>
               {fmt(s)}
@@ -129,8 +149,11 @@ export function EpgGrid() {
             now={now}
             X={X}
             playing={playing?.id === c.id}
+            dragging={drag?.from === r0 + i}
+            onGrab={grab}
           />
         ))}
+        {drag && <div className="dropline" style={{ top: HEAD + drag.to * dims.rowH - 2, left: vp.left }} />}
         <div className="nowline" style={{ left: `calc(var(--chan) + ${X(now)}px)` }} />
         <div className="nowpill" style={{ left: `calc(var(--chan) + ${X(now)}px)` }}>{fmt(now)}</div>
       </div>
@@ -141,18 +164,21 @@ export function EpgGrid() {
 function Row(props: {
   c: Channel; r: number; top: number; width: number; sel: boolean; selId: number | null;
   t0: number; t1: number; now: number; X: (t: number) => number; playing: boolean;
+  dragging: boolean; onGrab: (e: ReactPointerEvent, r: number) => void;
 }) {
-  const { c, r, top, width, sel, selId, t0, t1, now, X, playing } = props;
+  const { c, r, top, width, sel, selId, t0, t1, now, X, playing, dragging, onGrab } = props;
   const ps = rowProgs(c).filter(p => p[2] > t0 && p[1] < t1);
   return (
-    <div className={cx("erow", sel && "sel")} style={{ top, width: `calc(var(--chan) + ${width}px)` }}>
+    <div className={cx("erow", sel && "sel", dragging && "dragging")} style={{ top, width: `calc(var(--chan) + ${width}px)` }}>
       <div
         className="ch"
         onClick={() => {
           set({ row: r, progId: null, ft: get().now, zone: "grid" });
           tune(c);
         }}
-        onContextMenu={e => openMenu(e, reminderMenu(c))}
+        onPointerDown={e => onGrab(e, r)}
+        onDragStart={e => e.preventDefault()}
+        onContextMenu={e => openMenu(e, channelMenu(c))}
       >
         <span className="num">{c.num}</span>
         <Logo c={c} />
