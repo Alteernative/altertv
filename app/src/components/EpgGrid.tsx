@@ -4,6 +4,7 @@ import { activate } from "../keys";
 import { channelMenu, hasReminder, moveChannel, NO_PROG, openMenu, reminderMenu, rowProgs, selected, tune, windowRange } from "../actions";
 import { catchupOk, ensureEpg } from "../epg";
 import { get, set, useStore } from "../store";
+import { startRowDrag } from "../drag";
 import { takeScrollRequest } from "../scroll";
 import { cx, fmt, fmtDay } from "../util";
 import { Icon, Logo } from "./Icon";
@@ -98,61 +99,16 @@ export function EpgGrid() {
 
   const grab = (e: ReactPointerEvent, from: number) => {
     const el = ref.current;
-    if (group.kind !== "group" || e.button !== 0 || !el) return;
-    const n = channels.length;
-    const rowH = dims.rowH;
-    const y0 = e.clientY;
-    let y = y0, active = false, done = false, to = from, raf = 0;
-    const tick = () => {
-      const rect = el.getBoundingClientRect();
-      const top = rect.top + HEAD + 40, bottom = rect.bottom - 40;
-      const v = y < top ? y - top : y > bottom ? y - bottom : 0;
-      if (v) el.scrollTop += Math.max(-24, Math.min(24, v / 2));
-      to = Math.max(0, Math.min(n, Math.round((y - rect.top + el.scrollTop - HEAD) / rowH)));
-      setDrag(d => (d && d.to === to ? d : { from, to }));
-      raf = requestAnimationFrame(tick);
-    };
-    const swallow = (ev: Event) => {
-      ev.stopPropagation();
-      ev.preventDefault();
-    };
-    const unswallow = () => setTimeout(() => window.removeEventListener("click", swallow, true), 0);
-    const end = (how: "drop" | "esc" | "cancel") => {
-      if (done) return;
-      done = true;
-      cancelAnimationFrame(raf);
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", key, true);
-      if (!active) return;
-      document.body.classList.remove("ch-dragging");
-      setDrag(null);
-      if (how !== "cancel") {
-        window.addEventListener("click", swallow, { capture: true, once: true });
-        if (how === "drop") unswallow();
-        else window.addEventListener("pointerup", unswallow, { capture: true, once: true });
-      }
-      if (how === "drop") moveChannel(from, to);
-    };
-    const move = (ev: PointerEvent) => {
-      y = ev.clientY;
-      if (active || Math.abs(y - y0) < 6) return;
-      active = true;
-      document.body.classList.add("ch-dragging");
-      tick();
-    };
-    const up = () => end("drop");
-    const cancel = () => end("cancel");
-    const key = (ev: KeyboardEvent) => {
-      if (!active || ev.key !== "Escape") return;
-      swallow(ev);
-      end("esc");
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", key, true);
+    if (group.kind !== "group" || !el) return;
+    startRowDrag(e, {
+      el,
+      from,
+      count: channels.length,
+      rowH: dims.rowH,
+      top: HEAD,
+      onTarget: to => setDrag(d => (to === null ? null : d && d.to === to ? d : { from, to })),
+      onDrop: moveChannel,
+    });
   };
 
   const slots: number[] = [];

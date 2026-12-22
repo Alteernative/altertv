@@ -104,6 +104,19 @@ body.player-open #app, body.player-open .hints { visibility: hidden; }
 .groups-mgr .gm-sec { display: flex; align-items: center; gap: 10px; margin: 14px 0 8px; color: var(--tx2); font-size: 13px; }
 .groups-mgr .gm-sec small { color: var(--tx3); }
 .groups-mgr .gm-sec .btn { margin-left: auto; }
+.groups-mgr .gm-order { position: relative; max-height: 340px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r); background: var(--s1); }
+.groups-mgr .gm-row { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 6px 0 10px; cursor: grab; user-select: none; -webkit-user-select: none; font-size: 13px; }
+.groups-mgr .gm-row + .gm-row { border-top: 1px solid var(--line); }
+.groups-mgr .gm-row:hover { background: var(--s2); }
+.groups-mgr .gm-row.dragging { opacity: .45; }
+.groups-mgr .gm-row .grip { color: var(--tx3); flex: none; }
+.groups-mgr .gm-row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.groups-mgr .gm-row small { color: var(--tx3); font-family: var(--f-num); }
+.groups-mgr .gm-mv { display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--r-sm); color: var(--tx2); }
+.groups-mgr .gm-mv:hover:not([disabled]) { background: var(--s3); color: var(--tx); }
+.groups-mgr .gm-mv[disabled] { opacity: .3; cursor: default; }
+.groups-mgr .gm-mv:focus-visible { outline: 2px solid var(--ac); outline-offset: 1px; }
+.groups-mgr .gm-drop { position: absolute; left: 4px; right: 4px; height: 4px; border-radius: 2px; background: var(--ac); box-shadow: 0 0 0 1px var(--bg); pointer-events: none; z-index: 2; }
 .groups-mgr .gm-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; overflow-y: auto; }
 .groups-mgr .chip { display: inline-flex; align-items: center; gap: 6px; }
 .groups-mgr .chip small { color: var(--tx3); font-family: var(--f-num); }

@@ -83,18 +83,24 @@ export async function hideGroups(gs: Group[], hidden: boolean) {
   toast(gs.length === 1 ? `${hidden ? "Hidden" : "Shown"}: ${gs[0].dn}` : `${hidden ? "Hidden" : "Shown"}: ${gs.length} groups`);
 }
 
-export async function moveGroup(g: Group, where: "top" | "up" | "down" | "bottom") {
+export async function moveGroupTo(g: Group, target: number) {
   const all = (get().groups?.groups ?? []).filter(x => x.sourceId === g.sourceId);
   const vis = all.filter(x => !x.hidden);
   const vi = vis.findIndex(x => x.id === g.id);
-  const target = where === "top" ? 0 : where === "bottom" ? vis.length - 1 : vi + (where === "up" ? -1 : 1);
-  if (vi < 0 || target < 0 || target >= vis.length || target === vi) return;
+  if (vi < 0 || target < 0 || target >= vis.length || target === vi) return false;
   const order = vis.filter(x => x.id !== g.id);
   order.splice(target, 0, g);
   const hidden = all.filter(x => x.hidden);
   await api.setGroupOrder(g.sourceId, [...order, ...hidden].map(x => x.extId));
   await loadGroups();
-  set({ gfocus: 3 + visibleGroups().findIndex(x => x.id === g.id) });
+  return true;
+}
+
+export async function moveGroup(g: Group, where: "top" | "up" | "down" | "bottom") {
+  const vis = visibleGroups().filter(x => x.sourceId === g.sourceId);
+  const vi = vis.findIndex(x => x.id === g.id);
+  const target = where === "top" ? 0 : where === "bottom" ? vis.length - 1 : vi + (where === "up" ? -1 : 1);
+  if (await moveGroupTo(g, target)) set({ gfocus: 3 + visibleGroups().findIndex(x => x.id === g.id) });
 }
 
 export async function renameGroup(g: Group, name: string) {

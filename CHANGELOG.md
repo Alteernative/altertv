@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   Move up, Move down and Move to bottom in its right-click menu. The order is kept when the playlist is
   refreshed, new channels from the provider go at the end, and Reset channel order brings back the
   provider's order. Channel numbers don't change.
+- Group order in Settings: each playlist's Groups card has an Order list where you can drag groups into
+  place or move them with the arrow buttons.
 
 ## [0.5.0] - 2026-12-21
 
