@@ -1,5 +1,6 @@
-use quick_xml::events::{BytesStart, Event};
-use quick_xml::Reader;
+use quick_xml::escape::resolve_predefined_entity;
+use quick_xml::events::{BytesRef, BytesStart, Event};
+use quick_xml::{Reader, XmlVersion};
 use std::io::{BufRead, BufReader, Read};
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -35,11 +36,21 @@ pub fn parse_time(s: &str) -> Option<i64> {
     Some(t)
 }
 
-fn attr(e: &BytesStart, name: &[u8]) -> Option<String> {
+fn attr(e: &BytesStart, name: &str) -> Option<String> {
     e.attributes()
         .flatten()
         .find(|a| a.key.as_ref() == name)
-        .and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()))
+        .and_then(|a| a.normalized_value(XmlVersion::Implicit1_0).ok().map(|v| v.into_owned()))
+}
+
+fn entity(r: &BytesRef) -> String {
+    match r.resolve_char_ref() {
+        Ok(Some(c)) => c.to_string(),
+        _ => match resolve_predefined_entity(r) {
+            Some(s) => s.to_string(),
+            None => format!("&{};", &**r),
+        },
+    }
 }
 
 #[derive(PartialEq)]
@@ -65,34 +76,41 @@ fn parse_reader<B: BufRead>(
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => match e.name().as_ref() {
-                b"programme" => {
-                    let start = attr(&e, b"start").and_then(|s| parse_time(&s));
-                    let stop = attr(&e, b"stop").and_then(|s| parse_time(&s));
-                    cur = match (attr(&e, b"channel"), start, stop) {
+                "programme" => {
+                    let start = attr(&e, "start").and_then(|s| parse_time(&s));
+                    let stop = attr(&e, "stop").and_then(|s| parse_time(&s));
+                    cur = match (attr(&e, "channel"), start, stop) {
                         (Some(ch), Some(start), Some(stop)) if stop > start => {
                             Some(Programme { channel: ch, start, stop, ..Default::default() })
                         }
                         _ => None,
                     };
                 }
-                b"title" if cur.as_ref().is_some_and(|p| p.title.is_empty()) => field = Field::Title,
-                b"desc" if cur.as_ref().is_some_and(|p| p.desc.is_empty()) => field = Field::Desc,
+                "title" if cur.as_ref().is_some_and(|p| p.title.is_empty()) => field = Field::Title,
+                "desc" if cur.as_ref().is_some_and(|p| p.desc.is_empty()) => field = Field::Desc,
                 _ => {}
             },
             Ok(Event::Text(t)) if field != Field::None => {
-                if let (Some(p), Ok(s)) = (cur.as_mut(), t.unescape()) {
+                if let Some(p) = cur.as_mut() {
+                    let s = t.xml10_content();
+                    if field == Field::Title { p.title.push_str(&s) } else { p.desc.push_str(&s) }
+                }
+            }
+            Ok(Event::GeneralRef(r)) if field != Field::None => {
+                if let Some(p) = cur.as_mut() {
+                    let s = entity(&r);
                     if field == Field::Title { p.title.push_str(&s) } else { p.desc.push_str(&s) }
                 }
             }
             Ok(Event::CData(t)) if field != Field::None => {
                 if let Some(p) = cur.as_mut() {
-                    let s = String::from_utf8_lossy(&t);
-                    if field == Field::Title { p.title.push_str(&s) } else { p.desc.push_str(&s) }
+                    let s: &str = t.as_ref();
+                    if field == Field::Title { p.title.push_str(s) } else { p.desc.push_str(s) }
                 }
             }
             Ok(Event::End(e)) => match e.name().as_ref() {
-                b"title" | b"desc" => field = Field::None,
-                b"programme" => {
+                "title" | "desc" => field = Field::None,
+                "programme" => {
                     field = Field::None;
                     if let Some(mut p) = cur.take() {
                         p.title = p.title.trim().to_string();
