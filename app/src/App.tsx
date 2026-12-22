@@ -8,6 +8,7 @@ import { Search } from "./components/Search";
 import { Settings } from "./components/Settings";
 import { Detail, VodView } from "./components/VodView";
 import { onKeyDown } from "./keys";
+import { initSidebar, sidebarHover } from "./sidebar";
 import { set, useStore, type View } from "./store";
 import { THEMES } from "./themes";
 import { cx, errText } from "./util";
@@ -26,7 +27,7 @@ function Rail() {
   const rec = useStore(s => s.activeRec != null);
   const recPaused = useStore(s => s.recPaused);
   return (
-    <nav className="rail" aria-label="Main">
+    <nav className="rail" aria-label="Main" onMouseEnter={() => sidebarHover(true)} onMouseLeave={() => sidebarHover(false)}>
       <div className={cx("brand", rec && "rec", rec && recPaused && "paused")} aria-label={rec ? "AlterTV, recording" : "AlterTV"} title={rec ? (recPaused ? "Recording paused" : "Recording") : undefined}>
         <svg className="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
           <path className="brand-a" fillRule="evenodd" d="M1 22 7 2.5h4L17 22h-3.8l-1.3-4H6.1l-1.3 4H1Zm6.1-7.2h3.8L9 8.6 7.1 14.8Z" />
@@ -156,6 +157,7 @@ export default function App() {
   const view = useStore(s => s.view);
   useVideoPlacement();
   useEffect(() => {
+    initSidebar();
     init().catch(e => toast(`Start-up failed: ${errText(e)}`));
     const kd = (e: KeyboardEvent) => onKeyDown(e);
     const click = (e: MouseEvent) => {

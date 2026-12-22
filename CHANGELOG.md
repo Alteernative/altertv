@@ -50,6 +50,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   the build, with approval required, and builds use the exact locked dependency versions.
 
 ### Changed
+- The sidebar now pushes the page aside when it opens instead of covering it. Settings › Appearance ›
+  Sidebar chooses Overlay (the old behaviour), Push or Always open; windows narrower than 1280 px use
+  Overlay. The page and the video preview move in one step, without animation.
 - Settings › Groups: the reset button is now Reset groups and channel order. Besides group order, names
   and hidden groups, it also puts every group's channels back in the provider's order. It now asks for
   confirmation first.
