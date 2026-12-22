@@ -14,6 +14,7 @@ mod updates;
 mod guard;
 mod net;
 mod tracks;
+mod account;
 #[cfg(test)]
 mod cached_import_test;
 
@@ -58,6 +59,7 @@ pub(crate) struct AppState {
     player: OnceLock<Arc<Player>>,
     pub(crate) active_rec: Mutex<Option<i64>>,
     pub(crate) now_playing: Mutex<Option<recording::Playing>>,
+    pub(crate) stream_source: Mutex<Option<i64>>,
     pub(crate) rec_paused: Mutex<bool>,
     dev: DevConfig,
     importing: Mutex<HashSet<i64>>,
@@ -79,7 +81,7 @@ fn clock_offset(spec: Option<&str>, real_now: i64, guide: Option<(i64, i64)>) ->
 }
 
 impl AppState {
-    fn fetcher(&self) -> Result<Arc<dyn Fetch>, String> {
+    pub(crate) fn fetcher(&self) -> Result<Arc<dyn Fetch>, String> {
         if let Some(d) = &self.dev.data_dir {
             return Ok(Arc::new(FileFetch { dir: d.clone() }));
         }
@@ -581,6 +583,22 @@ pub(crate) fn audio_languages(order: &str) -> &'static str {
     }
 }
 
+pub(crate) fn set_stream_source(s: &AppState, source_id: i64) {
+    if let Ok(mut g) = s.stream_source.lock() {
+        *g = Some(source_id);
+    }
+}
+
+#[tauri::command(async)]
+fn account_connections(s: State<AppState>, source_id: i64, fresh: bool) -> Res<Option<account::Connections>> {
+    account::check(&s, source_id, fresh)
+}
+
+#[tauri::command(async)]
+fn explain_stream_failure(s: State<AppState>, source_id: i64) -> Option<String> {
+    account::explain_failure(&s, source_id)
+}
+
 pub(crate) fn apply_audio_order(s: &AppState) {
     apply_tracks(s, None);
 }
@@ -631,6 +649,7 @@ fn play_channel(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
     let url = s.playable(url)?;
     s.player()?.load_live(&url)?;
     recording::set_playing(&s, Some(recording::Playing { source_id: ch.source_id, channel_id: id, catchup: false }));
+    set_stream_source(&s, ch.source_id);
     s.db.with(|c| catalog::touch_recent(c, ch.source_id, &ch.key))
 }
 
@@ -651,6 +670,7 @@ fn play_catchup(app: AppHandle, s: State<AppState>, id: i64, start: i64, stop: i
     let url = s.playable(url)?;
     s.player()?.load(&url, offset)?;
     recording::set_playing(&s, Some(recording::Playing { source_id: ch.source_id, channel_id: id, catchup: true }));
+    set_stream_source(&s, ch.source_id);
     Ok(())
 }
 
@@ -789,6 +809,7 @@ fn play_vod(app: AppHandle, s: State<AppState>, source_id: i64, kind: String, id
     };
     let url = s.playable_as(url, true)?;
     recording::set_playing(&s, None);
+    set_stream_source(&s, source_id);
     s.player()?.load(&url, start.filter(|t| *t > 1.0))
 }
 
@@ -1043,6 +1064,7 @@ pub fn run() {
                 http: OnceLock::new(),
                 vod_fetch: Mutex::new(()),
                 vod_want: Mutex::new(None),
+                stream_source: Mutex::new(None),
                 clock_offset: offset,
                 active_rec: Mutex::new(None),
                 now_playing: Mutex::new(None),
@@ -1114,7 +1136,7 @@ pub fn run() {
             vod_categories, vod_items, movie_info, series_info, play_vod, save_progress, set_watched,
             continue_watching, search_vod, player_command, player_set, player_get,
             video_rect, set_fullscreen, set_pip, set_tray_recording, updates::check_update, updates::install_update,
-            get_track_pref, save_track_pref, count_track_prefs, reset_track_prefs
+            get_track_pref, save_track_pref, count_track_prefs, reset_track_prefs, account_connections, explain_stream_failure
         ])
         .build(tauri::generate_context!())
         .expect("failed to build app")

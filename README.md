@@ -48,7 +48,8 @@ movies and series, in one fast, keyboard-friendly app.
 **Player and app**
 - libmpv playback with hardware decoding, audio and subtitle selection,
   stream info and live bandwidth charts.
-- One connection at a time, for accounts that only allow one.
+- One connection at a time, for accounts that only allow one, and a clear message when
+  another device is already using the account.
 - Instant search across channels, programmes, movies and series.
 - Four themes, system-tray mode, and the app reopens on the channel you
   left.

@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ## [Unreleased]
 
 ### Added
+- Connections in use (Xtream Codes): the playlist card in Settings shows how many of the account's
+  connections are in use, and says when it is this device or another one (click it to check again). When a
+  stream or a recording fails because every connection is taken, the message says so, for example "Your
+  account is already in use on another device (1 of 1 connections in use, according to your provider)".
+  The count is only asked when Settings opens and when a stream fails.
 - Audio and subtitle choices are remembered: pick a track in the player and the same language is used
   for every episode of that series (other seasons and the next episode too) or for that movie next time.
   Turning subtitles off is remembered as well. A subtitle kind such as SDH or Forced is matched when the

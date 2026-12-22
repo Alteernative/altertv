@@ -146,6 +146,12 @@ export interface Track {
   external?: boolean;
 }
 
+export interface Connections {
+  active: number;
+  max: number;
+  thisDevice: boolean;
+}
+
 export interface TrackKey {
   kind: "movie" | "series";
   extId: string;
@@ -368,6 +374,8 @@ export const api = {
   saveTrackPref: (sourceId: number, key: TrackKey, which: "audio" | "sub", lang: string | null, hint: string | null) =>
     invoke<void>("save_track_pref", { sourceId, key, which, lang, hint }),
   countTrackPrefs: () => invoke<number>("count_track_prefs"),
+  accountConnections: (sourceId: number, fresh = false) => invoke<Connections | null>("account_connections", { sourceId, fresh }),
+  explainStreamFailure: (sourceId: number) => invoke<string | null>("explain_stream_failure", { sourceId }),
   resetTrackPrefs: () => invoke<number>("reset_track_prefs"),
   saveProgress: (p: ProgressIn) => invoke<void>("save_progress", { p }),
   setWatched: (sourceId: number, kind: "movie" | "episode", id: number, watched: boolean) =>
