@@ -10,6 +10,7 @@ mod urls;
 mod redact;
 mod vod;
 mod vod_sync;
+mod updates;
 #[cfg(test)]
 mod cached_import_test;
 
@@ -114,6 +115,7 @@ pub(crate) type Res<T> = Result<T, String>;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppInfo {
+    version: String,
     dev_data: Option<String>,
     stream_override: Option<String>,
     allow_network: bool,
@@ -140,8 +142,9 @@ mod clock_tests {
 }
 
 #[tauri::command]
-fn app_info(s: State<AppState>) -> AppInfo {
+fn app_info(app: AppHandle, s: State<AppState>) -> AppInfo {
     AppInfo {
+        version: app.package_info().version.to_string(),
         dev_data: s.dev.data_dir.as_ref().map(|d| d.display().to_string()),
         stream_override: s.dev.stream_override.clone(),
         allow_network: s.dev.allow_network,
@@ -824,7 +827,7 @@ pub(crate) fn show_main(app: &AppHandle) {
     let _ = app.emit("app-shown", ());
 }
 
-fn shutdown_player(p: Arc<Player>) {
+pub(crate) fn shutdown_player(p: Arc<Player>) {
     #[cfg(target_os = "macos")]
     {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -905,6 +908,8 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Pending::default())
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
@@ -1030,7 +1035,7 @@ pub fn run() {
             play_channel, play_catchup, player_stop,
             vod_categories, vod_items, movie_info, series_info, play_vod, save_progress, set_watched,
             continue_watching, search_vod, player_command, player_set, player_get,
-            video_rect, set_fullscreen, set_pip, set_tray_recording
+            video_rect, set_fullscreen, set_pip, set_tray_recording, updates::check_update, updates::install_update
         ])
         .build(tauri::generate_context!())
         .expect("failed to build app")

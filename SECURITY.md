@@ -29,9 +29,17 @@ FFmpeg themselves (please report those upstream).
 - Playlist logins are stored **unencrypted** in the app's local SQLite database
   (`iptv.db` in the app's data folder), readable by anyone with access to your
   user account. Keeping them in the system keychain is planned.
-- The app talks only to your provider (playlist, guide, streams) and to the hosts
-  your provider lists for channel logos and posters. It has no accounts, no
-  telemetry and no update checks.
+- The app talks only to your provider (playlist, guide, streams), to the hosts
+  your provider lists for channel logos and posters, and to GitHub, where it
+  reads `latest.json` from this repository's releases to check for updates. It
+  has no accounts and no telemetry.
+- Updates are signed with the project's updater key (minisign, Ed25519). The app
+  verifies the signature and the version it was signed for before installing, and
+  only accepts updates over HTTPS. The private key is held by the maintainer and
+  stored in a protected GitHub environment that only version tags on `main` can
+  use, and every release run waits for the maintainer's approval before it can
+  read the key. Only admins can create version tags, and nothing that runs on
+  pull requests can see the key.
 - Logins are masked in the app's log output (`username=***`, `/live/***/***/`).
 - The interface runs under a strict Content Security Policy; logos and posters
   are fetched by the app itself and shown only if they are images.

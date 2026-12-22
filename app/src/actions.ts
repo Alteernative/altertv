@@ -579,6 +579,30 @@ async function showAsRecording(sourceId: number, key: string, catchup: boolean) 
   set({ playing: c, playingCatchup: catchup, playState: "opening", playError: null, stats: null, prevPlaying: get().playing ?? get().prevPlaying });
 }
 
+const UPDATE_EVERY_MS = 12 * 3600 * 1000;
+
+export async function checkForUpdate(manual: boolean) {
+  const u = get().upd;
+  if (u.state === "checking" || u.state === "downloading" || u.state === "installing") return;
+  set({ upd: { ...u, state: "checking", error: null } });
+  try {
+    const info = await api.checkUpdate();
+    set(s => ({ upd: { ...s.upd, state: info ? "available" : "current", info, checkedAt: nowS() } }));
+    if (info && !manual && u.info?.version !== info.version) toast(`AlterTV ${info.version} is available · Settings › Updates`);
+  } catch (e) {
+    set(s => ({ upd: manual ? { ...s.upd, state: "error", info: null, error: errText(e) } : { ...s.upd, state: s.upd.info ? "available" : "idle" } }));
+  }
+}
+
+export async function installUpdate() {
+  set(s => ({ upd: { ...s.upd, state: "downloading", got: 0, total: null, error: null } }));
+  try {
+    await api.installUpdate();
+  } catch (e) {
+    set(s => ({ upd: { ...s.upd, state: "error", error: errText(e) } }));
+  }
+}
+
 let started = false;
 export async function init() {
   if (started) return;
@@ -586,6 +610,12 @@ export async function init() {
   const info = await api.appInfo();
   setClockOffset(info.clockOffset);
   set({ info, now: nowS(), ft: nowS() });
+  on.updateProgress(p => set(s => ({ upd: { ...s.upd, got: p.downloaded, total: p.total } })));
+  on.updateInstalling(() => set(s => ({ upd: { ...s.upd, state: "installing" } })));
+  if (!info.devData) {
+    window.setTimeout(() => checkForUpdate(false), 8000);
+    window.setInterval(() => checkForUpdate(false), UPDATE_EVERY_MS);
+  }
   if (info.playerReady) restoreAudio().catch(() => undefined);
   on.importProgress(p => set(s => ({ importing: { ...s.importing, [p.sourceId]: p } })));
   on.importDone(async d => {

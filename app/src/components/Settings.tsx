@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Group, type NewSource, type SourceInfo } from "../api";
-import { chooseRecordingsFolder, hideGroups, moveGroupTo, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
+import { checkForUpdate, chooseRecordingsFolder, hideGroups, installUpdate, moveGroupTo, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
 import { startRowDrag } from "../drag";
 import { set, useStore } from "../store";
 import { THEMES, type Density } from "../themes";
@@ -299,6 +299,57 @@ function GroupsManager() {
   );
 }
 
+function UpdatesCard() {
+  const info = useStore(s => s.info);
+  const upd = useStore(s => s.upd);
+  const activeRec = useStore(s => s.activeRec);
+  if (!info) return null;
+  const busy = upd.state === "checking" || upd.state === "downloading" || upd.state === "installing";
+  const pct = upd.total ? Math.min(100, Math.round((upd.got / upd.total) * 100)) : null;
+  const status =
+    upd.state === "checking" ? "Checking for updates…"
+      : upd.state === "current" ? `Up to date · checked at ${fmt(upd.checkedAt ?? 0)}`
+        : upd.state === "available" && upd.info ? `Version ${upd.info.version} is available`
+          : upd.state === "downloading" ? `Downloading ${upd.info?.version ?? "the update"}…${pct !== null ? ` ${pct}%` : ""}`
+            : upd.state === "installing" ? "Installing… AlterTV will restart by itself"
+              : upd.state === "error" ? (upd.info ? "The update didn't work" : "Couldn't check for updates")
+                : info.devData ? "Developer launch: AlterTV doesn't check for updates by itself"
+                  : "AlterTV checks for updates when it starts";
+  const canInstall = !!upd.info && upd.state === "available";
+  return (
+    <div className="card upd">
+      <div className="opt">
+        <div>
+          AlterTV {info.version}
+          <small>{status}</small>
+        </div>
+        {canInstall ? (
+          <button
+            className="btn sm pri"
+            disabled={!!info.devData || activeRec !== null}
+            title={info.devData ? "Install updates from the release page when AlterTV runs from a developer launcher" : activeRec !== null ? "Finish the recording first" : undefined}
+            onClick={installUpdate}
+          >
+            <Icon id="refresh" sm /> Install and restart
+          </button>
+        ) : (
+          <button className="btn sm" disabled={busy} onClick={() => checkForUpdate(true)}>
+            <Icon id="refresh" sm /> Check for updates
+          </button>
+        )}
+      </div>
+      {(upd.state === "downloading" || upd.state === "installing") && (
+        <div className="upd-bar"><i style={{ width: `${upd.state === "installing" ? 100 : pct ?? 8}%` }} /></div>
+      )}
+      {canInstall && activeRec !== null && <div className="upd-note">A recording is in progress. Install the update after it ends.</div>}
+      {canInstall && upd.info?.notes && <div className="upd-notes">{upd.info.notes.replace(/^#+\s*/gm, "")}</div>}
+      {upd.state === "error" && upd.error && (
+        <div className="upd-note err">{upd.error} You can also download the latest version from github.com/Alteernative/altertv/releases.</div>
+      )}
+    </div>
+  );
+}
+
 export function Settings() {
   const sources = useStore(s => s.sources);
   const theme = useStore(s => s.theme);
@@ -319,6 +370,8 @@ export function Settings() {
     <section className="view on">
       <div className="set">
         <h2>Settings</h2>
+        <h3>Updates</h3>
+        <UpdatesCard />
         <h3>Playlists</h3>
         {sources.map(s => <SourceCard key={s.id} s={s} />)}
         {adding ? (

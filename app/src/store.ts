@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type {
   AppInfo, Channel, ContinueItem, Episode, GroupRef, Groups, ImportProgress, MovieDetail, PlayerStats, Prog, Reminder, SeriesDetail,
-  SourceInfo, VodCategory, VodItem, VodKind,
+  SourceInfo, UpdateInfo, VodCategory, VodItem, VodKind,
 } from "./api";
 import { applyLook, readDensity, readTheme, type Density, type ThemeId } from "./themes";
 import { nowS } from "./util";
@@ -46,6 +46,15 @@ export type Detail =
   | { kind: "series"; data: SeriesDetail; season: number }
   | { kind: "loading"; title: string }
   | null;
+
+export interface UpdateUI {
+  state: "idle" | "checking" | "current" | "available" | "downloading" | "installing" | "error";
+  info: UpdateInfo | null;
+  got: number;
+  total: number | null;
+  error: string | null;
+  checkedAt: number | null;
+}
 
 export interface PlayerUI {
   mode: "live" | "catchup" | "movie" | "episode";
@@ -111,6 +120,7 @@ export interface State {
   volFlash: number;
   renaming: number | null;
   reorder: boolean;
+  upd: UpdateUI;
 }
 
 let state: State = {
@@ -156,6 +166,7 @@ let state: State = {
   volFlash: 0,
   renaming: null,
   reorder: false,
+  upd: { state: "idle", info: null, got: 0, total: null, error: null, checkedAt: null },
 };
 
 applyLook(state.theme, state.density);

@@ -103,12 +103,20 @@ export interface NewSource {
 }
 
 export interface AppInfo {
+  version: string;
   devData: string | null;
   streamOverride: string | null;
   allowNetwork: boolean;
   clockOffset: number;
   playerReady: boolean;
   playerError: string | null;
+}
+
+export interface UpdateInfo {
+  version: string;
+  current: string;
+  notes: string | null;
+  date: number | null;
 }
 
 export interface ImportProgress {
@@ -292,6 +300,8 @@ export const epgKey = (c: { sourceId: number; epg: string | null }) => `${c.sour
 
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
+  installUpdate: () => invoke<void>("install_update"),
   listSources: () => invoke<SourceInfo[]>("list_sources"),
   addSource: (src: NewSource) => invoke<number>("add_source", { src }),
   getSourceForEdit: (id: number) => invoke<NewSource>("get_source_for_edit", { id }),
@@ -396,6 +406,9 @@ export interface RecordingStarted {
 
 export const on = {
   appHidden: (f: () => void): Promise<UnlistenFn> => listen("app-hidden", () => f()),
+  updateProgress: (f: (p: { downloaded: number; total: number | null }) => void): Promise<UnlistenFn> =>
+    listen<{ downloaded: number; total: number | null }>("update-progress", e => f(e.payload)),
+  updateInstalling: (f: () => void): Promise<UnlistenFn> => listen("update-installing", () => f()),
   recordingWarning: (f: (p: RecordingWarning) => void): Promise<UnlistenFn> =>
     listen<RecordingWarning>("recording-warning", e => f(e.payload)),
   recordingStarted: (f: (p: RecordingStarted) => void): Promise<UnlistenFn> =>

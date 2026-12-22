@@ -62,5 +62,17 @@
         "installerIcon": "icons/icon.ico"
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM3OUU1NzlBREJGNjU3QTQKUldTa1YvYmJtbGVlTnlOU0s3NElxVUtNVThaaUsvR1piS2RtYUZxcWllOWhjMVBMMVBiNStXeEoK",
+      "endpoints": [
+        "https://github.com/Alteernative/altertv/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      },
+      "requireSignedVersion": true
+    }
   }
 }

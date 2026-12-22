@@ -27,13 +27,36 @@ Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `build`. Scop
 
 ## Versions
 
-[Semantic Versioning](https://semver.org/). The version lives in three places and must match:
-`app/package.json`, `app/src-tauri/Cargo.toml`, `app/src-tauri/tauri.conf.json`.
+[Semantic Versioning](https://semver.org/). The version lives in these files and must match:
+`app/package.json`, `app/package-lock.json`, `app/src-tauri/Cargo.toml` (and `Cargo.lock`),
+`app/src-tauri/tauri.conf.json`.
 
 - `0.x` while features are still landing; minor bump per finished phase/feature set, patch for fixes.
-- Release = bump the three files in a `chore/release-x.y.z` branch, merge, then tag on `main`:
-  `git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z`.
 - Changes are listed in `CHANGELOG.md` under `Unreleased` as they merge.
+
+## Releasing
+
+1. In a `chore/release-x.y.z` branch: bump the version files above, rename `Unreleased` in
+   `CHANGELOG.md` to `[x.y.z] - YYYY-MM-DD` (its text becomes the release notes and the notes shown
+   in the app), open a PR and merge it.
+2. Tag the merge commit on `main`: `git tag -a vX.Y.Z -m "AlterTV X.Y.Z" && git push origin vX.Y.Z`.
+3. The **Release** workflow (`.github/workflows/release.yml`) checks that the tag points to a commit
+   on `main` and that the tag, the version files and the changelog agree, then waits for approval:
+   open the run and **Review deployments › release › Approve**. It then builds both platforms, signs
+   the update files and creates a **draft** release with the installer, the DMG, the macOS update
+   archive and `latest.json`.
+4. Check the draft, then **Publish** it. That is the moment installed copies start offering the
+   update; until then nobody sees it.
+
+To try the pipeline without releasing, run the Release workflow by hand (Actions › Release › Run
+workflow): it builds and signs everything and keeps the files as an artifact instead of publishing.
+
+The updater signing key and its password are held by the maintainer and stored as the
+`TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets of the protected `release`
+environment (only `v*` tags and `main` may use it, with the maintainer as required reviewer). A
+ruleset lets only admins create, move or delete `v*` tags. Both must be
+backed up: if the key is lost, installed copies can't verify any future update and everyone has to
+reinstall by hand. The public key is in `app/src-tauri/tauri.conf.json`.
 
 ## Never committed
 

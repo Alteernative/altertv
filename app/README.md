@@ -130,6 +130,7 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S68 | `src-tauri/src/lib.rs` | macOS: on quit, mpv shuts down on another thread while the main thread keeps the run loop going, for at most 8 s | Destroying mpv on the main thread deadlocks: its video thread needs the main thread | Stop mpv before the run loop ends |
 | S69 | `src-tauri/src/lib.rs` | macOS: sets `MPVBUNDLE=true` so mpv doesn't replace the Dock icon, and points Vulkan at the bundled MoltenVK (`VK_DRIVER_FILES`) unless already set | mpv sets its own icon when its window opens; `gpu-next` needs Vulkan | Keep; re-check on libmpv upgrades |
 | S70 | `mpv-scripts/pip-controls.lua` | macOS: picture-in-picture controls are drawn by an mpv Lua script inside mpv's window; the app turns them on and off with `script-message altertv-pip-mode` | The web view can't draw over mpv's separate picture-in-picture window | Native overlay view |
+| S71 | `src-tauri/src/updates.rs`, `.github/workflows/release.yml` | The macOS update path (download, replace the app, relaunch) is built and signed in CI but has not yet been run on a Mac; an app started from the DMG instead of Applications can't replace itself and only shows the error | The Windows path was tested end to end | Update a real Mac install once, then remove this line |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)
