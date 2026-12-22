@@ -8,10 +8,11 @@ recently watched, reminders, catchup, full-screen player, 4 themes.
 Phase 2 (in progress): movies and series (Xtream) — categories, per-category lists, detail pages with provider tech
 info, resume / watched state, continue watching, next-episode prompt, search over saved lists.
 
-Provider traffic for movies and series is on demand only: category names at refresh (2 requests), one list request
-when a category is opened (cached 12 h, Refresh button forces it), one info request when a detail page opens
-(cached 24 h). Nothing is fetched while scrolling, hovering or moving the keyboard focus through categories; all
-requests share one 4 s pacing gate and run one at a time.
+Provider traffic for movies and series: category names at refresh (2 requests), the whole movie and series catalogue
+once a day and on Refresh all (1 request each, `vod_sync.rs`), one list request when a category is opened whose saved
+list is missing or older than 26 h (Refresh button forces it), and one info request when a detail page opens (cached
+24 h). Nothing is fetched while scrolling, hovering or moving the keyboard focus through categories. Requests run one
+at a time: bulk imports 4 s apart, requests the user is waiting for 1 s apart.
 
 ## Run (development, no provider traffic)
 
@@ -65,8 +66,8 @@ Code is comment-free by convention; every workaround is listed here instead.
 
 | # | Where | Shortcut | Why | Proper fix |
 |---|---|---|---|---|
-| S1 | `player/window.rs` | Finds mpv's video window by its internal class name `"mpv"` and forces it to `HWND_BOTTOM` | Only way found to keep video under the WebView | Re-verify on every libmpv upgrade; fail loudly (already logs) |
-| S2 | `player/window.rs` | Retries 40 × 50 ms to find that window after `video-reconfig` | mpv creates it asynchronously | Hook window creation (`SetWinEventHook`) |
+| S1 | `player/window.rs` | Windows: finds mpv's video window by its internal class name `"mpv"` and forces it to `HWND_BOTTOM` | Only way found to keep video under the WebView | Re-verify on every libmpv upgrade; fail loudly (already logs) |
+| S2 | `player/window.rs` | Windows: retries 40 × 50 ms to find that window after `video-reconfig` | mpv creates it asynchronously | Hook window creation (`SetWinEventHook`) |
 | S3 | `player/mod.rs` | 1 Hz polling of ~35 properties as strings (+2 parsed as JSON) | Fastest to wire | `mpv_observe_property` with typed formats |
 | S4 | `player/mod.rs` | Single connection = wait for mpv `end-file` (max 5 s) before `loadfile`; refuses to open if it times out | `end-file` is the closest signal to socket close | Verify against the provider's `active_cons` once; the local server showed max 1 |
 | S5 | `db.rs` | Provider credentials stored in plain text in SQLite | Simplest | Windows Credential Manager (DPAPI) |
@@ -76,7 +77,6 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S9 | `import/mod.rs` | Each refresh deletes and reinserts the source's rows and rebuilds the *whole* FTS index | Simple and fast enough (~16 s) | Diff by `ext_key`, incremental FTS |
 | S10 | `search.rs` | Channel candidates capped at 2000, programme scan at 400 per section (UI shows "400+") | Bounded latency | Paging when a section is expanded |
 | S11 | `search.rs` | Fuzzy fallback loads all channels and runs Levenshtein each time | Only runs when nothing matched | Cache normalised names in memory |
-| S12 | `src/components/Icon.tsx` | Logos load straight from provider-supplied URLs (logo CDN), no cache | Same as the mockup | Local logo cache in the app data dir |
 | S13 | `src/epg.ts` | Guide cache (6 h chunks) and description cache never evicted | Simple | LRU by chunk |
 | S14 | `src/components/Player.tsx` | Channel list in the player renders the whole group (up to ~1000 rows) | Simple | Virtualise like the grid |
 | S15 | `src/styles/app.css` | Video hole = a 200vmax box-shadow around the preview, clipped by `.top { overflow: hidden }` | No CSS way to punch a hole in a parent background | Keep; document the constraint for layout changes |
@@ -84,22 +84,19 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S17 | `src/actions.ts` | Reminders: toast only, checked every 15 s while the app runs | Phase 2 feature | Windows toast notifications |
 | S19 | `src-tauri/vendor/` | Prebuilt GPL `libmpv-2.dll` | Fastest route | LGPL build before distribution |
 | S20 | `src/components/EpgGrid.tsx` | Hook dependency lint warnings left (deps bucketed by hour on purpose) | Avoids refetch on every scroll pixel | Move fetching into a small scheduler |
-| S22 | `src/actions.ts` | No automatic reconnect: a dropped stream shows "Stream ended" | Single-connection account; a naive retry loop could flood | Reconnect with backoff (≥ 5 s, capped attempts), only after `end-file` |
 | S23 | `import/mod.rs` | M3U channel identity = `tvg-id` + name (favourites survive password changes, but renamed channels lose them) | URL contained credentials | Fuzzy re-match on refresh |
 | S24 | `src/components/*` | `useStore(s => s.x)` calls used only to force re-renders; several hook/purity lint warnings (11 total) | Fast port of the mockup | Derive selection in the store; clean up lint |
-| S25 | `src/components/Icon.tsx` | Logo images bypass the dev network guard (WebView loads them directly) | Logos come from a logo CDN, not the stream server | Route through the logo cache (S12) |
+| S25 | `src-tauri/src/images.rs` | Logos and posters are downloaded by the app even with `IPTV_DEV_DATA` set or network disabled in debug builds | They come from logo CDNs and TMDB, not the stream server | Honour the dev network guard |
 | S26 | `lib.rs` | DB writes during an import wait on SQLite's busy timeout (up to 30 s), off the UI thread but slow | One writer at a time in SQLite | Queue writes or shorten the import transaction |
 | S27 | `src/actions.ts` | Up/Down zapping in the player waits 500 ms after the last key before opening the stream | Avoid one provider connection per key press | Keep; tune the delay |
 | S28 | `src-tauri/src/import/fetch.rs` | Offline data: files named `vod_streams_{cat}`, `series_{cat}`, `vod_info_{id}`, `series_info_{id}` (+ four legacy names mapped by fixed id); anything else returns `offline:` | Research cache | Keep for dev |
-| S29 | `src-tauri/src/vod.rs` | Movie/series search is a `LIKE` scan over lists already saved (opened categories only) | Never download the full 128k-movie list | FTS5 table over `vod`, optional full-list sync with user consent |
-| S30 | `src-tauri/src/vod.rs` | List TTL 12 h, info TTL 24 h, fixed | Bounded provider traffic | Per-source setting |
+| S29 | `src-tauri/src/vod.rs` | Movie/series search is a `LIKE` scan over the saved catalogue | Fast enough on the saved lists | FTS5 table over `vod` |
+| S30 | `src-tauri/src/vod.rs` | List TTL 26 h (just over the daily catalogue download), info TTL 24 h, fixed | Bounded provider traffic | Per-source setting |
 | S31 | `src-tauri/src/vod.rs` | Watched at ≥ 90 %; a replay stopped under 30 s keeps the watched mark, later progress replaces it | Matches common players | Setting |
 | S32 | `src/components/VodView.tsx` | Poster grid renders 120 at a time, more on scroll (not windowed) | Largest cached category is 865 | Window like the EPG grid if categories reach many thousands |
-| S33 | `src/components/VodView.tsx` | Posters, backdrops and stills load straight from TMDB URLs given by the provider | Same as logos (S12) | Image cache |
 | S34 | `src/vod.ts` | Progress saved every 10 s from the 1 Hz stats feed and on close; a crash loses up to 10 s | Uses existing stats | Save on `end-file` from Rust |
 | S35 | `src/vod.ts` | Next episode only from the series page that started playback; Continue watching opens the detail page rather than playing directly | Avoid extra info requests | Keep |
 | S36 | — | No trailer playback, no VOD favourites, no "recently added" across categories | Scope | Phase 2 follow-ups |
-| S37 | `src-tauri/src/lib.rs` | Clicking several categories quickly queues one paced list request each; results for abandoned ones are discarded but the requests still go out | One lock around VOD fetches | Generation check inside the `vod_fetch` lock |
 | S38 | `src-tauri/src/lib.rs` | Movie detail falls back to the list row (no tech info, cast, backdrop) when `get_vod_info` fails or is not cached; Play still works | Offline data has one movie info | Keep |
 | S39 | `src/actions.ts` | Volume capped at 100 % (no mpv boost up to 130 %) and applied globally, not per channel | Simple, predictable | Optional boost setting |
 | S40 | `run-real-streams.cmd` | Real-stream launcher still reads the catalogue from the cached research files (`IPTV_DEV_DATA`) | Avoid re-downloading 250 MB of guide on a trial account | Normal first-run import once a permanent account exists |
@@ -125,6 +122,14 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S60 | `src-tauri/src/recording.rs` | The window is shown when a scheduled recording's warning starts, even if it was hidden | The warning must be cancellable | Setting to keep it hidden |
 | S61 | `src-tauri/src/lib.rs` | Tray icon position is not verified on screen (Windows hides new icons in the overflow arrow by default) | Checked only through the window state | Check the icon manually once |
 | S62 | `src-tauri/src/recording.rs` | Joining paused recording parts polls (every 200 ms, up to 10 s) until each part's size is stable and, on Windows, no other process has it open | mpv closes `stream-record` files after the property change returns; no event says when | An mpv event or property for "recorder closed" |
+| S63 | `src-tauri/src/vod_sync.rs` | Daily catalogue download only runs while the app is open, with fixed timings: first check 90 s after start, then hourly; once every 24 h per source, 6 h after a failure, 1 min between downloads | Light on the provider, no background service | Settings; skip unchanged catalogues if providers allow it |
+| S64 | `src-tauri/src/images.rs` | Image cache: fixed 30 days unused before deletion, 8 MB per image, 6 downloads at once, failed URLs not retried until restart | Simple, bounded | Settings; size cap for the cache folder |
+| S65 | `player/window.rs` | macOS: mpv's `wid` does not work, so mpv's own video window is attached as a child window behind the AlterTV window; found by retrying 40 × 50 ms | Only way found to show video inside the app window | mpv render API (`mpv_render_context`) into the app's view |
+| S66 | `player/window.rs` | macOS: replaces methods of mpv's video window class at runtime (`class_replaceMethod`): while attached it refuses keyboard focus and keeps the frame it is given (`constrainFrameRect`); in picture in picture mpv's own behaviour applies | mpv's window takes the keyboard (Escape went to mpv) and stays below the menu bar and notch (video 38 pt too low in full screen) | Same as S65; re-verify on every libmpv upgrade |
+| S67 | `player/window.rs` | macOS: the video window's height follows the page height the interface reports with `video_rect`, because the web view runs under the title bar | Lines the video up with the page | Same as S65 |
+| S68 | `src-tauri/src/lib.rs` | macOS: on quit, mpv shuts down on another thread while the main thread keeps the run loop going, for at most 8 s | Destroying mpv on the main thread deadlocks: its video thread needs the main thread | Stop mpv before the run loop ends |
+| S69 | `src-tauri/src/lib.rs` | macOS: sets `MPVBUNDLE=true` so mpv doesn't replace the Dock icon, and points Vulkan at the bundled MoltenVK (`VK_DRIVER_FILES`) unless already set | mpv sets its own icon when its window opens; `gpu-next` needs Vulkan | Keep; re-check on libmpv upgrades |
+| S70 | `mpv-scripts/pip-controls.lua` | macOS: picture-in-picture controls are drawn by an mpv Lua script inside mpv's window; the app turns them on and off with `script-message altertv-pip-mode` | The web view can't draw over mpv's separate picture-in-picture window | Native overlay view |
 | S21 | `player/mod.rs` | `wid` = HWND truncated to `u32` | Required: sign-extended values make mpv open its own window | Keep (correct on Windows) |
 
 ## Real provider check (2026-12-20 18:12, release exe, `dev-data/provider-check.sh`)
