@@ -4,6 +4,7 @@ export interface RowDrag {
   count: number;
   rowH: number;
   top: number;
+  edge?: number;
   onTarget: (to: number | null) => void;
   onDrop: (from: number, to: number) => void;
 }
@@ -14,7 +15,7 @@ export function startRowDrag(e: { button: number; clientY: number }, o: RowDrag)
   let y = y0, active = false, done = false, to = o.from, raf = 0;
   const tick = () => {
     const rect = o.el.getBoundingClientRect();
-    const top = rect.top + o.top + 40, bottom = rect.bottom - 40;
+    const top = rect.top + (o.edge ?? o.top) + 40, bottom = rect.bottom - 40;
     const v = y < top ? y - top : y > bottom ? y - bottom : 0;
     if (v) o.el.scrollTop += Math.max(-24, Math.min(24, v / 2));
     to = Math.max(0, Math.min(o.count, Math.round((y - rect.top + o.el.scrollTop - o.top) / o.rowH)));
