@@ -299,6 +299,30 @@ function GroupsManager() {
   );
 }
 
+function TrackMemory() {
+  const [n, setN] = useState<number | null>(null);
+  useEffect(() => {
+    api.countTrackPrefs().then(setN, () => setN(null));
+  }, []);
+  const forget = async () => {
+    const removed = await api.resetTrackPrefs().catch(() => 0);
+    setN(0);
+    toast(removed ? `Forgot audio and subtitle choices for ${removed} ${removed === 1 ? "title" : "titles"}` : "Nothing to forget");
+  };
+  return (
+    <div className="opt">
+      <div>
+        Remembered audio and subtitles
+        <small>
+          When you pick a track in the player, AlterTV uses the same language for the whole series or that movie next time
+          {n ? ` · ${n} ${n === 1 ? "title" : "titles"} saved` : ""}
+        </small>
+      </div>
+      <button className="btn sm" disabled={!n} onClick={forget}>Forget all</button>
+    </div>
+  );
+}
+
 function UpdatesCard() {
   const info = useStore(s => s.info);
   const upd = useStore(s => s.upd);
@@ -417,6 +441,7 @@ export function Settings() {
             <div>Audio order<small>Which language plays first when a title has several tracks. Applies to the next thing you start</small></div>
             <Seg value={audioOrder} options={[["original", "Original first"], ["english", "English first"], ["french", "French first"]]} onPick={setAudioOrder} />
           </div>
+          <TrackMemory />
           <div className="opt">
             <div>Read-ahead<small>Caps how far ahead VOD and catchup download. Applies after restart</small></div>
             <Seg value={readAhead} options={[["16", "16 MB"], ["32", "32 MB"], ["128", "128 MB"]]} onPick={setReadAhead} />

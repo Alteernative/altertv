@@ -25,6 +25,7 @@ movies and series, in one fast, keyboard-friendly app.
 - Custom channel order: press Reorder above the group list, then drag channels into the order you want
   inside a group, or use the right-click menu.
   The order survives playlist refreshes.
+- Remembers your audio and subtitle choice per series and per movie.
 - Zapping with the arrow keys or by typing a channel number, and an in-player
   channel list.
 - Automatic reconnect when a live stream drops.
