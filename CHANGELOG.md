@@ -4,22 +4,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
-### Fixed
-- Playing a recording works again (the stricter address check had blocked local files).
-- Playlist entries whose address contains spaces or `|options` are imported again; only http and https
-  addresses are supported, and the refresh message says how many other entries (rtmp, rtsp, udp...) were skipped.
-- Choosing a subtitle track without a language no longer saves "subtitles off" for the series or movie.
-- Right after switching channel, a refused stream no longer blames another device: the provider may still
-  count your previous stream for a minute, and the message says so.
-- A recording that stops early no longer holds up the next one while the reason is looked up.
-- Images: only the playlist's own address can be on your local network, not a guide address the playlist names.
+## [0.6.0] - 2026-12-22
 
 ### Added
 - Connections in use (Xtream Codes): the playlist card in Settings shows how many of the account's
   connections are in use, and says when it is this device or another one (click it to check again). When a
   stream or a recording fails because every connection is taken, the message says so, for example "Your
   account is already in use on another device (1 of 1 connections in use, according to your provider)".
-  The count is only asked when Settings opens and when a stream fails.
+  Right after you switch channel the provider may still count your previous stream for a minute; the
+  message then says so instead of blaming another device. The count is only asked when Settings opens and
+  when a stream fails.
 - Audio and subtitle choices are remembered: pick a track in the player and the same language is used
   for every episode of that series (other seasons and the next episode too) or for that movie next time.
   Turning subtitles off is remembered as well. A subtitle kind such as SDH or Forced is matched when the
@@ -41,8 +35,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ### Security
 - The player only accepts the commands and settings the app itself uses (pause, seek, volume, mute, audio
   and subtitle track); anything else sent to it is refused.
-- Channels, movies and recordings only play http and https addresses. A playlist entry pointing to a file,
-  a network share or another kind of address is skipped on import and refused at playback.
+- Channels, movies and episodes only play http and https addresses, and recordings only play their own
+  file. A playlist entry pointing to a file, a network share or another kind of address (rtmp, rtsp, udp...)
+  is skipped on import, and the refresh message says how many were skipped.
 - mpv no longer runs youtube-dl/yt-dlp or loads scripts and built-in helper scripts.
 - Downloads of playlists, guides and catalogues have connection and response timeouts and size limits, and
   addresses on your private network (router, NAS, localhost) are only contacted when they are your
