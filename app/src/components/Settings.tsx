@@ -213,6 +213,7 @@ function GroupOrder({ list }: { list: Group[] }) {
 function GroupsManager() {
   const groups = useStore(s => s.groups);
   const sources = useStore(s => s.sources);
+  const [confirming, setConfirming] = useState<number | null>(null);
   if (!groups?.groups.length) return null;
   return (
     <>
@@ -229,10 +230,40 @@ function GroupsManager() {
                 {src.name}
                 <small>{gs.length - hidden.length} of {gs.length} groups shown · right-click a group in the guide to rename or hide it</small>
               </div>
-              <button className="btn sm" onClick={() => resetGroups(src.id)}>
+              <button className="btn sm" disabled={confirming === src.id} onClick={() => setConfirming(src.id)}>
                 <Icon id="refresh" sm /> Reset groups and channel order
               </button>
             </div>
+            {confirming === src.id && (
+              <div className="gm-confirm" role="alertdialog" aria-label="Confirm reset">
+                <div>
+                  <b>Reset everything for {src.name}?</b>
+                  <small>Group order, renamed groups, hidden groups and the channel order in every group go back to the provider's defaults. This can't be undone.</small>
+                </div>
+                <button
+                  className="btn sm"
+                  autoFocus
+                  onClick={() => setConfirming(null)}
+                  onKeyDown={e => {
+                    if (e.key === "Escape") {
+                      e.stopPropagation();
+                      setConfirming(null);
+                    }
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="btn sm danger"
+                  onClick={() => {
+                    setConfirming(null);
+                    resetGroups(src.id);
+                  }}
+                >
+                  Reset
+                </button>
+              </div>
+            )}
             <div className="gm-sec">Order <small>drag a group, or use the arrows · hidden groups stay at the end</small></div>
             <GroupOrder list={gs.filter(g => !g.hidden)} />
             <div className="gm-sec">Countries <small>click to hide or show every group of a country</small></div>

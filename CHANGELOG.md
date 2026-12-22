@@ -16,7 +16,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ### Changed
 - Settings › Groups: the reset button is now Reset groups and channel order. Besides group order, names
-  and hidden groups, it also puts every group's channels back in the provider's order.
+  and hidden groups, it also puts every group's channels back in the provider's order. It now asks for
+  confirmation first.
 
 ## [0.5.0] - 2026-12-21
 

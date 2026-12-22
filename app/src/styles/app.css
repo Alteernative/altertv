@@ -101,6 +101,11 @@ body.player-open #app, body.player-open .hints { visibility: hidden; }
 .player .bar .ctrls { grid-column: 3; grid-row: 3; align-self: center; align-items: center; margin: -12px 0; }
 .grp.renaming { cursor: default; }
 .grp-rename { flex: 1; min-width: 0; height: 26px; padding: 0 8px; background: var(--s1); border: 1px solid var(--ac); border-radius: var(--r-sm); color: var(--tx); font: inherit; outline: none; }
+.groups-mgr .gm-confirm { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 12px 14px; border-radius: var(--r); border: 1px solid color-mix(in srgb, var(--live) 55%, transparent); background: color-mix(in srgb, var(--live) 10%, transparent); }
+.groups-mgr .gm-confirm > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.groups-mgr .gm-confirm small { color: var(--tx2); line-height: 1.4; }
+.btn.danger { background: var(--live); border-color: transparent; color: #fff; }
+.btn.danger:hover { background: color-mix(in srgb, var(--live) 85%, #fff); }
 .groups-mgr .gm-sec { display: flex; align-items: center; gap: 10px; margin: 14px 0 8px; color: var(--tx2); font-size: 13px; }
 .groups-mgr .gm-sec small { color: var(--tx3); }
 .groups-mgr .gm-sec .btn { margin-left: auto; }
