@@ -4,6 +4,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Fixed
+- Playing a recording works again (the stricter address check had blocked local files).
+- Playlist entries whose address contains spaces or `|options` are imported again; only http and https
+  addresses are supported, and the refresh message says how many other entries (rtmp, rtsp, udp...) were skipped.
+- Choosing a subtitle track without a language no longer saves "subtitles off" for the series or movie.
+- Right after switching channel, a refused stream no longer blames another device: the provider may still
+  count your previous stream for a minute, and the message says so.
+- A recording that stops early no longer holds up the next one while the reason is looked up.
+- Images: only the playlist's own address can be on your local network, not a guide address the playlist names.
+
 ### Added
 - Connections in use (Xtream Codes): the playlist card in Settings shows how many of the account's
   connections are in use, and says when it is this device or another one (click it to check again). When a

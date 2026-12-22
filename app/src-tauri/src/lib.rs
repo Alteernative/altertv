@@ -59,7 +59,7 @@ pub(crate) struct AppState {
     player: OnceLock<Arc<Player>>,
     pub(crate) active_rec: Mutex<Option<i64>>,
     pub(crate) now_playing: Mutex<Option<recording::Playing>>,
-    pub(crate) stream_source: Mutex<Option<i64>>,
+    pub(crate) stream_source: Mutex<[Option<i64>; 2]>,
     pub(crate) rec_paused: Mutex<bool>,
     dev: DevConfig,
     importing: Mutex<HashSet<i64>>,
@@ -490,7 +490,7 @@ fn play_recording(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
     let path = recording::file_of(&s, id)?;
     recording::release_for_playback(&app, &s);
     recording::set_playing(&s, None);
-    s.player()?.load(&path, None)
+    s.player()?.load_local(std::path::Path::new(&path))
 }
 
 #[tauri::command(async)]
@@ -585,7 +585,10 @@ pub(crate) fn audio_languages(order: &str) -> &'static str {
 
 pub(crate) fn set_stream_source(s: &AppState, source_id: i64) {
     if let Ok(mut g) = s.stream_source.lock() {
-        *g = Some(source_id);
+        if g[0] != Some(source_id) {
+            g[1] = g[0];
+            g[0] = Some(source_id);
+        }
     }
 }
 
@@ -791,6 +794,7 @@ fn series_info(s: State<AppState>, source_id: i64, id: i64, refresh: bool) -> Re
 }
 
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 fn play_vod(app: AppHandle, s: State<AppState>, source_id: i64, kind: String, id: i64, ext: String, start: Option<f64>, tracks: Option<tracks::TrackKey>) -> Res<()> {
     recording::release_for_playback(&app, &s);
     let pref = match &tracks {
@@ -1064,7 +1068,7 @@ pub fn run() {
                 http: OnceLock::new(),
                 vod_fetch: Mutex::new(()),
                 vod_want: Mutex::new(None),
-                stream_source: Mutex::new(None),
+                stream_source: Mutex::new([None, None]),
                 clock_offset: offset,
                 active_rec: Mutex::new(None),
                 now_playing: Mutex::new(None),

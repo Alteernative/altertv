@@ -84,16 +84,14 @@ pub fn prune(app: &AppHandle) {
 
 fn source_hosts(app: &AppHandle) -> Vec<String> {
     let Some(s) = app.try_state::<crate::AppState>() else { return Vec::new() };
-    let urls: Vec<String> = s
-        .db
-        .with(|c| {
-            let mut st = c.prepare("SELECT url, coalesce(epg_url, '') FROM sources")?;
-            let rows = st.query_map([], |r| Ok([r.get::<_, String>(0)?, r.get::<_, String>(1)?]))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()
-        })
-        .map(|v| v.into_iter().flatten().filter(|u| !u.is_empty()).collect())
-        .unwrap_or_default();
+    let urls = s.db.with(source_urls).unwrap_or_default();
     crate::net::trusted_hosts(&urls.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+fn source_urls(c: &rusqlite::Connection) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare("SELECT url FROM sources WHERE url <> ''")?;
+    let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+    rows.collect()
 }
 
 fn fetch(url: &str, user_agent: &str, trusted: &[String]) -> Result<(String, Vec<u8>), String> {
@@ -214,6 +212,16 @@ mod tests {
         assert_eq!(percent_decode("http%3A%2F%2Fh%3A80%2Flogo%20a.png").as_deref(), Some("http://h:80/logo a.png"));
         assert_eq!(percent_decode("bad%2"), None);
         assert_eq!(percent_decode("bad%zz"), None);
+    }
+
+    #[test]
+    fn only_playlist_addresses_are_trusted() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE sources(url TEXT, epg_url TEXT); INSERT INTO sources VALUES('http://192.168.1.5:8080/get.php', 'http://10.0.0.9/epg.xml');").unwrap();
+        let urls = source_urls(&c).unwrap();
+        assert_eq!(urls, vec!["http://192.168.1.5:8080/get.php".to_string()]);
+        let hosts = crate::net::trusted_hosts(&urls.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(hosts.iter().all(|h| !h.contains("10.0.0.9")));
     }
 
     #[test]

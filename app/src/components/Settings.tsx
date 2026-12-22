@@ -23,7 +23,8 @@ function SourceCard({ s }: { s: SourceInfo }) {
   const busy = s.importing || !!progress;
   const [editing, setEditing] = useState(false);
   const [cons, setCons] = useState<Connections | null | "error">(null);
-  const xtream = s.kind === "xtream";
+  const devData = useStore(st => !!st.info?.devData);
+  const xtream = s.kind === "xtream" && !devData;
   const checkCons = useCallback(
     (fresh: boolean) => {
       if (xtream) api.accountConnections(s.id, fresh).then(setCons, () => setCons("error"));
@@ -69,12 +70,18 @@ function SourceCard({ s }: { s: SourceInfo }) {
         {s.kind === "xtream" && <div><b>{s.lastVod ? `${fmtDay(s.lastVod)} ${fmt(s.lastVod)}` : "never"}</b>Movies &amp; series updated</div>}
         {xtream && cons && cons !== "error" && (
           <div
-            className={cx("cons", cons.max > 0 && cons.active >= cons.max && !cons.thisDevice && "full")}
+            className={cx("cons", cons.max > 0 && cons.active >= cons.max && !cons.thisDevice && !cons.recentOwn && "full")}
             title="According to your provider; it can take a minute to update. Click to check again."
             onClick={() => checkCons(true)}
           >
             <b>{cons.active} / {cons.max}</b>
-            {cons.thisDevice ? "Connections in use (this device)" : cons.max > 0 && cons.active >= cons.max ? "Connections in use (another device)" : "Connections in use"}
+            {cons.thisDevice
+              ? "Connections in use (this device)"
+              : cons.max > 0 && cons.active >= cons.max
+                ? cons.recentOwn
+                  ? "Connections in use (maybe your last stream)"
+                  : "Connections in use (another device)"
+                : "Connections in use"}
           </div>
         )}
       </div>

@@ -631,7 +631,8 @@ export async function init() {
       return { importing: im };
     });
     const titles = d.summary?.titles ? `, ${d.summary.titles.toLocaleString()} movies & series` : "";
-    toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes${titles}` : `Refresh failed: ${d.error}`);
+    const odd = d.summary?.unsupported ? ` · ${d.summary.unsupported.toLocaleString()} entries skipped (only http and https addresses are supported)` : "";
+    toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes${titles}${odd}` : `Refresh failed: ${d.error}`);
     await reloadCatalogue();
     if (d.summary?.titles) for (const k of ["movie", "series"] as const) void afterVodSync(k);
   });

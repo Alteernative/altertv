@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const FRESH_FOR: Duration = Duration::from_secs(20);
+const PROVIDER_LAG: Duration = Duration::from_secs(90);
 
 static CACHE: Mutex<Option<HashMap<i64, (Instant, Connections)>>> = Mutex::new(None);
 
@@ -16,11 +17,20 @@ pub struct Connections {
     pub active: i64,
     pub max: i64,
     pub this_device: bool,
+    pub recent_own: bool,
 }
 
 impl Connections {
+    fn full(&self) -> bool {
+        self.max > 0 && self.active >= self.max
+    }
+
     pub fn full_elsewhere(&self) -> bool {
-        self.max > 0 && self.active >= self.max && !self.this_device
+        self.full() && !self.this_device && !self.recent_own
+    }
+
+    pub fn full_maybe_ours(&self) -> bool {
+        self.full() && !self.this_device && self.recent_own
     }
 
     pub fn describe(&self) -> String {
@@ -46,11 +56,16 @@ pub fn check(s: &AppState, source_id: i64, fresh: bool) -> Res<Option<Connection
     if src.kind != "xtream" {
         return Ok(None);
     }
-    let this_device = s.stream_source.lock().map(|g| *g == Some(source_id)).unwrap_or(false) && s.player().map(|p| p.is_open()).unwrap_or(false);
+    let [current, previous] = s.stream_source.lock().map(|g| *g).unwrap_or([None, None]);
+    let player = s.player().ok();
+    let this_device = current == Some(source_id) && player.is_some_and(|p| p.is_open());
+    let recent_own = !this_device
+        && (current == Some(source_id) || previous == Some(source_id))
+        && player.is_some_and(|p| p.connected_stream_closed_within(PROVIDER_LAG));
     if !fresh {
         if let Some((at, c)) = CACHE.lock().ok().and_then(|g| g.as_ref().and_then(|m| m.get(&source_id).cloned())) {
             if at.elapsed() < FRESH_FOR {
-                return Ok(Some(Connections { this_device, ..c }));
+                return Ok(Some(Connections { this_device, recent_own, ..c }));
             }
         }
     }
@@ -64,7 +79,7 @@ pub fn check(s: &AppState, source_id: i64, fresh: bool) -> Res<Option<Connection
         let info = Value::Object(u.clone()).to_string();
         let _ = s.db.with(|c| c.execute("UPDATE sources SET info=? WHERE id=?", rusqlite::params![info, source_id]));
     }
-    let c = Connections { active, max, this_device };
+    let c = Connections { active, max, this_device, recent_own };
     if let Ok(mut g) = CACHE.lock() {
         g.get_or_insert_with(HashMap::new).insert(source_id, (Instant::now(), c.clone()));
     }
@@ -73,7 +88,12 @@ pub fn check(s: &AppState, source_id: i64, fresh: bool) -> Res<Option<Connection
 
 pub fn explain_failure(s: &AppState, source_id: i64) -> Option<String> {
     let c = check(s, source_id, true).ok().flatten()?;
-    c.full_elsewhere().then(|| format!("your account is already in use on another device ({})", c.describe()))
+    if c.full_elsewhere() {
+        return Some(format!("your account is already in use on another device ({})", c.describe()));
+    }
+    c.full_maybe_ours().then(|| {
+        format!("every connection on your account is in use ({}); your previous stream may still be counted, so try again in a minute", c.describe())
+    })
 }
 
 #[cfg(test)]
@@ -92,11 +112,15 @@ mod tests {
 
     #[test]
     fn only_blames_other_devices() {
-        let full = Connections { active: 1, max: 1, this_device: false };
+        let full = Connections { active: 1, max: 1, this_device: false, recent_own: false };
         assert!(full.full_elsewhere());
         assert!(!Connections { this_device: true, ..full.clone() }.full_elsewhere());
-        assert!(!Connections { active: 1, max: 2, this_device: false }.full_elsewhere());
-        assert!(!Connections { active: 0, max: 0, this_device: false }.full_elsewhere());
+        assert!(!Connections { active: 1, max: 2, ..full.clone() }.full_elsewhere());
+        assert!(!Connections { active: 0, max: 0, ..full.clone() }.full_elsewhere());
+        let lagging = Connections { recent_own: true, ..full.clone() };
+        assert!(!lagging.full_elsewhere());
+        assert!(lagging.full_maybe_ours());
+        assert!(!full.full_maybe_ours());
         assert_eq!(full.describe(), "1 of 1 connections in use, according to your provider");
     }
 }

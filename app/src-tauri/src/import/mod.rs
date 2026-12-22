@@ -25,6 +25,7 @@ pub struct Summary {
     pub channels: u64,
     pub programmes: u64,
     pub skipped_programmes: u64,
+    pub unsupported: u64,
     pub titles: u64,
     pub seconds: f64,
 }
@@ -173,7 +174,7 @@ fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &
     Ok(r)
 }
 
-fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64), String> {
+fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64, u64), String> {
     let send = |stage, done, message: String| p(Progress { source_id: s.id, stage, done, message });
     send("channels", 0, "Reading playlist".into());
     let mut group_order: Vec<(String, String)> = vec![];
@@ -219,7 +220,7 @@ fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
     }
     tx.execute("UPDATE sources SET last_refresh=unixepoch() WHERE id=?", [s.id]).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
-    Ok(r)
+    Ok((r.0, r.1, header.unsupported))
 }
 
 fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64), String> {
@@ -280,8 +281,11 @@ pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch:
     let t0 = Instant::now();
     let mut c = crate::db::open(db_path).map_err(|e| e.to_string())?;
     let s = load_source(&c, source_id)?;
-    let (groups, channels) = match s.kind.as_str() {
-        "xtream" => import_xtream_live(&mut c, &s, fetch, p)?,
+    let (groups, channels, unsupported) = match s.kind.as_str() {
+        "xtream" => {
+            let (g, n) = import_xtream_live(&mut c, &s, fetch, p)?;
+            (g, n, 0)
+        }
         "m3u" => import_m3u(&mut c, &s, fetch, p)?,
         k => return Err(format!("unknown source kind {k}")),
     };
@@ -306,7 +310,7 @@ pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch:
         }
     }
     c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").map_err(|e| e.to_string())?;
-    let sum = Summary { groups, channels, programmes, skipped_programmes, titles, seconds: t0.elapsed().as_secs_f64() };
+    let sum = Summary { groups, channels, programmes, skipped_programmes, unsupported, titles, seconds: t0.elapsed().as_secs_f64() };
     p(Progress { source_id, stage: "done", done: channels, message: format!("{channels} channels, {programmes} programmes in {:.1} s", sum.seconds) });
     Ok(sum)
 }
