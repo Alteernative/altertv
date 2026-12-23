@@ -57,6 +57,20 @@ pub struct Group {
     pub original: String,
     pub cc: String,
     pub count: i64,
+    pub total: i64,
+    pub hidden: bool,
+}
+
+pub const NOT_HIDDEN: &str = "NOT EXISTS(SELECT 1 FROM channel_hidden h WHERE h.source_id=c.source_id AND h.group_ext=g.ext_id AND h.ext_key=c.ext_key)";
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeChannel {
+    pub group_id: i64,
+    pub key: String,
+    pub num: i64,
+    pub dn: String,
+    pub quality: String,
     pub hidden: bool,
 }
 
@@ -81,7 +95,8 @@ pub struct Groups {
 pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
     let mut st = c.prepare(&format!(
         "SELECT g.id, g.source_id, g.ext_id, g.name, coalesce(p.name, g.dn), g.dn, g.cc,
-           (SELECT count(*) FROM channels c WHERE c.group_id=g.id), coalesce(p.hidden, 0)
+           (SELECT count(*) FROM channels c WHERE c.group_id=g.id AND {NOT_HIDDEN}), coalesce(p.hidden, 0),
+           (SELECT count(*) FROM channels c WHERE c.group_id=g.id)
          FROM groups g {GROUP_JOIN} ORDER BY {GROUP_ORDER}"
     ))?;
     let groups = st
@@ -96,6 +111,7 @@ pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
                 cc: r.get(6)?,
                 count: r.get(7)?,
                 hidden: r.get::<_, i64>(8)? != 0,
+                total: r.get(9)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -149,6 +165,31 @@ mod channel_order_tests {
         reset_groups(&c, 1).unwrap();
         assert_eq!(order(&c, gid), ["d", "a", "b", "c"]);
         assert_eq!(c.query_row("SELECT count(*) FROM channel_prefs WHERE source_id=2", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+    #[test]
+    fn hidden_channels_survive_reimport_and_reset() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        let gid = import(&c, &["a", "b", "c"]);
+        set_channels_hidden(&c, 1, "g", &["b".into()], true).unwrap();
+        assert_eq!(order(&c, gid), ["a", "c"]);
+        let gid = import(&c, &["c", "b", "a", "d"]);
+        assert_eq!(order(&c, gid), ["c", "a", "d"]);
+        let g = groups(&c, 0).unwrap().groups.into_iter().find(|g| g.id == gid).unwrap();
+        assert_eq!((g.count, g.total), (3, 4));
+        let tree = tree_channels(&c, gid).unwrap();
+        assert_eq!(tree.iter().filter(|t| t.hidden).map(|t| t.key.as_str()).collect::<Vec<_>>(), ["b"]);
+        c.execute("UPDATE channels SET nn=lower(name)", []).unwrap();
+        assert_eq!(tree_search(&c, 1, "B", 10).unwrap().len(), 1);
+        set_channels_hidden(&c, 1, "g", &["b".into()], false).unwrap();
+        assert_eq!(order(&c, gid), ["c", "b", "a", "d"]);
+        set_channels_hidden(&c, 1, "g", &["a".into(), "d".into()], true).unwrap();
+        show_group_channels(&c, 1, "g").unwrap();
+        assert_eq!(order(&c, gid).len(), 4);
+        set_channels_hidden(&c, 1, "g", &["a".into()], true).unwrap();
+        reset_groups(&c, 1).unwrap();
+        assert_eq!(order(&c, gid).len(), 4);
     }
 }
 
@@ -236,13 +277,67 @@ pub fn set_channel_order(c: &Connection, source_id: i64, group_ext: &str, ext_ke
     tx.commit()
 }
 
+const TREE_COLS: &str = "c.group_id, c.ext_key, c.num, c.dn, c.quality,
+    EXISTS(SELECT 1 FROM channel_hidden h WHERE h.source_id=c.source_id AND h.group_ext=g.ext_id AND h.ext_key=c.ext_key)";
+
+fn tree_row(r: &rusqlite::Row) -> rusqlite::Result<TreeChannel> {
+    Ok(TreeChannel { group_id: r.get(0)?, key: r.get(1)?, num: r.get(2)?, dn: r.get(3)?, quality: r.get(4)?, hidden: r.get(5)? })
+}
+
+pub fn tree_channels(c: &Connection, group_id: i64) -> rusqlite::Result<Vec<TreeChannel>> {
+    let mut st = c.prepare(&format!(
+        "SELECT {TREE_COLS} FROM channels c JOIN groups g ON g.id=c.group_id
+         LEFT JOIN channel_prefs cp ON cp.source_id=c.source_id AND cp.group_ext=g.ext_id AND cp.ext_key=c.ext_key
+         WHERE c.group_id=? ORDER BY (cp.pos IS NULL), cp.pos, c.sort"
+    ))?;
+    let v = st.query_map([group_id], tree_row)?.collect();
+    v
+}
+
+pub fn tree_search(c: &Connection, source_id: i64, query: &str, limit: i64) -> rusqlite::Result<Vec<TreeChannel>> {
+    let q = crate::names::search_norm(query);
+    let q = q.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut st = c.prepare(&format!(
+        "SELECT {TREE_COLS} FROM channels c JOIN groups g ON g.id=c.group_id
+         LEFT JOIN channel_prefs cp ON cp.source_id=c.source_id AND cp.group_ext=g.ext_id AND cp.ext_key=c.ext_key
+         WHERE c.source_id=? AND instr(c.nn, ?) > 0 ORDER BY c.group_id, (cp.pos IS NULL), cp.pos, c.sort LIMIT ?"
+    ))?;
+    let v = st.query_map(params![source_id, q, limit], tree_row)?.collect();
+    v
+}
+
+pub fn set_channels_hidden(c: &Connection, source_id: i64, group_ext: &str, ext_keys: &[String], hidden: bool) -> rusqlite::Result<()> {
+    let tx = c.unchecked_transaction()?;
+    {
+        let sql = if hidden {
+            "INSERT OR IGNORE INTO channel_hidden(source_id, group_ext, ext_key) VALUES(?,?,?)"
+        } else {
+            "DELETE FROM channel_hidden WHERE source_id=? AND group_ext=? AND ext_key=?"
+        };
+        let mut st = tx.prepare(sql)?;
+        for k in ext_keys {
+            st.execute(params![source_id, group_ext, k])?;
+        }
+    }
+    tx.commit()
+}
+
+pub fn show_group_channels(c: &Connection, source_id: i64, group_ext: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM channel_hidden WHERE source_id=? AND group_ext=?", params![source_id, group_ext])
+}
+
 pub fn reset_channel_order(c: &Connection, source_id: i64, group_ext: &str) -> rusqlite::Result<usize> {
     c.execute("DELETE FROM channel_prefs WHERE source_id=? AND group_ext=?", params![source_id, group_ext])
 }
 
 pub fn reset_groups(c: &Connection, source_id: i64) -> rusqlite::Result<usize> {
     let tx = c.unchecked_transaction()?;
-    let n = tx.execute("DELETE FROM group_prefs WHERE source_id=?", [source_id])? + tx.execute("DELETE FROM channel_prefs WHERE source_id=?", [source_id])?;
+    let n = tx.execute("DELETE FROM group_prefs WHERE source_id=?", [source_id])?
+        + tx.execute("DELETE FROM channel_prefs WHERE source_id=?", [source_id])?
+        + tx.execute("DELETE FROM channel_hidden WHERE source_id=?", [source_id])?;
     tx.commit()?;
     Ok(n)
 }
@@ -274,7 +369,7 @@ pub fn channels(c: &Connection, g: &GroupRef, now: i64) -> rusqlite::Result<Vec<
             &format!(
                 "SELECT {CHANNEL_COLS} FROM channels c JOIN groups g ON g.id=c.group_id
                  LEFT JOIN channel_prefs cp ON cp.source_id=c.source_id AND cp.group_ext=g.ext_id AND cp.ext_key=c.ext_key
-                 WHERE c.group_id=? ORDER BY (cp.pos IS NULL), cp.pos, c.sort"
+                 WHERE c.group_id=? AND {NOT_HIDDEN} ORDER BY (cp.pos IS NULL), cp.pos, c.sort"
             ),
             [id],
         ),

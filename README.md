@@ -20,8 +20,9 @@ movies and series, in one fast, keyboard-friendly app.
 - Programme guide (EPG) grid with a live preview, plus a full-screen TV guide.
 - Catch-up on channels that support it: watch past shows, jump back to live.
 - Favourites, recently watched, and reminders for upcoming shows.
-- Custom groups: rename, reorder or hide groups, or a whole country at once. Drag groups into order in
-  the guide's group list or in Settings.
+- Custom groups and channels: in Settings, a tree of countries, groups and channels lets you tick what
+  to show (a whole country, a group, or single channels such as only the HD copy) and drag everything into
+  order. Groups can also be renamed, reordered or hidden from the guide's group list.
 - Custom channel order: press Reorder above the group list, then drag channels into the order you want
   inside a group, or use the right-click menu.
   The order survives playlist refreshes.

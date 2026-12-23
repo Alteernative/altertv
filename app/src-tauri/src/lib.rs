@@ -344,7 +344,7 @@ fn update_source(app: AppHandle, s: State<AppState>, id: i64, src: NewSource) ->
 fn delete_source(s: State<AppState>, id: i64) -> Res<()> {
     s.db.with(|c| {
         c.execute_batch("BEGIN")?;
-        for t in ["programmes", "channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress", "group_prefs", "channel_prefs", "track_prefs"] {
+        for t in ["programmes", "channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress", "group_prefs", "channel_prefs", "channel_hidden", "track_prefs"] {
             c.execute(&format!("DELETE FROM {t} WHERE source_id=?"), [id])?;
         }
         c.execute("DELETE FROM sources WHERE id=?", [id])?;
@@ -424,6 +424,26 @@ fn set_channel_order(s: State<AppState>, source_id: i64, group_ext: String, ext_
 #[tauri::command(async)]
 fn reset_channel_order(s: State<AppState>, source_id: i64, group_ext: String) -> Res<usize> {
     s.db.with(|c| catalog::reset_channel_order(c, source_id, &group_ext))
+}
+
+#[tauri::command(async)]
+fn group_tree_channels(s: State<AppState>, group_id: i64) -> Res<Vec<catalog::TreeChannel>> {
+    s.db.with(|c| catalog::tree_channels(c, group_id))
+}
+
+#[tauri::command(async)]
+fn group_tree_search(s: State<AppState>, source_id: i64, query: String) -> Res<Vec<catalog::TreeChannel>> {
+    s.db.with(|c| catalog::tree_search(c, source_id, &query, 400))
+}
+
+#[tauri::command(async)]
+fn set_channels_hidden(s: State<AppState>, source_id: i64, group_ext: String, ext_keys: Vec<String>, hidden: bool) -> Res<()> {
+    s.db.with(|c| catalog::set_channels_hidden(c, source_id, &group_ext, &ext_keys, hidden))
+}
+
+#[tauri::command(async)]
+fn show_group_channels(s: State<AppState>, source_id: i64, group_ext: String) -> Res<usize> {
+    s.db.with(|c| catalog::show_group_channels(c, source_id, &group_ext))
 }
 
 #[tauri::command(async)]
@@ -1162,7 +1182,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info, list_sources, add_source, get_source_for_edit, update_source, delete_source, refresh_source,
             schedule_recording, list_recordings, cancel_recording, delete_recording, record_now, stop_recording, pause_recording, resume_recording, recording_state, play_recording, show_recording_in_folder,
-            get_groups, set_groups_hidden, channel_by_key, rename_group, set_group_order, reset_groups, set_channel_order, reset_channel_order, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
+            get_groups, set_groups_hidden, channel_by_key, rename_group, set_group_order, reset_groups, set_channel_order, reset_channel_order, group_tree_channels, group_tree_search, set_channels_hidden, show_group_channels, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
             toggle_favourite, list_reminders, toggle_reminder, clear_reminders, get_setting, set_setting,
             play_channel, play_catchup, player_stop,
             vod_categories, vod_items, movie_info, series_info, play_vod, save_progress, set_watched,

@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Added
+- Settings › Groups & channels is a tree of countries › groups › channels. Tick or untick at any level to show
+  or hide it; a box shows – when only part of it is shown, so you can keep, say, only the HD copies of a
+  group. Hidden channels stay hidden after a playlist refresh. Search finds countries, groups and channels;
+  All / Shown / Hidden filters the list; drag the grip, or press Alt + ↑ ↓, to reorder countries, groups or
+  channels. Reset also brings hidden channels back.
+- Settings has section links at the top that stay in view while you scroll.
+
 ## [0.6.4] - 2026-12-23
 
 ### Fixed
