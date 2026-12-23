@@ -85,6 +85,12 @@ html.rail-collapsed .nav kbd { opacity: 0; }
 .nav.on { background: var(--ac-soft); color: var(--tx); }
 .nav.on .i { color: var(--ac); }
 .nav.kfocus { outline: 2px solid var(--ac); outline-offset: -2px; }
+.nav .nav-ic { position: relative; flex: none; display: grid; place-items: center; overflow: visible; }
+.upd-dot { position: absolute; top: -3px; right: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--ac); box-shadow: 0 0 0 2px var(--s1); }
+.nav:hover .upd-dot { box-shadow: 0 0 0 2px var(--s3); }
+.nav.on .upd-dot { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ac) 16%, var(--s1)); }
+.nav .upd-tag { flex: none; overflow: visible; padding: 4px 7px; border-radius: var(--r-chip); background: var(--ac); color: var(--ac-tx); font: 600 11px/1 var(--f-ui); transition: opacity var(--slide); }
+html.rail-collapsed .nav .upd-tag { opacity: 0; }
 .rail-edge { position: absolute; top: 0; bottom: 0; right: -4px; width: 10px; z-index: 2; cursor: w-resize; }
 html.rail-collapsed .rail-edge { cursor: e-resize; }
 .rail-edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background 120ms; }
