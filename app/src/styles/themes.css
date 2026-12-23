@@ -84,7 +84,7 @@
 }
 [data-theme="listings"] .info h1 { font-weight: 600; font-size: 34px; letter-spacing: -.015em; }
 [data-theme="listings"] .detail h1 { font-weight: 600; font-size: 48px; }
-[data-theme="listings"] .vod-head h2, [data-theme="listings"] .set h2, [data-theme="listings"] .epg-toolbar h2 { font-weight: 600; font-size: 30px; letter-spacing: -.01em; }
+[data-theme="listings"] .vod-head h2, [data-theme="listings"] .set h2 { font-weight: 600; font-size: 30px; letter-spacing: -.01em; }
 [data-theme="listings"] .info .row1 .clock { font-family: var(--f-display); font-weight: 600; font-size: 30px; }
 [data-theme="listings"] .badge { letter-spacing: .02em; }
 [data-theme="listings"] .badge.q { background: transparent; border-color: var(--tx3); color: var(--tx2); }
@@ -148,7 +148,7 @@
 }
 [data-theme="cinema"] .info h1 { font-weight: 700; font-size: 32px; letter-spacing: -.03em; }
 [data-theme="cinema"] .detail h1 { font-weight: 800; font-size: 56px; letter-spacing: -.04em; }
-[data-theme="cinema"] .vod-head h2, [data-theme="cinema"] .set h2, [data-theme="cinema"] .epg-toolbar h2 { font-weight: 800; letter-spacing: -.03em; font-size: 28px; }
+[data-theme="cinema"] .vod-head h2, [data-theme="cinema"] .set h2 { font-weight: 800; letter-spacing: -.03em; font-size: 28px; }
 [data-theme="cinema"] .info .row1 .clock { font-weight: 600; font-size: 24px; color: var(--tx2); }
 [data-theme="cinema"] .badge { text-transform: none; letter-spacing: 0; font-weight: 600; }
 [data-theme="cinema"] .badge.q { background: transparent; border-color: var(--s4); }

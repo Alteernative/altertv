@@ -165,7 +165,7 @@ export function RecordingsView() {
           <div className="rec-empty">
             <Icon id="record" />
             <b>No recordings yet</b>
-            <span>Right-click a programme in the TV Guide and choose “Record this show…”, or press <kbd>R</kbd> while watching.</span>
+            <span>Right-click a programme in the Live TV guide and choose “Record this show…”, or press <kbd>R</kbd> while watching.</span>
           </div>
         )}
         {list.length > 0 && shown.length === 0 && <div className="rec-empty"><b>Nothing in this list</b></div>}

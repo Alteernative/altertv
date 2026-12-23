@@ -2,6 +2,7 @@ import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog, type RecordingItem } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
 import { get, sameGroup, set, subscribe, type MenuItem, type PlayerUI, type View } from "./store";
+import { DEFAULT_COUNTRIES } from "./countries";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
 import { errText, fmt, nowS, setClockOffset } from "./util";
 import { forcePlace } from "./video";
@@ -267,14 +268,53 @@ export function setView(view: View) {
     openVodView(view === "movies" ? "movie" : "series");
     return;
   }
+  if (view !== "settings") settingsTarget = null;
   set({ view, zone: "grid", detail: null });
-  if (view === "live" || view === "guide") api.setSetting("last_view", view).catch(() => undefined);
 }
 
-/** Settings, scrolled to the Updates section. */
+const SEARCH_CC_KEY = "search_countries";
+
+let settingsTarget: string | null = null;
+
+/** Settings, scrolled to one section. The section links keep that section highlighted until the user scrolls,
+ *  even when it sits too low to reach the top of the page. */
+export function openSettingsAt(id: string, smooth = false) {
+  settingsTarget = id;
+  if (get().view !== "settings") setView("settings");
+  requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" }));
+}
+
+export function settingsJump(clear = false) {
+  const t = settingsTarget;
+  if (clear) settingsTarget = null;
+  return t;
+}
+
 export function openUpdates() {
-  setView("settings");
-  requestAnimationFrame(() => document.getElementById("set-updates")?.scrollIntoView({ block: "start" }));
+  openSettingsAt("set-updates");
+}
+
+/** Saved as a comma list; unset means the defaults and an empty value means none. */
+async function loadSearchCountries() {
+  const [list, pref] = await Promise.all([api.getSetting(SEARCH_CC_KEY), api.getSetting("preferred_country")]);
+  set({
+    searchCc: list == null ? DEFAULT_COUNTRIES : list.split(",").filter(Boolean),
+    prefCc: pref || "FR",
+  });
+}
+
+/** Changes the Search countries. If the preferred country was removed, the first one left takes its place, so
+ *  Search never ranks a country the user no longer picks. */
+export function setSearchCountries(f: (cur: string[]) => string[]) {
+  const searchCc = [...new Set(f(get().searchCc))];
+  set({ searchCc });
+  api.setSetting(SEARCH_CC_KEY, searchCc.join(",")).catch(e => toast(errText(e)));
+  if (searchCc.length && !searchCc.includes(get().prefCc)) setPreferredCountry(searchCc[0]);
+}
+
+export function setPreferredCountry(cc: string) {
+  set({ prefCc: cc });
+  api.setSetting("preferred_country", cc).catch(e => toast(errText(e)));
 }
 
 export function setLook(theme: ThemeId, density: Density) {
@@ -557,8 +597,7 @@ function checkReminders() {
 }
 
 async function restoreLast() {
-  const [raw, view] = await Promise.all([api.getSetting("last_channel"), api.getSetting("last_view")]);
-  if (view === "guide") set({ view: "guide" });
+  const raw = await api.getSetting("last_channel");
   if (!raw) return;
   const ref = JSON.parse(raw) as { sourceId: number; key: string };
   const c = await api.channelByKey(ref.sourceId, ref.key).catch(() => null);
@@ -778,6 +817,7 @@ export async function init() {
     api.reminders(nowS()).then(reminders => set({ reminders }), () => undefined);
   }, 5000);
   await reloadCatalogue();
+  loadSearchCountries().catch(() => undefined);
   await restoreLast();
   const sources = get().sources;
   for (const src of sources) {

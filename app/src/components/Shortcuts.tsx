@@ -12,7 +12,6 @@ const GROUPS: [string, [string, Keys][]][] = [
   ["Anywhere", [
     ["Search", ["/", OR, "Ctrl", "K"]],
     ["Live TV", ["L"]],
-    ["TV Guide", ["G"]],
     ["Movies", ["M"]],
     ["Series", ["S"]],
     ["Recordings", ["D"]],
@@ -22,7 +21,7 @@ const GROUPS: [string, [string, Keys][]][] = [
     ["Volume up / down", ["+", "−"]],
     ["Mute", ["F8"]],
   ]],
-  ["Live TV and TV Guide", [
+  ["Live TV", [
     ["Move around", ["↑", "↓", "←", "→"]],
     ["Jump 8 channels", ["Page Up", "Page Down"]],
     ["Watch, catch up, or set a reminder", ["Enter"]],

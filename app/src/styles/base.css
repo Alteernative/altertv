@@ -106,7 +106,6 @@ html.rail-collapsed .rail-edge { cursor: e-resize; }
 .view { position: absolute; inset: var(--top-h) 0 0 0; display: none; }
 .view.on { display: flex; flex-direction: column; }
 .top { display: grid; grid-template-columns: auto 1fr; gap: 24px; padding: 18px 24px 16px; height: clamp(210px, 33vh, 360px); flex: none; }
-.guide-mode .top { display: none; }
 .preview {
   position: relative; height: 100%; aspect-ratio: 16/9; border-radius: var(--r-lg); overflow: hidden;
   background: #000; box-shadow: 0 10px 30px rgba(0,0,0,.4), 0 0 0 1px var(--line); cursor: pointer;
@@ -148,7 +147,6 @@ html.rail-collapsed .rail-edge { cursor: e-resize; }
 .info .next b { color: var(--tx); font-weight: 500; }
 .info .act { display: flex; gap: 8px; }
 .bottom { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--groups) 1fr; border-top: 1px solid var(--line); }
-.guide-mode .bottom { border-top: 0; }
 .groups { position: relative; overflow-y: auto; padding: 10px 8px 40px; background: var(--s1); border-right: 1px solid var(--line); }
 .groups h3 { margin: 14px 12px 6px; font: 600 11px/1 var(--f-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--tx3); display: flex; align-items: center; gap: 7px; }
 .groups h3 .i { width: 13px; height: 13px; flex: none; }
@@ -177,18 +175,16 @@ html.rail-collapsed .rail-edge { cursor: e-resize; }
 .grp.kfocus { outline: 2px solid var(--ac); outline-offset: -2px; background: var(--s3); color: var(--tx); }
 .flag { font: 700 10px/1 var(--f-ui); padding: 3px 4px; border-radius: var(--r-sm); background: var(--s4); color: var(--tx2); letter-spacing: .03em; }
 .epg-wrap { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.epg-toolbar { display: none; align-items: center; gap: 8px; padding: 14px 20px 12px; border-bottom: 1px solid var(--line); }
-.guide-mode .epg-toolbar { display: flex; }
-.epg-toolbar h2 { margin: 0 12px 0 0; font: 700 20px/1 var(--f-ui); letter-spacing: -.01em; }
 .chip { height: 30px; padding: 0 12px; border-radius: var(--r-chip); background: var(--s2); border: 1px solid var(--line); color: var(--tx2); font-size: 13px; transition: background var(--t), color var(--t), border-color var(--t); }
 .chip:hover { color: var(--tx); border-color: var(--s4); }
 .chip.on { background: var(--ac-soft); border-color: var(--ac-line); color: var(--tx); }
 .chip[disabled] { opacity: .45; cursor: not-allowed; }
 .epg { position: relative; flex: 1; overflow: auto; scroll-padding-left: calc(var(--chan) + 8px); scroll-padding-top: 34px; outline: none; }
-.epg::-webkit-scrollbar, .groups::-webkit-scrollbar, .vod-grid::-webkit-scrollbar, .set::-webkit-scrollbar, .gt-list::-webkit-scrollbar, .keys-list::-webkit-scrollbar { width: 10px; height: 10px; }
-.set::-webkit-scrollbar-corner, .gt-list::-webkit-scrollbar-corner { background: transparent; }
-.epg::-webkit-scrollbar-thumb, .groups::-webkit-scrollbar-thumb, .vod-grid::-webkit-scrollbar-thumb, .set::-webkit-scrollbar-thumb, .gt-list::-webkit-scrollbar-thumb { background: var(--s3); border-radius: var(--r-lg); border: 2px solid var(--bg); }
-.keys-list::-webkit-scrollbar-thumb { background: var(--s3); border-radius: var(--r-lg); border: 2px solid var(--s1); }
+/* One scrollbar style for every scrolling area. The transparent border insets the thumb on any background, and
+   the transparent corner stops Windows painting a white square where two scrollbars meet. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--s3) padding-box; border-radius: var(--r-lg); border: 2px solid transparent; }
 .epg-inner { position: relative; }
 .tl { position: sticky; top: 0; z-index: 6; display: flex; height: 34px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .tl .corner { position: sticky; left: 0; z-index: 2; width: var(--chan); flex: none; background: var(--bg); display: flex; align-items: center; padding-left: 16px; color: var(--tx3); font-size: 12px; font-weight: 500; }
@@ -445,7 +441,7 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; }
 .cons-pill.full { color: var(--live); border-color: currentColor; }
 .cons-pill.full b { color: inherit; }
 @keyframes fade { from { opacity: 0; } }
-.info h1, .detail h1, .vod-head h2, .set h2, .epg-toolbar h2, .player .bar h2, .poster .nm { font-family: var(--f-display); }
+.info h1, .detail h1, .vod-head h2, .set h2, .player .bar h2, .poster .nm { font-family: var(--f-display); }
 .ch .num, .info .row1 .clock, .tl .slot, .tl .corner, .pg .h, .nowpill, .ci .num, .player .bar .tm, .player .bar .chn .num,
 .sr .r, .grp .n, .info .meta, .ep .d, .player .zap, .stats-row div b { font-family: var(--f-num); font-variant-numeric: tabular-nums; }
 .pg.tiny.remind { background: var(--warn); }

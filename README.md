@@ -17,7 +17,7 @@ movies and series, in one fast, keyboard-friendly app.
 ## Features
 
 **Live TV**
-- Programme guide (EPG) grid with a live preview, plus a full-screen TV guide.
+- Programme guide (EPG) grid with a live preview.
 - Catch-up on channels that support it: watch past shows, jump back to live.
 - Favourites, recently watched, and reminders for upcoming shows.
 - Custom groups and channels: in Settings, a tree of countries, groups and channels lets you tick what
@@ -142,7 +142,7 @@ If you have 0.5.0 or older, install the next version once by hand.
 | Anywhere | |
 |---|---|
 | `/` or `Ctrl+K` | Search |
-| `L` `G` `M` `S` `D` `,` | Live TV, TV Guide, Movies, Series, Recordings, Settings |
+| `L` `M` `S` `D` `,` | Live TV, Movies, Series, Recordings, Settings |
 | `B` | Expand or collapse the sidebar |
 | `T` | Next theme |
 

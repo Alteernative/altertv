@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Group, type GroupRef } from "../api";
-import { groupMenu, hasReminder, isPlayingCatchup, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, selectGroup, selected, stopPlayback, togglePauseRecording, toggleRecord, tune, windowRange } from "../actions";
+import { groupMenu, hasReminder, isPlayingCatchup, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, selectGroup, selected, stopPlayback, togglePauseRecording, toggleRecord, tune } from "../actions";
 import { startRowDrag } from "../drag";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
-import { requestScrollToSelection } from "../scroll";
 import { sameGroup, set, useStore } from "../store";
-import { cx, fmt, fmtDay, startOfLocalDay } from "../util";
+import { cx, fmt, fmtDay } from "../util";
 import { EpgGrid } from "./EpgGrid";
 import { Volume } from "./Player";
 import { Icon, Logo } from "./Icon";
@@ -316,39 +315,9 @@ function GroupsList() {
   );
 }
 
-function Toolbar() {
-  const now = useStore(s => s.now);
-  const ft = useStore(s => s.ft);
-  useStore(s => s.range);
-  const { W0, W1 } = windowRange();
-  const today = startOfLocalDay(now);
-  const days: number[] = [];
-  for (let d = startOfLocalDay(W0); d < W1; d += 86400) days.push(startOfLocalDay(d + 3600 * 3));
-  const label = (d: number) => (d === today ? "Today" : d === today - 86400 ? "Yesterday" : d === today + 86400 ? "Tomorrow" : fmtDay(d));
-  const sel = startOfLocalDay(ft);
-  const go = (d: number) => {
-    const t = d === today ? now : d + 20 * 3600;
-    requestScrollToSelection();
-    set({ ft: Math.max(W0 + 1, Math.min(W1 - 1, t)), progId: null });
-  };
+export function LiveView() {
   return (
-    <div className="epg-toolbar">
-      <h2>TV Guide</h2>
-      {[...new Set(days)].map(d => (
-        <button key={d} className={cx("chip", d === sel && "on")} onClick={() => go(d)}>
-          {label(d)}
-        </button>
-      ))}
-      <span style={{ marginLeft: "auto", color: "var(--tx3)", fontSize: 12 }}>
-        Guide {fmtDay(W0)} {fmt(W0)} – {fmtDay(W1)} {fmt(W1)}
-      </span>
-    </div>
-  );
-}
-
-export function LiveView({ guide }: { guide: boolean }) {
-  return (
-    <section className={cx("view on live-view", guide && "guide-mode")}>
+    <section className="view on live-view">
       <div className="top">
         <Preview />
         <Info />
@@ -356,7 +325,6 @@ export function LiveView({ guide }: { guide: boolean }) {
       <div className="bottom">
         <GroupsList />
         <div className="epg-wrap">
-          {guide && <Toolbar />}
           <EpgGrid />
         </div>
       </div>

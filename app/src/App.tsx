@@ -14,16 +14,15 @@ import { set, subscribe, get, updatePending, updatePercent, useStore, type Updat
 import { cx, errText } from "./util";
 import { useVideoPlacement } from "./video";
 
-// The keys (L, M, S, D, G, /, ,) are listed in Settings › Keyboard shortcuts, not in the sidebar.
+// The keys (L, M, S, D, /, ,) are listed in Settings › Keyboard shortcuts, not in the sidebar.
 const NAV: { view: View; icon: string; label: string }[] = [
   { view: "live", icon: "tv", label: "Live TV" },
   { view: "movies", icon: "film", label: "Movies" },
   { view: "series", icon: "layers", label: "Series" },
   { view: "recordings", icon: "record", label: "Recordings" },
-  { view: "guide", icon: "guide", label: "TV Guide" },
 ];
 
-const VIEW_LABEL: Record<View, string> = { live: "Live TV", guide: "TV Guide", movies: "Movies", series: "Series", recordings: "Recordings", settings: "Settings" };
+const VIEW_LABEL: Record<View, string> = { live: "Live TV", movies: "Movies", series: "Series", recordings: "Recordings", settings: "Settings" };
 
 function RailTip({ tip }: { tip: { label: string; top: number } | null }) {
   if (!tip) return null;
@@ -35,7 +34,7 @@ function TopBar() {
   const open = useSidebarOpen();
   useConnections();
   const crumb = useStore(s => {
-    if (s.view === "live" || s.view === "guide") {
+    if (s.view === "live") {
       const g = s.group;
       if (g.kind === "favourites") return "Favourites";
       if (g.kind === "recent") return "Recently watched";
@@ -254,7 +253,7 @@ export default function App() {
         <Rail />
         <main id="main">
           <TopBar />
-          {view === "settings" ? <Settings /> : view === "recordings" ? <RecordingsView /> : view === "movies" || view === "series" ? <VodView /> : <LiveView guide={view === "guide"} />}
+          {view === "settings" ? <Settings /> : view === "recordings" ? <RecordingsView /> : view === "movies" || view === "series" ? <VodView /> : <LiveView />}
         </main>
       </div>
       <Detail />
