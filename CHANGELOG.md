@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-23
+
 ### Changed
 - Keyboard shortcuts are no longer shown all over the app: the bar of key hints at the bottom and the key letters
   in the sidebar are gone. Settings › Keyboard shortcuts lists them all (Show shortcuts). Every shortcut still
