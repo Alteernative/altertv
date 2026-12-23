@@ -1,6 +1,6 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
-  closePlayer, cycleTheme, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
+  closePlayer, cycleTheme, isPlayingCatchup, previewCatchup, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
   selected, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection, scrollToNow } from "./scroll";
@@ -29,7 +29,7 @@ export async function activate() {
   if (!c) return;
   const s = get();
   const st = statusOf(c, p, s.now);
-  if (st.k === "catch" && p) return openCatchup(c, p);
+  if (st.k === "catch" && p) return s.view === "live" && !isPlayingCatchup(c, p) ? previewCatchup(c, p) : openCatchup(c, p);
   if (st.k === "soon" && p) return toggleReminder(c, p);
   if ((s.playing?.id === c.id && !s.playingCatchup && s.playState !== "error") || s.view === "guide") return openLive(c);
   await tune(c);
@@ -391,12 +391,19 @@ export function onKeyDown(e: KeyboardEvent) {
     const v = views[k.toLowerCase()];
     if (v) {
       if (v !== s.view) setView(v);
+      else if (v === "live" && s.playingCatchup && s.playing) tune(s.playing);
       return;
     }
   }
   if (k === "Escape" && (s.view === "live" || s.view === "guide") && s.playing && s.zone === "grid") {
     e.preventDefault();
-    stopPlayback();
+    if (s.view === "live" && s.playingCatchup) tune(s.playing);
+    else stopPlayback();
+    return;
+  }
+  if (k === " " && s.view === "live" && s.playing && s.zone === "grid" && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    api.command("cycle", "pause").catch(() => undefined);
     return;
   }
   if (s.view === "live" || s.view === "guide") gridKey(e);

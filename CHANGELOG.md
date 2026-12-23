@@ -12,6 +12,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   channels. Reset also brings hidden channels back.
 - Settings has section links at the top that stay in view while you scroll.
 
+### Changed
+- Catch-up works like live TV in Live TV: Enter on a past show plays it in the preview, with a CATCH-UP badge,
+  a progress line and a Live button; Enter again or a double-click goes full screen, and Esc from full screen
+  comes back to the preview, still playing. Space pauses the preview. Live (or L) goes back to the live channel
+  at the same size: in the preview from the preview, full screen from full screen. In the TV Guide, catch-up
+  still opens full screen.
+
 ## [0.6.4] - 2026-12-23
 
 ### Fixed
