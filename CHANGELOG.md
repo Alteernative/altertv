@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-12-23
+
 ### Added
 - Choose the countries shown in Search: Settings › Search › Countries in Search. Remove a country with its ×,
   add one from "Add a country…" (the playlist's countries, biggest first). The Search window shows them in that
