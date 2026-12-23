@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type Connections, type NewSource, type SourceInfo } from "../api";
-import { checkForUpdate, chooseRecordingsFolder, installUpdate, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
+import { checkForUpdate, chooseRecordingsFolder, installUpdate, openSettingsAt, reloadCatalogue, resetGroups, setLook, setPreferredCountry, setSearchCountries, settingsJump, toast } from "../actions";
+import { CountryPicker } from "./CountryPicker";
 import { GroupTree } from "./GroupTree";
 import { set, updatePercent, useStore } from "../store";
 import { THEMES, type Density } from "../themes";
@@ -159,6 +160,23 @@ function Seg<T extends string>({ value, options, onPick }: { value: T; options: 
       {options.map(([v, l]) => (
         <button key={v} className={cx(value === v && "on")} onClick={() => onPick(v)}>{l}</button>
       ))}
+    </div>
+  );
+}
+
+function SearchCard() {
+  const picked = useStore(s => s.searchCc);
+  const pref = useStore(s => s.prefCc);
+  return (
+    <div className="card">
+      <div className="cc-head">
+        Countries in Search<small>The buttons above the Search results, in this order · {picked.length === 1 ? "1 country" : `${picked.length} countries`}</small>
+      </div>
+      <CountryPicker picked={picked} onChange={setSearchCountries} />
+      <div className="opt cc-pref">
+        <div>Preferred country<small>Channels from this country rank first</small></div>
+        {picked.length ? <Seg value={pref} options={picked.map(c => [c, c] as [string, string])} onPick={setPreferredCountry} /> : <small>Add a country first</small>}
+      </div>
     </div>
   );
 }
@@ -370,7 +388,6 @@ export function Settings() {
   const [readAhead, setReadAhead] = useSetting("read_ahead_mib", "32");
   const [audioOrder, setAudioOrder] = useSetting("audio_order", "french");
   const [closeMode, setCloseMode] = useSetting("close_to_tray", "1");
-  const [country, setCountry] = useSetting("preferred_country", "FR");
   const [at, setAt] = useState<string>(SECTIONS[0][0]);
   const setRef = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
@@ -381,11 +398,14 @@ export function Settings() {
         const h = document.getElementById(id);
         if (h && h.getBoundingClientRect().top <= top) cur = id;
       }
-      // The last sections can't scroll up to the top: at the bottom, the last one is the current one.
-      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) cur = SECTIONS[SECTIONS.length - 1][0];
+      // The last sections can't scroll up to the top: at the bottom, the one just opened (link, Edit in Search)
+      // stays current, otherwise the last one.
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) cur = settingsJump() ?? SECTIONS[SECTIONS.length - 1][0];
       setAt(cur);
     };
     el.addEventListener("scroll", onScroll, { passive: true });
+    // Scrolling by hand forgets the section that was opened.
+    for (const ev of ["wheel", "pointerdown", "keydown"]) el.addEventListener(ev, () => settingsJump(true), { passive: true });
   }, []);
   useEffect(() => {
     const t = window.setInterval(() => api.listSources().then(s => set({ sources: s })), 2000);
@@ -397,7 +417,7 @@ export function Settings() {
       <div className="set" ref={setRef}>
         <nav className="set-toc" aria-label="Settings sections">
           {SECTIONS.map(([id, label]) => (
-            <button key={id} className={cx(at === id && "on")} onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+            <button key={id} className={cx(at === id && "on")} onClick={() => openSettingsAt(id, true)}>
               {label}
             </button>
           ))}
@@ -460,12 +480,7 @@ export function Settings() {
           </div>
         </div>
         <h3 id="set-search">Search</h3>
-        <div className="card">
-          <div className="opt">
-            <div>Preferred country<small>Channels from this country rank first</small></div>
-            <Seg value={country} options={[["FR", "FR"], ["UK", "UK"], ["BE", "BE"], ["DE", "DE"], ["US", "US"]]} onPick={setCountry} />
-          </div>
-        </div>
+        <SearchCard />
         <h3 id="set-keys">Keyboard shortcuts</h3>
         <div className="card">
           <div className="opt">

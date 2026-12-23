@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Added
+- Choose the countries shown in Search: Settings › Search › Countries in Search. Remove a country with its ×,
+  add one from "Add a country…" (the playlist's countries, biggest first). The Search window shows them in that
+  order, with an Edit button that opens this setting. Preferred country offers the countries you picked.
+- More country names in Settings › Groups & channels (Sweden, Malaysia, Argentina, Kurdish and others).
+
 ### Removed
 - TV Guide is gone from the sidebar (and its G shortcut): Live TV shows the same guide under the preview. If
   you last used TV Guide, AlterTV now opens on Live TV.

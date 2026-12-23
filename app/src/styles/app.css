@@ -249,3 +249,24 @@ body.player-open #app { visibility: hidden; }
 .info .next .recctl .badge { height: 22px; }
 .info .next .recctl .recbtn-ctl { width: auto; }
 .gt-head .seg button { height: 24px; padding: 0 10px; font-size: 12.5px; }
+
+/* Settings › Search: countries in Search (chips + "Add a country…") */
+.cc-head { padding: 4px 0 2px; }
+.cc-head small { display: block; color: var(--tx2); font-size: 12px; }
+.cc-picked { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.cc-picked:empty { display: none; }
+.cc-picked .chip { height: 34px; display: inline-flex; align-items: center; gap: 4px; padding-right: 3px; }
+.cc-x { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; color: inherit; opacity: .75; }
+.cc-x:hover { background: rgba(0,0,0,.15); opacity: 1; }
+.cc-combo { position: relative; }
+.cc-filter { width: 100%; height: 40px; padding: 0 12px; margin: 10px 0; border-radius: var(--r); border: 1px solid var(--line); background: var(--s2); color: var(--tx); font: 400 13px var(--f-ui); outline: none; }
+.cc-filter:focus { border-color: var(--ac-line); }
+.cc-menu { position: absolute; left: 0; right: 0; top: 52px; z-index: 6; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r); background: var(--s1); box-shadow: 0 12px 30px rgba(0,0,0,.35); }
+.cc-menu button { display: flex; width: 100%; height: 40px; align-items: center; gap: 10px; padding: 0 12px; color: var(--tx); font-size: 13px; text-align: left; }
+.cc-menu button:hover { background: var(--s3); }
+.cc-menu small { margin-left: auto; color: var(--tx3); font-size: 12px; }
+.cc-none { padding: 12px; color: var(--tx3); font-size: 13px; }
+.cc-pref { margin-top: 2px; border-top: 1px solid var(--line); }
+/* Search: Edit opens Settings › Search */
+.sfil .cc-edit { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--tx3); background: transparent; }
+.sfil .cc-edit:hover { color: var(--tx); }

@@ -589,7 +589,7 @@ fn get_setting(s: State<AppState>, key: String) -> Res<Option<String>> {
 #[tauri::command(async)]
 fn set_setting(s: State<AppState>, key: String, value: String) -> Res<()> {
     const KEYS: [&str; 12] = [
-        "last_channel", "last_view", "muted", "volume", "preferred_country", "audio_order",
+        "last_channel", "search_countries", "muted", "volume", "preferred_country", "audio_order",
         "close_to_tray", "live_format", "read_ahead_mib", "vod_cat_movie", "vod_cat_series", recording::DIR_KEY,
     ];
     if !KEYS.contains(&key.as_str()) {

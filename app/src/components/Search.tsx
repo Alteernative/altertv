@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Channel, type Hit, type SearchResults, type VodItem } from "../api";
-import { loadChannels, setView, tune } from "../actions";
+import { loadChannels, openSettingsAt, setView, tune } from "../actions";
 import { openDetail, openVodView } from "../vod";
 import { requestScrollToSelection } from "../scroll";
 import { get, set, useStore } from "../store";
@@ -8,7 +8,6 @@ import { cx, errText, fmt, fmtDay, fold, imgSrc } from "../util";
 import { Icon, Logo } from "./Icon";
 
 const TITLES: Record<string, string> = { channels: "Channels", groups: "Groups", now: "On now", upcoming: "Upcoming", catchup: "Catchup" };
-const COUNTRIES = ["", "FR", "UK", "BE", "DE", "US"];
 
 function Hl({ text, q }: { text: string; q: string }) {
   const n = fold(text);
@@ -57,7 +56,10 @@ export function Search() {
   const now = useStore(s => s.now);
   const channels = useStore(s => s.channels);
   const [q, setQ] = useState("");
-  const [cc, setCc] = useState("");
+  const searchCc = useStore(s => s.searchCc);
+  const [pick, setCc] = useState("");
+  // A country removed in Settings stops filtering, instead of filtering with no button lit.
+  const cc = searchCc.includes(pick) ? pick : "";
   const [res, setRes] = useState<SearchResults | null>(null);
   const [vodHits, setVodHits] = useState<VodItem[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -155,11 +157,14 @@ export function Search() {
           <kbd>Esc</kbd>
         </div>
         <div className="sfil">
-          {COUNTRIES.map(c => (
+          {["", ...searchCc].map(c => (
             <button key={c} className={cx("chip", cc === c && "on")} onClick={() => { setCc(c); inp.current?.focus(); }}>
               {c || "All countries"}
             </button>
           ))}
+          <button className="chip cc-edit" title="Choose the countries shown here" onClick={() => { set({ search: false }); openSettingsAt("set-search"); }}>
+            <Icon id="sliders" sm /> Edit
+          </button>
         </div>
         <div className="sres">
           {err && <div className="empty-s">{err}</div>}

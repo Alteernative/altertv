@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Group, type TreeChannel } from "../api";
 import { hideGroups, setGroupOrderList, showGroups, toast, treeChanged } from "../actions";
+import { countryLabel } from "../countries";
 import { cx, errText } from "../util";
 import { Icon } from "./Icon";
 
@@ -20,19 +21,6 @@ type Row =
 
 const SEARCH_MIN = 2;
 const SEARCH_DELAY_MS = 200;
-const NAMES: Record<string, string> = {
-  FR: "France", BE: "Belgium", CH: "Switzerland", LU: "Luxembourg", NL: "Netherlands", DE: "Germany", AT: "Austria",
-  UK: "United Kingdom", IE: "Ireland", US: "United States", CA: "Canada", ES: "Spain", PT: "Portugal", IT: "Italy",
-  GR: "Greece", TR: "Turkey", PL: "Poland", RO: "Romania", BG: "Bulgaria", HU: "Hungary", CZ: "Czechia", SK: "Slovakia",
-  SE: "Sweden", NO: "Norway", DK: "Denmark", FI: "Finland", RU: "Russia", UA: "Ukraine", AL: "Albania", IR: "Iran",
-  AR: "Arabic", MA: "Morocco", DZ: "Algeria", TN: "Tunisia", AF: "Africa", IN: "India", PK: "Pakistan", BR: "Brazil",
-  MX: "Mexico", LAT: "Latino", EXYU: "Ex-Yugoslavia", CAR: "Caribbean", REU: "Réunion",
-};
-
-function countryLabel(cc: string) {
-  if (!cc) return "Other";
-  return NAMES[cc.toUpperCase()] ?? cc;
-}
 
 const fold = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 const groupCheck = (g: Group): Check => (g.hidden ? "off" : g.count < g.total ? "part" : "on");

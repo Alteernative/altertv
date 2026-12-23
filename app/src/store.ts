@@ -1,3 +1,4 @@
+import { DEFAULT_COUNTRIES } from "./countries";
 import { useSyncExternalStore } from "react";
 import type {
   AppInfo, Channel, Connections, ContinueItem, Episode, GroupRef, Groups, ImportProgress, MovieDetail, PlayerStats, Prog, Reminder, SeriesDetail,
@@ -112,6 +113,9 @@ export interface State {
   search: boolean;
   /** The keyboard shortcuts dialog (Settings › Keyboard shortcuts) is open. */
   shortcuts: boolean;
+  /** Country buttons in Search, in order, and the one whose channels rank first. */
+  searchCc: string[];
+  prefCc: string;
   reminders: Reminder[];
   range: { from: number; to: number };
   epgVersion: number;
@@ -160,6 +164,8 @@ let state: State = {
   pip: false,
   search: false,
   shortcuts: false,
+  searchCc: DEFAULT_COUNTRIES,
+  prefCc: "FR",
   reminders: [],
   range: { from: 0, to: 0 },
   epgVersion: 0,
