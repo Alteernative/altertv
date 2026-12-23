@@ -91,6 +91,20 @@ impl AppState {
         Ok(self.http.get_or_init(|| Arc::new(HttpFetch::new(USER_AGENT))).clone())
     }
 
+    pub(crate) fn offline_streams(&self) -> bool {
+        self.dev.data_dir.is_some() && self.dev.stream_override.is_some()
+    }
+
+    pub(crate) fn account_fetcher(&self) -> Result<Arc<dyn Fetch>, String> {
+        if self.dev.data_dir.is_none() || self.offline_streams() {
+            return self.fetcher();
+        }
+        if !self.dev.allow_network {
+            return Err("network access is disabled in dev builds (set IPTV_ALLOW_NETWORK=1)".into());
+        }
+        Ok(self.http.get_or_init(|| Arc::new(HttpFetch::new(USER_AGENT))).clone())
+    }
+
     pub(crate) fn playable(&self, url: String) -> Result<String, String> {
         self.playable_as(url, false)
     }
@@ -594,9 +608,6 @@ pub(crate) fn set_stream_source(s: &AppState, source_id: i64) {
 
 #[tauri::command(async)]
 fn current_connections(s: State<AppState>, fresh: bool) -> Res<Option<account::Connections>> {
-    if s.dev.data_dir.is_some() {
-        return Ok(None);
-    }
     let current = s.stream_source.lock().map(|g| g[0]).unwrap_or(None);
     let ids: Vec<i64> = s.db.with(|c| {
         let mut st = c.prepare("SELECT id FROM sources WHERE kind='xtream' ORDER BY id")?;
