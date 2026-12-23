@@ -163,7 +163,8 @@
 [data-theme="cinema"] .bottom { border-top-color: transparent; }
 [data-theme="cinema"] .tl, [data-theme="cinema"] .tl .corner { background: var(--bg); border-bottom-color: transparent; }
 [data-theme="cinema"] .tl .slot { border-left-color: transparent; color: var(--tx3); }
-[data-theme="cinema"] .erow { border-bottom-color: transparent; }
+[data-theme="cinema"] .erow::after { background: transparent; }
+[data-theme="cinema"] .erow > .ch { box-shadow: none; }
 [data-theme="cinema"] .ch { border-right-color: transparent; }
 [data-theme="cinema"] .pg { background: var(--s1); border-radius: 6px; }
 [data-theme="cinema"] .pg.past { background: transparent; }

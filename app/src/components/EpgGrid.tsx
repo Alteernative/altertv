@@ -5,12 +5,13 @@ import { channelMenu, hasReminder, moveChannel, NO_PROG, openMenu, reminderMenu,
 import { catchupOk, ensureEpg } from "../epg";
 import { get, set, useStore } from "../store";
 import { startRowDrag } from "../drag";
-import { takeScrollRequest } from "../scroll";
+import { NOW_EVENT, takeScrollRequest } from "../scroll";
 import { cx, fmt, fmtDay } from "../util";
 import { Icon, Logo } from "./Icon";
 
 export const PPM = 6.4;
 const HEAD = 34;
+const NOW_LEAD = 2.2 * 30 * PPM;
 const OVERSCAN_ROWS = 6;
 const TIME_MARGIN = 2 * 3600;
 
@@ -58,7 +59,7 @@ export function EpgGrid() {
     const el = ref.current;
     if (!el) return;
     el.scrollTop = Math.max(0, row * dims.rowH - el.clientHeight / 3);
-    el.scrollLeft = Math.max(0, X(get().ft) - 2.2 * 30 * PPM);
+    el.scrollLeft = Math.max(0, X(get().ft) - NOW_LEAD);
     setVp({ left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight });
   }, [groupKey]);
 
@@ -112,6 +113,18 @@ export function EpgGrid() {
     });
   };
 
+  const nowX = X(now);
+  const nowAway = now >= W0 && now <= W1 && (nowX < vp.left || nowX > vp.left + vp.w - dims.chanW);
+  const backToNow = () => {
+    set({ ft: get().now, progId: null });
+    const el = ref.current;
+    if (el) el.scrollLeft = Math.max(0, X(get().now) - NOW_LEAD);
+  };
+  useEffect(() => {
+    window.addEventListener(NOW_EVENT, backToNow);
+    return () => window.removeEventListener(NOW_EVENT, backToNow);
+  });
+
   const slots: number[] = [];
   for (let s = Math.max(W0, Math.floor(t0 / 1800) * 1800); s < Math.min(W1, t1); s += 1800) slots.push(s);
 
@@ -126,8 +139,17 @@ export function EpgGrid() {
       <div className="epg-inner" style={{ width: `calc(var(--chan) + ${width}px)`, height: HEAD + channels.length * dims.rowH }}>
         <div className="tl">
           <div className={cx("corner", reorder && "hint")}>
-            {reorder ? (group.kind === "group" ? "Drag channels to reorder" : "This list can't be reordered") : fmtDay(Math.max(W0, t0 + TIME_MARGIN))}
+            {reorder ? (
+              group.kind === "group" ? "Drag channels to reorder" : "This list can't be reordered"
+            ) : nowAway ? (
+              <button className="back-now" onClick={backToNow} title="Back to the current time (Home)">
+                <i aria-hidden="true" />Back to now <b>{fmt(now)}</b><kbd>Home</kbd>
+              </button>
+            ) : (
+              fmtDay(Math.max(W0, t0 + TIME_MARGIN))
+            )}
           </div>
+          <div className="nowpill" style={{ left: `calc(var(--chan) + ${nowX}px)` }}>{fmt(now)}</div>
           {slots.map(s => (
             <div key={s} className="slot" style={{ left: `calc(var(--chan) + ${X(s)}px)`, width: 30 * PPM }}>
               {fmt(s)}
@@ -154,8 +176,7 @@ export function EpgGrid() {
           />
         ))}
         {drag && <div className="dropline" style={{ top: HEAD + drag.to * dims.rowH - 2, left: vp.left }} />}
-        <div className="nowline" style={{ left: `calc(var(--chan) + ${X(now)}px)` }} />
-        <div className="nowpill" style={{ left: `calc(var(--chan) + ${X(now)}px)` }}>{fmt(now)}</div>
+        <div className="nowline" style={{ left: `calc(var(--chan) + ${nowX}px)` }} />
       </div>
     </div>
   );

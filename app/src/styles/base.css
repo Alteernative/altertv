@@ -182,9 +182,16 @@ html.rail-collapsed .rail-edge { cursor: e-resize; }
 .tl { position: sticky; top: 0; z-index: 6; display: flex; height: 34px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .tl .corner { position: sticky; left: 0; z-index: 2; width: var(--chan); flex: none; background: var(--bg); display: flex; align-items: center; padding-left: 16px; color: var(--tx3); font-size: 12px; font-weight: 500; }
 .tl .slot { position: absolute; top: 0; height: 100%; display: flex; align-items: center; padding-left: 8px; color: var(--tx2); font-size: 12px; font-weight: 500; border-left: 1px solid var(--line); }
-.nowline { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--live); z-index: 5; pointer-events: none; box-shadow: 0 0 10px rgba(239,68,68,.5); }
-.nowpill { position: absolute; top: 7px; z-index: 7; transform: translateX(-50%); background: var(--live); color: #fff; font: 600 11px/1 var(--f-ui); padding: 4px 6px; border-radius: var(--r-sm); pointer-events: none; }
-.erow { display: flex; height: var(--row); border-bottom: 1px solid var(--line); }
+.nowline { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--live); z-index: 3; pointer-events: none; box-shadow: 0 0 10px rgba(239,68,68,.5); }
+.nowpill { position: absolute; top: 7px; z-index: 1; transform: translateX(-50%); background: var(--live); color: #fff; font: 600 11px/1 var(--f-ui); padding: 4px 6px; border-radius: var(--r-sm); pointer-events: none; }
+.erow { display: flex; height: var(--row); }
+.erow::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--line); pointer-events: none; }
+.erow > .ch { box-shadow: inset 0 -1px 0 var(--line); }
+.tl .back-now { display: inline-flex; align-items: center; gap: 7px; height: 24px; margin-left: -6px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--s2); color: var(--tx); font: 500 12px/1 var(--f-ui); white-space: nowrap; cursor: pointer; }
+.tl .back-now:hover { border-color: var(--live); }
+.tl .back-now i { width: 7px; height: 7px; border-radius: 50%; background: var(--live); }
+.tl .back-now b { font: 600 12px/1 var(--f-num); }
+.tl .back-now kbd { padding: 2px 5px; font-size: 10px; }
 .ch {
   position: sticky; left: 0; z-index: 4; width: var(--chan); flex: none; display: flex; align-items: center; gap: 10px;
   padding: 0 10px 0 14px; background: var(--bg); border-right: 1px solid var(--line); cursor: pointer;
