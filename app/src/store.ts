@@ -110,6 +110,8 @@ export interface State {
   player: PlayerUI | null;
   pip: boolean;
   search: boolean;
+  /** The keyboard shortcuts dialog (Settings › Keyboard shortcuts) is open. */
+  shortcuts: boolean;
   reminders: Reminder[];
   range: { from: number; to: number };
   epgVersion: number;
@@ -157,6 +159,7 @@ let state: State = {
   player: null,
   pip: false,
   search: false,
+  shortcuts: false,
   reminders: [],
   range: { from: 0, to: 0 },
   epgVersion: 0,

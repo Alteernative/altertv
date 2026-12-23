@@ -357,6 +357,7 @@ const SECTIONS: [string, string][] = [
   ["set-appearance", "Appearance"],
   ["set-player", "Player"],
   ["set-search", "Search"],
+  ["set-keys", "Keyboard shortcuts"],
 ];
 
 export function Settings() {
@@ -380,6 +381,8 @@ export function Settings() {
         const h = document.getElementById(id);
         if (h && h.getBoundingClientRect().top <= top) cur = id;
       }
+      // The last sections can't scroll up to the top: at the bottom, the last one is the current one.
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) cur = SECTIONS[SECTIONS.length - 1][0];
       setAt(cur);
     };
     el.addEventListener("scroll", onScroll, { passive: true });
@@ -461,6 +464,13 @@ export function Settings() {
           <div className="opt">
             <div>Preferred country<small>Channels from this country rank first</small></div>
             <Seg value={country} options={[["FR", "FR"], ["UK", "UK"], ["BE", "BE"], ["DE", "DE"], ["US", "US"]]} onPick={setCountry} />
+          </div>
+        </div>
+        <h3 id="set-keys">Keyboard shortcuts</h3>
+        <div className="card">
+          <div className="opt">
+            <div>Keyboard shortcuts<small>Every view can be used with the keyboard alone</small></div>
+            <button className="btn sm" onClick={() => set({ shortcuts: true })}>Show shortcuts</button>
           </div>
         </div>
       </div>

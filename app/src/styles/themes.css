@@ -122,7 +122,7 @@
 [data-theme="listings"] .sr.kf { background: var(--tx); color: var(--bg); }
 [data-theme="listings"] .sr.kf b mark { color: #fff; }
 [data-theme="listings"] .toast { background: var(--tx); color: var(--bg); box-shadow: none; }
-[data-theme="listings"] .hints, [data-theme="listings"] .cons-pill { background: var(--bg); }
+[data-theme="listings"] .cons-pill { background: var(--bg); }
 [data-theme="listings"] .conf.measured { color: #1f6b3d; background: rgba(47,125,79,.12); }
 [data-theme="listings"] .conf.provider { color: #24548f; background: rgba(36,84,143,.10); }
 [data-theme="listings"] .conf.estimated { color: #8A560C; background: rgba(168,106,18,.12); }
@@ -188,7 +188,6 @@
 [data-theme="cinema"] .poster:hover .img, [data-theme="cinema"] .poster:focus-visible .img { box-shadow: 0 0 0 3px var(--tx); }
 [data-theme="cinema"] .poster .img .rt { background: rgba(0,0,0,.75); }
 [data-theme="cinema"] .card { background: var(--s1); border-color: transparent; }
-[data-theme="cinema"] .hints { background: var(--bg); border-top-color: transparent; }
 [data-theme="cinema"] .player .bar { border: 0; background: linear-gradient(transparent, rgba(0,0,0,.92) 35%); left: 0; right: 0; bottom: 0; padding: 60px 48px 32px; border-radius: 0; }
 [data-theme="cinema"] .player .bar .track i { background: var(--tx); }
 [data-theme="cinema"] .player .bar .track .knob { box-shadow: none; }
