@@ -38,7 +38,7 @@ export function CountryPicker({ picked, onChange }: { picked: string[]; onChange
     if (e.key === "Escape") {
       e.stopPropagation();
       setOpen(false);
-    } else if (e.key === "Enter" && shown[0]) add(shown[0].cc);
+    } else if (e.key === "Enter" && open && q.trim() && shown[0]) add(shown[0].cc);
   };
 
   return (
