@@ -69,10 +69,13 @@ pub fn check(s: &AppState, source_id: i64, fresh: bool) -> Res<Option<Connection
             }
         }
     }
-    let fetch = s.fetcher()?;
+    let fetch = s.account_fetcher()?;
     let reader = fetch.open(&src.addr, Resource::Account)?;
     let mut account: Value = serde_json::from_reader(reader).map_err(|e| format!("account: {e}"))?;
     let Some((active, max)) = parse(&account) else { return Ok(None) };
+    if s.offline_streams() {
+        return Ok(Some(Connections { active: i64::from(this_device), max, this_device, recent_own: false }));
+    }
     if let Some(u) = account.get_mut("user_info").and_then(Value::as_object_mut) {
         u.remove("username");
         u.remove("password");

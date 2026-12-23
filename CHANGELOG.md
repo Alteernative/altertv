@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   them all) instead of the theme button. It is checked when AlterTV starts, a few seconds after a stream
   starts or stops, every 5 minutes while the window is shown, and when you click it. Themes are in
   Settings › Appearance, and T still switches to the next one.
+- Developer launches show the connections too: with the real provider's streams the count comes from the
+  provider; with the local test streams it counts AlterTV's own stream against the saved account limit.
 
 ## [0.6.1] - 2026-12-22
 

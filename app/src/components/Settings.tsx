@@ -23,8 +23,7 @@ function SourceCard({ s }: { s: SourceInfo }) {
   const busy = s.importing || !!progress;
   const [editing, setEditing] = useState(false);
   const [cons, setCons] = useState<Connections | null | "error">(null);
-  const devData = useStore(st => !!st.info?.devData);
-  const xtream = s.kind === "xtream" && !devData;
+  const xtream = s.kind === "xtream";
   const checkCons = useCallback(
     (fresh: boolean) => {
       if (xtream) api.accountConnections(s.id, fresh).then(setCons, () => setCons("error"));
