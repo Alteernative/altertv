@@ -5,7 +5,6 @@
 [data-theme]:not([data-theme="v1"]) .nowline { box-shadow: none; width: 1px; }
 [data-theme]:not([data-theme="v1"]) .pg.sel { box-shadow: none; }
 [data-theme]:not([data-theme="v1"]) .ch .eq i { animation-duration: 1.4s; }
-[data-theme]:not([data-theme="v1"]) .rail:hover { box-shadow: none; border-right-color: var(--tx3); }
 [data-theme]:not([data-theme="v1"]) .poster:hover .img,
 [data-theme]:not([data-theme="v1"]) .poster:focus-visible .img { box-shadow: 0 0 0 2px var(--ac); }
 [data-theme]:not([data-theme="v1"]) .preview { box-shadow: none; border: 1px solid var(--line); }

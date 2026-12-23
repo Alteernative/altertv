@@ -4,6 +4,7 @@ import {
   selected, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection } from "./scroll";
+import { toggleSidebar } from "./sidebar";
 import { catchupOk } from "./epg";
 import { get, sameGroup, set } from "./store";
 import { errText, IS_MAC, mins } from "./util";
@@ -358,7 +359,7 @@ export function onKeyDown(e: KeyboardEvent) {
   if (s.detail) {
     if (k === "/" || k === "Escape" || k === "Backspace" || k.startsWith("Arrow")) {
       if (k !== "/") return detailKey(e);
-    } else if (!"lgmsd,tT".includes(k) || e.ctrlKey || e.altKey) return;
+    } else if (!"lgmsd,tTbB".includes(k) || e.ctrlKey || e.altKey) return;
   }
   if (k === "/" || (k.toLowerCase() === "k" && e.ctrlKey)) {
     e.preventDefault();
@@ -375,6 +376,10 @@ export function onKeyDown(e: KeyboardEvent) {
   }
   if (k === "F8" || k === "AudioVolumeMute") {
     toggleMute();
+    return;
+  }
+  if ((k === "b" || k === "B") && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    toggleSidebar();
     return;
   }
   if ((k === "t" || k === "T") && !e.ctrlKey && !e.altKey) {

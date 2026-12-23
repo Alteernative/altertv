@@ -142,6 +142,7 @@ If you have 0.5.0 or older, install the next version once by hand.
 |---|---|
 | `/` or `Ctrl+K` | Search |
 | `L` `G` `M` `S` `D` `,` | Live TV, TV Guide, Movies, Series, Recordings, Settings |
+| `B` | Expand or collapse the sidebar |
 | `T` | Next theme |
 
 | Guide | |

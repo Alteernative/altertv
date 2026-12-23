@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { api, type Connections, type Group, type NewSource, type SourceInfo } from "../api";
 import { checkForUpdate, chooseRecordingsFolder, hideGroups, installUpdate, moveGroupTo, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
 import { startRowDrag } from "../drag";
-import { setSidebarMode, useSidebarMode, type SidebarMode } from "../sidebar";
 import { set, useStore } from "../store";
 import { THEMES, type Density } from "../themes";
 import { cx, errText, fmt, fmtDay } from "../util";
@@ -423,7 +422,6 @@ export function Settings() {
   const theme = useStore(s => s.theme);
   const density = useStore(s => s.density);
   const info = useStore(s => s.info);
-  const sidebar = useSidebarMode();
   const [adding, setAdding] = useState<"xtream" | "m3u" | null>(null);
   const [fmtLive, setFmtLive] = useSetting("live_format", "ts");
   const [readAhead, setReadAhead] = useSetting("read_ahead_mib", "32");
@@ -438,7 +436,6 @@ export function Settings() {
   return (
     <section className="view on">
       <div className="set">
-        <h2>Settings</h2>
         <h3>Updates</h3>
         <UpdatesCard />
         <h3>Playlists</h3>
@@ -470,10 +467,6 @@ export function Settings() {
           <div className="opt">
             <div>Density<small>Row height in the guide. “TV” is a 10-foot layout</small></div>
             <Seg<Density> value={density} options={[["compact", "Compact"], ["comfortable", "Comfortable"], ["tv", "TV"]]} onPick={d => setLook(theme, d)} />
-          </div>
-          <div className="opt">
-            <div>Sidebar<small>Overlay: opens over the page. Push: moves the page aside while it's open. Always open: labels always shown. Windows narrower than 1280 px use Overlay</small></div>
-            <Seg<SidebarMode> value={sidebar} options={[["overlay", "Overlay"], ["push", "Push"], ["open", "Always open"]]} onPick={setSidebarMode} />
           </div>
         </div>
         <h3>Player</h3>
