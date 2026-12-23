@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-22
+
 ### Changed
 - Sidebar: it is either expanded (icons, names and shortcuts) or collapsed to icons, and slides between the two
   with the page moving alongside it. Toggle it with the panel button at the top left of the page, by clicking
