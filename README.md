@@ -148,7 +148,7 @@ If you have 0.5.0 or older, install the next version once by hand.
 | Guide | |
 |---|---|
 | Arrow keys, `Page Up/Down` | Move through channels and time |
-| `Home` | Back to now |
+| `N` / `Home` | Back to now in the guide |
 | `Enter` | Watch, open catch-up, or set a reminder for a future show |
 | `F` | Favourite |
 | `R` | Reminder |

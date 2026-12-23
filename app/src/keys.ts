@@ -3,7 +3,7 @@ import {
   closePlayer, cycleTheme, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
   selected, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
 } from "./actions";
-import { requestScrollToSelection } from "./scroll";
+import { requestScrollToSelection, scrollToNow } from "./scroll";
 import { toggleSidebar } from "./sidebar";
 import { catchupOk } from "./epg";
 import { get, sameGroup, set } from "./store";
@@ -179,6 +179,11 @@ function playerKey(e: KeyboardEvent) {
 function gridKey(e: KeyboardEvent) {
   const s = get();
   const k = e.key;
+  if ((k === "n" || k === "N" || k === "Home") && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    scrollToNow();
+    return;
+  }
   if (s.zone === "groups") {
     const items = groupItems();
     if (k === "ArrowDown" || k === "ArrowUp") {
@@ -226,11 +231,6 @@ function gridKey(e: KeyboardEvent) {
     case "PageUp":
       e.preventDefault();
       pickRow(Math.max(0, s.row - 8));
-      break;
-    case "Home":
-      e.preventDefault();
-      requestScrollToSelection();
-      set({ ft: s.now, progId: null });
       break;
     case "Enter":
       e.preventDefault();
