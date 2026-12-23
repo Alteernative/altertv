@@ -6,6 +6,7 @@ import { Player } from "./components/Player";
 import { RecordingsView } from "./components/RecordingsView";
 import { Search } from "./components/Search";
 import { Settings } from "./components/Settings";
+import { ShortcutsDialog } from "./components/Shortcuts";
 import { Detail, VodView } from "./components/VodView";
 import { onKeyDown } from "./keys";
 import { toggleSidebar, useSidebarOpen } from "./sidebar";
@@ -13,12 +14,13 @@ import { set, subscribe, get, updatePending, updatePercent, useStore, type Updat
 import { cx, errText } from "./util";
 import { useVideoPlacement } from "./video";
 
-const NAV: { view: View; icon: string; label: string; key: string }[] = [
-  { view: "live", icon: "tv", label: "Live TV", key: "L" },
-  { view: "movies", icon: "film", label: "Movies", key: "M" },
-  { view: "series", icon: "layers", label: "Series", key: "S" },
-  { view: "recordings", icon: "record", label: "Recordings", key: "D" },
-  { view: "guide", icon: "guide", label: "TV Guide", key: "G" },
+// The keys (L, M, S, D, G, /, ,) are listed in Settings › Keyboard shortcuts, not in the sidebar.
+const NAV: { view: View; icon: string; label: string }[] = [
+  { view: "live", icon: "tv", label: "Live TV" },
+  { view: "movies", icon: "film", label: "Movies" },
+  { view: "series", icon: "layers", label: "Series" },
+  { view: "recordings", icon: "record", label: "Recordings" },
+  { view: "guide", icon: "guide", label: "TV Guide" },
 ];
 
 const VIEW_LABEL: Record<View, string> = { live: "Live TV", guide: "TV Guide", movies: "Movies", series: "Series", recordings: "Recordings", settings: "Settings" };
@@ -31,6 +33,7 @@ function RailTip({ tip }: { tip: { label: string; top: number } | null }) {
 function TopBar() {
   const view = useStore(s => s.view);
   const open = useSidebarOpen();
+  useConnections();
   const crumb = useStore(s => {
     if (s.view === "live" || s.view === "guide") {
       const g = s.group;
@@ -47,7 +50,7 @@ function TopBar() {
   });
   return (
     <header className="topbar">
-      <button className="sb-trigger" onClick={toggleSidebar} aria-expanded={open} aria-label={open ? "Collapse the sidebar" : "Expand the sidebar"} title={`${open ? "Collapse" : "Expand"} the sidebar (B)`}>
+      <button className="sb-trigger" onClick={toggleSidebar} aria-expanded={open} aria-label={open ? "Collapse the sidebar" : "Expand the sidebar"} title={`${open ? "Collapse" : "Expand"} the sidebar`}>
         <Icon id="panel" />
       </button>
       <span className="topbar-sep" />
@@ -55,6 +58,7 @@ function TopBar() {
         {crumb ? <span>{VIEW_LABEL[view]}</span> : <b>{VIEW_LABEL[view]}</b>}
         {crumb && <><i aria-hidden="true">›</i><b>{crumb}</b></>}
       </nav>
+      <ConnectionCounter />
     </header>
   );
 }
@@ -88,7 +92,7 @@ function Rail() {
   return (
     <nav className="rail" aria-label="Main" onMouseOver={hover} onMouseLeave={() => setTip(null)}>
       <RailTip tip={open ? null : tip} />
-      <button className="rail-edge" tabIndex={-1} aria-hidden="true" data-tip={open ? undefined : "Expand the sidebar (B)"} title={open ? "Collapse the sidebar (B)" : undefined} onClick={toggleSidebar} />
+      <button className="rail-edge" tabIndex={-1} aria-hidden="true" data-tip={open ? undefined : "Expand the sidebar"} title={open ? "Collapse the sidebar" : undefined} onClick={toggleSidebar} />
       <div className={cx("brand", rec && "rec", rec && recPaused && "paused")} aria-label={rec ? "AlterTV, recording" : "AlterTV"} title={rec ? (recPaused ? "Recording paused" : "Recording") : undefined}>
         <svg className="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
           <path className="brand-a" fillRule="evenodd" d="M1 22 7 2.5h4L17 22h-3.8l-1.3-4H6.1l-1.3 4H1Zm6.1-7.2h3.8L9 8.6 7.1 14.8Z" />
@@ -96,22 +100,22 @@ function Rail() {
         </svg>
         <span className="brand-name" aria-hidden="true">Alter<b>TV</b></span>
       </div>
-      <button className="nav" data-tip="Search  /" onClick={() => set({ search: true })}><Icon id="search" /><span>Search</span><kbd>/</kbd></button>
+      <button className="nav" data-tip="Search" onClick={() => set({ search: true })}><Icon id="search" /><span>Search</span></button>
       {NAV.map(n => (
-        <button key={n.view} className={cx("nav", view === n.view && "on")} data-tip={`${n.label}  ${n.key}`} onClick={() => setView(n.view)}>
-          <Icon id={n.icon} /><span>{n.label}</span><kbd>{n.key}</kbd>
+        <button key={n.view} className={cx("nav", view === n.view && "on")} data-tip={n.label} onClick={() => setView(n.view)}>
+          <Icon id={n.icon} /><span>{n.label}</span>
         </button>
       ))}
       <div className="rail-spacer" />
       <button
         className={cx("nav", view === "settings" && "on")}
-        data-tip={upd ? `Settings  ,\n${upd.tip}` : "Settings  ,"}
+        data-tip={upd ? `Settings\n${upd.tip}` : "Settings"}
         aria-label={upd ? `Settings, ${upd.tip}` : undefined}
         onClick={() => (upd ? openUpdates() : setView("settings"))}
       >
         <span className="nav-ic"><Icon id="sliders" />{upd && <i className="upd-dot" />}</span>
         <span>Settings</span>
-        {upd ? <span className="upd-tag">{upd.tag}</span> : <kbd>,</kbd>}
+        {upd && <span className="upd-tag">{upd.tag}</span>}
       </button>
     </nav>
   );
@@ -157,28 +161,6 @@ function ConnectionCounter() {
     >
       <b>{cons.active} / {cons.max}</b> Connections in use{who}
     </button>
-  );
-}
-
-function Hints() {
-  const view = useStore(s => s.view);
-  useConnections();
-  const h: Record<View, React.ReactNode> = {
-    live: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch / catchup / remind</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span><span><kbd>Esc</kbd>stop</span><span><kbd>L G M S ,</kbd>views</span><span><kbd>B</kbd>sidebar</span></>,
-    guide: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch full screen</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span></>,
-    movies: <><span><kbd>↑↓←→</kbd>browse</span><span><kbd>Enter</kbd>open</span><span><kbd>Esc</kbd>back</span><span><kbd>/</kbd>search</span><span><kbd>L G M S</kbd>views</span></>,
-    series: <><span><kbd>↑↓←→</kbd>browse</span><span><kbd>Enter</kbd>open</span><span><kbd>Esc</kbd>back</span><span><kbd>/</kbd>search</span><span><kbd>L G M S</kbd>views</span></>,
-    recordings: <><span><kbd>↑↓</kbd>scroll</span><span><kbd>R</kbd>record while watching</span><span><kbd>L G M S D</kbd>views</span></>,
-    settings: <span>Theme and density apply immediately</span>,
-  };
-  return (
-    <>
-      <div className="hints">
-        {h[view]}
-        <span className="r" />
-        <ConnectionCounter />
-      </div>
-    </>
   );
 }
 
@@ -281,7 +263,7 @@ export default function App() {
       <ContextMenu />
       <RecordingBanner />
       <Toast />
-      <Hints />
+      <ShortcutsDialog />
     </>
   );
 }

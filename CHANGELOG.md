@@ -4,6 +4,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Changed
+- Keyboard shortcuts are no longer shown all over the app: the bar of key hints at the bottom and the key letters
+  in the sidebar are gone. Settings › Keyboard shortcuts lists them all (Show shortcuts). Every shortcut still
+  works.
+- The "Connections in use" counter moved to the right of the top bar; the bottom bar is gone, so the guide and
+  lists are a little taller.
+
+### Fixed
+- In Settings, the section links at the top now highlight the last sections when you scroll to the bottom.
+
 ## [0.6.6] - 2026-12-23
 
 ### Changed

@@ -349,6 +349,10 @@ export function onKeyDown(e: KeyboardEvent) {
     return;
   }
   if (s.search) return;
+  if (s.shortcuts) {
+    if (e.key === "Escape") set({ shortcuts: false });
+    return;
+  }
   if (s.player) {
     if (["Enter", " ", "Escape", "Backspace"].includes(e.key)) e.preventDefault();
     return playerKey(e);
