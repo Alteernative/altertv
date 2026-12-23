@@ -1,7 +1,15 @@
 name: Build
 
 # Builds the macOS and Windows apps on every pull request into main, on pushes to
-# main and feature branches, and by hand. Both jobs are required checks on main.
+# main, and by hand (Actions > Build > Run workflow, for a branch without a PR).
+# Both jobs are required checks on main.
+#
+# Release version bumps are not built here: the Release workflow builds the same
+# code from the v* tag, before anything is published. Both jobs skip themselves
+# (a skipped required check counts as passed) for a pull request from a
+# release/* branch of this repository, and for the push of its
+# "Merge #N: chore: release x.y.z" commit to main. Running the workflow by hand
+# always builds.
 #
 # Hardening: read-only token, no credentials left in the checkout, every action
 # pinned to a full commit (the tag is in the comment; Dependabot keeps them
@@ -14,7 +22,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "feat/**"]
+    branches: [main]
 
 permissions:
   contents: read
@@ -32,6 +40,16 @@ env:
 jobs:
   macos:
     name: macOS
+    # Keep in sync with the other job; see the comment at the top.
+    if: >-
+      ${{ !(
+        (github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && startsWith(github.head_ref, 'release/'))
+        || (github.event_name == 'push'
+          && startsWith(github.event.head_commit.message, 'Merge #')
+          && contains(github.event.head_commit.message, ': chore: release '))
+      ) }}
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -96,6 +114,16 @@ jobs:
 
   windows:
     name: Windows
+    # Keep in sync with the other job; see the comment at the top.
+    if: >-
+      ${{ !(
+        (github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && startsWith(github.head_ref, 'release/'))
+        || (github.event_name == 'push'
+          && startsWith(github.event.head_commit.message, 'Merge #')
+          && contains(github.event.head_commit.message, ': chore: release '))
+      ) }}
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
