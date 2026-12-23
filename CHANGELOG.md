@@ -8,6 +8,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - TV Guide is gone from the sidebar (and its G shortcut): Live TV shows the same guide under the preview. If
   you last used TV Guide, AlterTV now opens on Live TV.
 
+### Fixed
+- No more white square at the bottom right of the guide, where its two scrollbars meet. Every list, Search
+  included, now has the same thin dark scrollbar.
+
 ## [0.6.7] - 2026-12-23
 
 ### Changed
