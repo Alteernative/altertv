@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-23
+
 ### Fixed
 - Live TV and TV Guide: the red "now" line and its time label no longer show over or between the channel names
   when you scroll ahead in time; the channel column now covers them.
