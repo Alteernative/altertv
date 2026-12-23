@@ -1,12 +1,11 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
   closePlayer, cycleTheme, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
-  selected, setTheme, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
+  selected, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection } from "./scroll";
 import { catchupOk } from "./epg";
 import { get, sameGroup, set } from "./store";
-import { THEMES } from "./themes";
 import { errText, IS_MAC, mins } from "./util";
 import { closeDetail, playNext } from "./vod";
 
@@ -364,14 +363,6 @@ export function onKeyDown(e: KeyboardEvent) {
   if (k === "/" || (k.toLowerCase() === "k" && e.ctrlKey)) {
     e.preventDefault();
     set({ search: true });
-    return;
-  }
-  if (s.themePop && /^[1-4]$/.test(k)) {
-    setTheme(THEMES[Number(k) - 1].id);
-    return;
-  }
-  if (k === "Escape" && s.themePop) {
-    set({ themePop: false });
     return;
   }
   if (k === "Escape" && s.reorder) {

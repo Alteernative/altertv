@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { cancelRecordingWarning, init, setTheme, setView, toast } from "./actions";
+import { cancelRecordingWarning, init, refreshConnections, setView, toast } from "./actions";
 import { Icon } from "./components/Icon";
 import { LiveView } from "./components/LiveView";
 import { Player } from "./components/Player";
@@ -9,8 +9,7 @@ import { Settings } from "./components/Settings";
 import { Detail, VodView } from "./components/VodView";
 import { onKeyDown } from "./keys";
 import { initSidebar, sidebarHover } from "./sidebar";
-import { set, useStore, type View } from "./store";
-import { THEMES } from "./themes";
+import { set, subscribe, get, useStore, type View } from "./store";
 import { cx, errText } from "./util";
 import { useVideoPlacement } from "./video";
 
@@ -49,11 +48,53 @@ function Rail() {
   );
 }
 
+const CONS_EVERY_MS = 5 * 60 * 1000;
+const CONS_AFTER_CHANGE_MS = 6000;
+
+function useConnections() {
+  useEffect(() => {
+    refreshConnections(false);
+    const every = window.setInterval(() => {
+      if (!document.hidden) refreshConnections(false);
+    }, CONS_EVERY_MS);
+    let last = "";
+    let soon = 0;
+    const unsub = subscribe(() => {
+      const s = get();
+      const sig = `${s.playState}|${s.playing?.id ?? ""}|${s.player ? 1 : 0}|${s.sources.length}`;
+      if (sig === last) return;
+      last = sig;
+      clearTimeout(soon);
+      soon = window.setTimeout(() => refreshConnections(true), CONS_AFTER_CHANGE_MS);
+    });
+    return () => {
+      clearInterval(every);
+      clearTimeout(soon);
+      unsub();
+    };
+  }, []);
+}
+
+function ConnectionCounter() {
+  const cons = useStore(s => s.cons);
+  if (!cons) return null;
+  const full = cons.max > 0 && cons.active >= cons.max;
+  const who = cons.thisDevice ? " (this device)" : full ? (cons.recentOwn ? " (maybe your last stream)" : " (another device)") : "";
+  return (
+    <button
+      className={cx("cons-pill", full && !cons.thisDevice && !cons.recentOwn && "full")}
+      title="Connections in use on your account, according to your provider; it can take a minute to update. Click to check again."
+      onClick={() => refreshConnections(true)}
+    >
+      <b>{cons.active} / {cons.max}</b> Connections in use{who}
+    </button>
+  );
+}
+
 function Hints() {
   const view = useStore(s => s.view);
-  const theme = useStore(s => s.theme);
-  const pop = useStore(s => s.themePop);
   const upd = useStore(s => s.upd);
+  useConnections();
   const pill = !!upd.info && (upd.state === "available" || upd.state === "downloading" || upd.state === "installing") && view !== "settings";
   const h: Record<View, React.ReactNode> = {
     live: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch / catchup / remind</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span><span><kbd>Esc</kbd>stop</span><span><kbd>L G M S ,</kbd>views</span></>,
@@ -72,22 +113,9 @@ function Hints() {
             <Icon id="refresh" sm /> Update {upd.info?.version}
           </button>
         )}
-        <span className={cx("r", pill && "after-pill")}><kbd>T</kbd>theme</span>
-        <button className="theme-btn" title="Switch theme (T)" onClick={() => set({ themePop: !pop })}>
-          <i />{THEMES.find(t => t.id === theme)?.name}
-        </button>
+        <span className={cx("r", pill && "after-pill")} />
+        <ConnectionCounter />
       </div>
-      {pop && (
-        <div className="theme-pop">
-          {THEMES.map((t, i) => (
-            <button key={t.id} className={cx(t.id === theme && "on")} onClick={() => setTheme(t.id)}>
-              <span className="sw4">{t.sw.map(c => <i key={c} style={{ background: c }} />)}</span>
-              <span><b>{t.name}</b><small>{t.desc}</small></span>
-              <kbd>{i + 1}</kbd>
-            </button>
-          ))}
-        </div>
-      )}
     </>
   );
 }
@@ -163,7 +191,6 @@ export default function App() {
     const click = (e: MouseEvent) => {
       const t = e.target as HTMLElement;
       if (!t.closest(".ctx")) set({ menu: null });
-      if (!t.closest(".theme-pop") && !t.closest(".theme-btn")) set({ themePop: false });
     };
     const ctx = (e: MouseEvent) => {
       const t = e.target as HTMLElement;

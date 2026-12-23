@@ -416,19 +416,14 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; }
 .hints { position: fixed; left: var(--rail-now); right: 0; bottom: 0; z-index: 20; height: var(--hints-h); display: flex; align-items: center; gap: 18px; padding: 0 20px; background: var(--s1); border-top: 1px solid var(--line); color: var(--tx3); font-size: 12px; }
 .hints kbd { margin-right: 5px; }
 .hints .r { margin-left: auto; }
+.cons-pill { display: inline-flex; align-items: baseline; gap: 6px; height: 22px; align-self: center; padding: 3px 10px 0; border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--tx2); font-size: 12px; white-space: nowrap; }
+.cons-pill b { color: var(--tx); font: 600 12px/1 var(--f-mono); }
+.cons-pill:hover { color: var(--tx); border-color: var(--tx3); }
+.cons-pill.full { color: var(--live); border-color: currentColor; }
+.cons-pill.full b { color: inherit; }
 @keyframes fade { from { opacity: 0; } }
 .info h1, .detail h1, .vod-head h2, .set h2, .epg-toolbar h2, .player .bar h2, .poster .nm { font-family: var(--f-display); }
 .ch .num, .info .row1 .clock, .tl .slot, .tl .corner, .pg .h, .nowpill, .ci .num, .player .bar .tm, .player .bar .chn .num,
 .sr .r, .grp .n, .info .meta, .ep .d, .player .zap, .stats-row div b { font-family: var(--f-num); font-variant-numeric: tabular-nums; }
-.theme-btn { display: inline-flex; align-items: center; gap: 8px; height: 22px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--s2); color: var(--tx2); font-size: 12px; }
-.theme-btn:hover { color: var(--tx); border-color: var(--tx3); }
-.theme-btn i { width: 10px; height: 10px; border-radius: 2px; background: var(--ac); display: inline-block; }
-.theme-pop { position: fixed; right: 16px; bottom: 36px; z-index: 95; width: 360px; padding: 6px; background: var(--s1); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: 0 20px 50px rgba(0,0,0,.45); }
-.theme-pop button { width: 100%; display: grid; grid-template-columns: 44px 1fr auto; gap: 12px; align-items: center; padding: 10px; border-radius: var(--r); text-align: left; }
-.theme-pop button:hover, .theme-pop button.on { background: var(--s3); }
-.theme-pop b { display: block; color: var(--tx); font-weight: 600; }
-.theme-pop small { display: block; color: var(--tx2); font-size: 12px; line-height: 1.35; }
-.theme-pop .sw4 { display: grid; grid-template-columns: 1fr 1fr; width: 44px; height: 30px; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
-.theme-pop kbd { font-size: 10px; }
 .pg.tiny.remind { background: var(--warn); }
 .grp .i.sm[data-bell] { color: var(--warn); }

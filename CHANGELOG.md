@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Changed
+- The status bar shows the connections in use ("0 / 1 Connections in use", red when another device has
+  them all) instead of the theme button. It is checked when AlterTV starts, a few seconds after a stream
+  starts or stops, every 5 minutes while the window is shown, and when you click it. Themes are in
+  Settings › Appearance, and T still switches to the next one.
+
 ## [0.6.1] - 2026-12-22
 
 ### Fixed
