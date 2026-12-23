@@ -182,8 +182,9 @@ html.rail-collapsed .rail-edge { cursor: e-resize; }
 .chip.on { background: var(--ac-soft); border-color: var(--ac-line); color: var(--tx); }
 .chip[disabled] { opacity: .45; cursor: not-allowed; }
 .epg { position: relative; flex: 1; overflow: auto; scroll-padding-left: calc(var(--chan) + 8px); scroll-padding-top: 34px; outline: none; }
-.epg::-webkit-scrollbar, .groups::-webkit-scrollbar, .vod-grid::-webkit-scrollbar { width: 10px; height: 10px; }
-.epg::-webkit-scrollbar-thumb, .groups::-webkit-scrollbar-thumb, .vod-grid::-webkit-scrollbar-thumb { background: var(--s3); border-radius: var(--r-lg); border: 2px solid var(--bg); }
+.epg::-webkit-scrollbar, .groups::-webkit-scrollbar, .vod-grid::-webkit-scrollbar, .set::-webkit-scrollbar, .gt-list::-webkit-scrollbar { width: 10px; height: 10px; }
+.set::-webkit-scrollbar-corner, .gt-list::-webkit-scrollbar-corner { background: transparent; }
+.epg::-webkit-scrollbar-thumb, .groups::-webkit-scrollbar-thumb, .vod-grid::-webkit-scrollbar-thumb, .set::-webkit-scrollbar-thumb, .gt-list::-webkit-scrollbar-thumb { background: var(--s3); border-radius: var(--r-lg); border: 2px solid var(--bg); }
 .epg-inner { position: relative; }
 .tl { position: sticky; top: 0; z-index: 6; display: flex; height: 34px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .tl .corner { position: sticky; left: 0; z-index: 2; width: var(--chan); flex: none; background: var(--bg); display: flex; align-items: center; padding-left: 16px; color: var(--tx3); font-size: 12px; font-weight: 500; }

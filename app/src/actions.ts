@@ -83,6 +83,24 @@ export async function hideGroups(gs: Group[], hidden: boolean) {
   toast(gs.length === 1 ? `${hidden ? "Hidden" : "Shown"}: ${gs[0].dn}` : `${hidden ? "Hidden" : "Shown"}: ${gs.length} groups`);
 }
 
+export async function treeChanged(groupIds: number[]) {
+  await groupsChanged();
+  const g = get().group;
+  if (g.kind === "group" && groupIds.includes(g.id)) await loadChannels(g, { keepRow: true });
+}
+
+export async function showGroups(gs: Group[]) {
+  for (const g of gs) if (g.count < g.total) await api.showGroupChannels(g.sourceId, g.extId);
+  const hidden = gs.filter(g => g.hidden);
+  if (hidden.length) await hideGroups(hidden, false);
+  else await treeChanged(gs.map(g => g.id));
+}
+
+export async function setGroupOrderList(sourceId: number, ordered: Group[]) {
+  await api.setGroupOrder(sourceId, ordered.map(g => g.extId));
+  await loadGroups();
+}
+
 export async function moveGroupTo(g: Group, target: number) {
   const all = (get().groups?.groups ?? []).filter(x => x.sourceId === g.sourceId);
   const vis = all.filter(x => !x.hidden);

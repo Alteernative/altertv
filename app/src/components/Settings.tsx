@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { api, type Connections, type Group, type NewSource, type SourceInfo } from "../api";
-import { checkForUpdate, chooseRecordingsFolder, hideGroups, installUpdate, moveGroupTo, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
-import { startRowDrag } from "../drag";
+import { useCallback, useEffect, useState } from "react";
+import { api, type Connections, type NewSource, type SourceInfo } from "../api";
+import { checkForUpdate, chooseRecordingsFolder, installUpdate, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
+import { GroupTree } from "./GroupTree";
 import { set, useStore } from "../store";
 import { THEMES, type Density } from "../themes";
 import { cx, errText, fmt, fmtDay } from "../util";
@@ -197,44 +197,6 @@ function RecordingsFolder() {
   );
 }
 
-function GroupOrder({ list }: { list: Group[] }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [drag, setDrag] = useState<{ from: number; to: number; rowH: number } | null>(null);
-  const grab = (e: ReactPointerEvent, from: number) => {
-    const el = ref.current;
-    if (!el || (e.target as HTMLElement).closest("button")) return;
-    const rowH = el.querySelector<HTMLElement>(".gm-row")?.offsetHeight ?? 36;
-    startRowDrag(e, {
-      el,
-      from,
-      count: list.length,
-      rowH,
-      top: 0,
-      onTarget: to => setDrag(d => (to === null ? null : d && d.to === to ? d : { from, to, rowH })),
-      onDrop: (f, t) => moveGroupTo(list[f], t > f ? t - 1 : t),
-    });
-  };
-  return (
-    <div className="gm-order" ref={ref}>
-      {list.map((g, i) => (
-        <div key={g.id} className={cx("gm-row", drag?.from === i && "dragging")} onPointerDown={e => grab(e, i)}>
-          <Icon id="grip" sm className="grip" />
-          <span className="flag">{g.cc || "··"}</span>
-          <span className="nm">{g.dn}</span>
-          <small>{g.count}</small>
-          <button className="gm-mv" title="Move up" aria-label={`Move ${g.dn} up`} disabled={i === 0} onClick={() => moveGroupTo(g, i - 1)}>
-            <Icon id="up" sm />
-          </button>
-          <button className="gm-mv" title="Move down" aria-label={`Move ${g.dn} down`} disabled={i === list.length - 1} onClick={() => moveGroupTo(g, i + 1)}>
-            <Icon id="down" sm />
-          </button>
-        </div>
-      ))}
-      {drag && <div className="gm-drop" style={{ top: drag.to * drag.rowH - 2 }} />}
-    </div>
-  );
-}
-
 function GroupsManager() {
   const groups = useStore(s => s.groups);
   const sources = useStore(s => s.sources);
@@ -245,25 +207,22 @@ function GroupsManager() {
       {sources.map(src => {
         const gs = groups.groups.filter(g => g.sourceId === src.id);
         if (!gs.length) return null;
-        const byCc = new Map<string, typeof gs>();
-        for (const g of gs) byCc.set(g.cc, [...(byCc.get(g.cc) ?? []), g]);
-        const hidden = gs.filter(g => g.hidden);
         return (
           <div className="card groups-mgr" key={src.id}>
             <div className="opt">
               <div>
                 {src.name}
-                <small>{gs.length - hidden.length} of {gs.length} groups shown · right-click a group in the guide to rename or hide it</small>
+                <small>Choose what shows in Live TV and the TV Guide · right-click a group in the guide to rename it</small>
               </div>
               <button className="btn sm" disabled={confirming === src.id} onClick={() => setConfirming(src.id)}>
-                <Icon id="refresh" sm /> Reset groups and channel order
+                <Icon id="refresh" sm /> Reset groups and channels
               </button>
             </div>
             {confirming === src.id && (
               <div className="gm-confirm" role="alertdialog" aria-label="Confirm reset">
                 <div>
                   <b>Reset everything for {src.name}?</b>
-                  <small>Group order, renamed groups, hidden groups and the channel order in every group go back to the provider's defaults. This can't be undone.</small>
+                  <small>Group order, renamed groups, hidden groups and channels, and the channel order in every group go back to the provider's defaults. This can't be undone.</small>
                 </div>
                 <button
                   className="btn sm"
@@ -289,34 +248,7 @@ function GroupsManager() {
                 </button>
               </div>
             )}
-            <div className="gm-sec">Order <small>drag a group, or use the arrows · hidden groups stay at the end</small></div>
-            <GroupOrder list={gs.filter(g => !g.hidden)} />
-            <div className="gm-sec">Countries <small>click to hide or show every group of a country</small></div>
-            <div className="gm-chips">
-              {[...byCc.entries()].map(([cc, list]) => {
-                const vis = list.filter(g => !g.hidden).length;
-                return (
-                  <button key={cc || "-"} className={cx("chip", vis > 0 && "on", vis > 0 && vis < list.length && "part")} onClick={() => hideGroups(list, vis > 0)}>
-                    {cc || "··"} <small>{vis}/{list.length}</small>
-                  </button>
-                );
-              })}
-            </div>
-            {hidden.length > 0 && (
-              <>
-                <div className="gm-sec">
-                  Hidden groups <small>{hidden.length}</small>
-                  <button className="btn sm" onClick={() => hideGroups(hidden, false)}>Show all</button>
-                </div>
-                <div className="gm-chips">
-                  {hidden.map(g => (
-                    <button key={g.id} className="chip" title="Show this group again" onClick={() => hideGroups([g], false)}>
-                      <span className="flag">{g.cc || "··"}</span> {g.dn} <Icon id="plus" sm />
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
+            <GroupTree sourceId={src.id} groups={gs} />
           </div>
         );
       })}
@@ -417,6 +349,16 @@ function UpdatesCard() {
   );
 }
 
+const SECTIONS: [string, string][] = [
+  ["set-updates", "Updates"],
+  ["set-playlists", "Playlists"],
+  ["set-groups", "Groups & channels"],
+  ["set-recordings", "Recordings"],
+  ["set-appearance", "Appearance"],
+  ["set-player", "Player"],
+  ["set-search", "Search"],
+];
+
 export function Settings() {
   const sources = useStore(s => s.sources);
   const theme = useStore(s => s.theme);
@@ -428,6 +370,20 @@ export function Settings() {
   const [audioOrder, setAudioOrder] = useSetting("audio_order", "french");
   const [closeMode, setCloseMode] = useSetting("close_to_tray", "1");
   const [country, setCountry] = useSetting("preferred_country", "FR");
+  const [at, setAt] = useState<string>(SECTIONS[0][0]);
+  const setRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const onScroll = () => {
+      const top = el.getBoundingClientRect().top + 90;
+      let cur = SECTIONS[0][0];
+      for (const [id] of SECTIONS) {
+        const h = document.getElementById(id);
+        if (h && h.getBoundingClientRect().top <= top) cur = id;
+      }
+      setAt(cur);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+  }, []);
   useEffect(() => {
     const t = window.setInterval(() => api.listSources().then(s => set({ sources: s })), 2000);
     api.listSources().then(s => set({ sources: s }));
@@ -435,10 +391,17 @@ export function Settings() {
   }, []);
   return (
     <section className="view on">
-      <div className="set">
-        <h3>Updates</h3>
+      <div className="set" ref={setRef}>
+        <nav className="set-toc" aria-label="Settings sections">
+          {SECTIONS.map(([id, label]) => (
+            <button key={id} className={cx(at === id && "on")} onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+              {label}
+            </button>
+          ))}
+        </nav>
+        <h3 id="set-updates">Updates</h3>
         <UpdatesCard />
-        <h3>Playlists</h3>
+        <h3 id="set-playlists">Playlists</h3>
         {sources.map(s => <SourceCard key={s.id} s={s} />)}
         {adding ? (
           <AddSource kind={adding} onDone={() => setAdding(null)} />
@@ -454,11 +417,11 @@ export function Settings() {
             {info.playerError ? ` · player error: ${info.playerError}` : ""}
           </div>
         )}
-        <h3>Groups</h3>
+        <h3 id="set-groups">Groups &amp; channels</h3>
         <GroupsManager />
-        <h3>Recordings</h3>
+        <h3 id="set-recordings">Recordings</h3>
         <RecordingsFolder />
-        <h3>Appearance</h3>
+        <h3 id="set-appearance">Appearance</h3>
         <div className="card">
           <div className="opt">
             <div>Theme<small>{THEMES.find(t => t.id === theme)?.desc}</small></div>
@@ -469,7 +432,7 @@ export function Settings() {
             <Seg<Density> value={density} options={[["compact", "Compact"], ["comfortable", "Comfortable"], ["tv", "TV"]]} onPick={d => setLook(theme, d)} />
           </div>
         </div>
-        <h3>Player</h3>
+        <h3 id="set-player">Player</h3>
         <div className="card">
           <div className="opt">
             <div>Live format<small>MPEG-TS is lowest latency; HLS allows a short rewind window</small></div>
@@ -493,7 +456,7 @@ export function Settings() {
             <Seg value="on" options={[["on", "Always on"]]} onPick={() => undefined} />
           </div>
         </div>
-        <h3>Search</h3>
+        <h3 id="set-search">Search</h3>
         <div className="card">
           <div className="opt">
             <div>Preferred country<small>Channels from this country rank first</small></div>

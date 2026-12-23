@@ -27,6 +27,16 @@ export interface Group {
   original: string;
   cc: string;
   count: number;
+  total: number;
+  hidden: boolean;
+}
+
+export interface TreeChannel {
+  groupId: number;
+  key: string;
+  num: number;
+  dn: string;
+  quality: string;
   hidden: boolean;
 }
 
@@ -334,6 +344,11 @@ export const api = {
   resetGroups: (sourceId: number) => invoke<number>("reset_groups", { sourceId }),
   setChannelOrder: (sourceId: number, groupExt: string, extKeys: string[]) => invoke<void>("set_channel_order", { sourceId, groupExt, extKeys }),
   resetChannelOrder: (sourceId: number, groupExt: string) => invoke<number>("reset_channel_order", { sourceId, groupExt }),
+  groupTreeChannels: (groupId: number) => invoke<TreeChannel[]>("group_tree_channels", { groupId }),
+  groupTreeSearch: (sourceId: number, query: string) => invoke<TreeChannel[]>("group_tree_search", { sourceId, query }),
+  setChannelsHidden: (sourceId: number, groupExt: string, extKeys: string[], hidden: boolean) =>
+    invoke<void>("set_channels_hidden", { sourceId, groupExt, extKeys, hidden }),
+  showGroupChannels: (sourceId: number, groupExt: string) => invoke<number>("show_group_channels", { sourceId, groupExt }),
   channels: (group: GroupRef) => invoke<Channel[]>("get_channels", { group }),
   channelByKey: (sourceId: number, key: string) => invoke<Channel | null>("channel_by_key", { sourceId, key }),
   channelByNum: (num: number) => invoke<Channel | null>("channel_by_num", { num }),
