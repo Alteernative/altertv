@@ -191,7 +191,6 @@ html.rail-collapsed .rail-edge { cursor: e-resize; }
 .tl .back-now:hover { border-color: var(--live); }
 .tl .back-now i { width: 7px; height: 7px; border-radius: 50%; background: var(--live); }
 .tl .back-now b { font: 600 12px/1 var(--f-num); }
-.tl .back-now kbd { padding: 2px 5px; font-size: 10px; }
 .ch {
   position: sticky; left: 0; z-index: 4; width: var(--chan); flex: none; display: flex; align-items: center; gap: 10px;
   padding: 0 10px 0 14px; background: var(--bg); border-right: 1px solid var(--line); cursor: pointer;

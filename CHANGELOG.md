@@ -8,11 +8,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - Live TV and TV Guide: the red "now" line and its time label no longer show over or between the channel names
   when you scroll ahead in time; the channel column now covers them.
 - Home jumps back to the current time from anywhere in the guide, also from the group list and on channels
-  without guide data (it did nothing there).
+  without guide data (it did nothing there). N does the same.
 
 ### Added
-- When the current time is off screen in the guide, the top-left corner shows "Back to now" with the time and
-  the Home shortcut; click it to jump back.
+- When the current time is off screen in the guide, the top-left corner shows "● Now 23:38"; click it, or press
+  N, to jump back.
 
 ## [0.6.3] - 2026-12-22
 

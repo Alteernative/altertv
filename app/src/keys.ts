@@ -179,7 +179,7 @@ function playerKey(e: KeyboardEvent) {
 function gridKey(e: KeyboardEvent) {
   const s = get();
   const k = e.key;
-  if (k === "Home") {
+  if ((k === "n" || k === "N" || k === "Home") && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault();
     scrollToNow();
     return;

@@ -142,8 +142,8 @@ export function EpgGrid() {
             {reorder ? (
               group.kind === "group" ? "Drag channels to reorder" : "This list can't be reordered"
             ) : nowAway ? (
-              <button className="back-now" onClick={backToNow} title="Back to the current time (Home)">
-                <i aria-hidden="true" />Back to now <b>{fmt(now)}</b><kbd>Home</kbd>
+              <button className="back-now" onClick={backToNow} title="Jump to the current time (N)" aria-label={`Jump to now, ${fmt(now)}`}>
+                <i aria-hidden="true" />Now <b>{fmt(now)}</b>
               </button>
             ) : (
               fmtDay(Math.max(W0, t0 + TIME_MARGIN))
