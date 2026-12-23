@@ -94,6 +94,7 @@ export interface State {
   gfocus: number;
   playing: Channel | null;
   playingCatchup: boolean;
+  catchupProg: Prog | null;
   prevPlaying: Channel | null;
   playState: "idle" | "opening" | "playing" | "reconnecting" | "error";
   playError: string | null;
@@ -140,6 +141,7 @@ let state: State = {
   gfocus: 0,
   playing: null,
   playingCatchup: false,
+  catchupProg: null,
   prevPlaying: null,
   playState: "idle",
   playError: null,

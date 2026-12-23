@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Group, type GroupRef } from "../api";
-import { groupMenu, hasReminder, moveGroupTo, NO_PROG, openLive, openMenu, reminderMenu, renameGroup, selectGroup, selected, stopPlayback, togglePauseRecording, toggleRecord, windowRange } from "../actions";
+import { groupMenu, hasReminder, isPlayingCatchup, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, selectGroup, selected, stopPlayback, togglePauseRecording, toggleRecord, tune, windowRange } from "../actions";
 import { startRowDrag } from "../drag";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
@@ -43,8 +43,12 @@ function Preview() {
   const now = useStore(s => s.now);
   const stats = useStore(s => s.stats);
   useStore(s => s.epgVersion);
-  const p = playing ? progAt(playing, now) : undefined;
+  const catchup = useStore(s => (s.playingCatchup ? s.catchupProg : null));
+  const p = playing ? (catchup ?? progAt(playing, now)) : undefined;
   const paused = stats?.props.pause === "yes";
+  const pos = Number(stats?.props["time-pos"]) || 0;
+  const dur = Number(stats?.props.duration) || (catchup ? catchup[2] - catchup[1] : 0);
+  const pct = catchup && dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
   return (
     <div className="preview-wrap">
       <div className="preview-mask" />
@@ -52,7 +56,7 @@ function Preview() {
         id="video-hole"
         className={cx("preview", !playing && "empty")}
         title="Double-click for full screen"
-        onDoubleClick={() => playing && openLive(playing)}
+        onDoubleClick={() => openPreviewFull()}
       >
         {!playing ? (
           <div>
@@ -68,7 +72,7 @@ function Preview() {
             {playState === "opening" && <div className="state">Opening stream…</div>}
             {playState === "reconnecting" && <div className="state">{playError}</div>}
             {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
-            <button className="max" tabIndex={-1} onClick={() => openLive(playing)} aria-label="Full screen">
+            <button className="max" tabIndex={-1} onClick={() => openPreviewFull()} aria-label="Full screen (Enter)" title="Full screen (Enter)">
               <Icon id="max" sm />
             </button>
             <button className="ppause" tabIndex={-1} onClick={() => api.command("cycle", "pause").catch(() => undefined)} aria-label={paused ? "Play" : "Pause"} title={paused ? "Play" : "Pause"}>
@@ -80,8 +84,14 @@ function Preview() {
             <button className="stop" tabIndex={-1} onClick={() => stopPlayback()} aria-label="Stop (Esc)" title="Stop (Esc)">
               <Icon id="x" sm />
             </button>
+            {catchup && (
+              <button className="golive-pv" tabIndex={-1} onClick={() => tune(playing)} aria-label="Back to live (L)" title="Back to live (L)">
+                Live
+              </button>
+            )}
+            {catchup && <div className="cu-prog" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>}
             <div className="ov">
-              <span className="badge live">Live</span>
+              {catchup ? <span className="badge cu">↺ Catch-up</span> : <span className="badge live">Live</span>}
               <b>
                 {playing.num} {playing.dn}
               </b>
@@ -113,7 +123,7 @@ function Info() {
   const group = groups?.groups.find(g => g.id === c.group);
   const action = {
     live: playing?.id === c.id ? "Full screen" : "Watch",
-    catch: "Watch from start",
+    catch: p && isPlayingCatchup(c, p) ? "Full screen" : "Watch from start",
     soon: p && hasReminder(c, p) ? "Remove reminder" : "Set reminder",
     past: "Watch live",
     none: "Watch",

@@ -121,6 +121,12 @@ html.rail-collapsed .rail-edge { cursor: e-resize; }
 .preview.empty { display: grid; place-items: center; color: var(--tx3); font-size: 13px; text-align: center; padding: 20px; }
 .badge { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: var(--r-sm); font: 600 11px/1 var(--f-ui); letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
 .badge.live { background: var(--live); color: #fff; }
+.badge.cu { background: var(--ac); color: var(--ac-tx); }
+.preview .cu-prog { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; height: 3px; background: rgba(255,255,255,.18); pointer-events: none; }
+.preview .cu-prog i { display: block; height: 100%; background: var(--ac); }
+.preview .golive-pv { position: absolute; top: 10px; left: 10px; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r); background: rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.25); color: #fff; font: 600 12px/1 var(--f-ui); }
+.preview .golive-pv::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--live); }
+.preview .golive-pv:hover { border-color: var(--live); }
 .badge.live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: pulse 1.6s infinite; }
 .badge.catch { background: color-mix(in srgb, var(--ac) 22%, transparent); color: color-mix(in srgb, var(--ac) 40%, #fff); }
 .badge.soon { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn-tx); }

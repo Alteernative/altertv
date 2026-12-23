@@ -228,6 +228,7 @@ export async function playRecording(r: RecordingItem) {
     prevPlaying: s.playing ?? s.prevPlaying,
     playing: null,
     playingCatchup: false,
+    catchupProg: null,
     playState: "opening",
     playError: null,
     stats: null,
@@ -270,7 +271,7 @@ export function cycleTheme() {
 export async function tune(c: Channel) {
   const s = get();
   if (s.playing?.id === c.id && !s.playingCatchup && s.playState !== "error") return;
-  set({ playingCatchup: false, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, playState: "opening", playError: null, playDetail: null, stats: null });
+  set({ playingCatchup: false, catchupProg: null, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, playState: "opening", playError: null, playDetail: null, stats: null });
   try {
     await api.playChannel(c.id);
     api.setSetting("last_channel", JSON.stringify({ sourceId: c.sourceId, key: c.key })).catch(() => undefined);
@@ -283,7 +284,7 @@ export async function tune(c: Channel) {
 
 export async function stopPlayback() {
   await api.stop().catch(() => undefined);
-  set({ playing: null, playingCatchup: false, playState: "idle", stats: null });
+  set({ playing: null, playingCatchup: false, catchupProg: null, playState: "idle", stats: null });
 }
 
 const freshPlayer = (mode: PlayerUI["mode"], channel: Channel, prog: Prog | null): PlayerUI => ({
@@ -297,10 +298,14 @@ export async function openLive(c: Channel) {
   await tune(c);
 }
 
-export async function openCatchup(c: Channel, p: Prog) {
-  set({ player: freshPlayer("catchup", c, p), playingCatchup: true, prevPlaying: get().playing ?? get().prevPlaying, playing: c, playState: "opening", playError: null, stats: null });
-  document.body.classList.add("player-open");
-  await api.setFullscreen(true).catch(() => undefined);
+export function isPlayingCatchup(c: Channel, p: Prog) {
+  const s = get();
+  return s.playingCatchup && s.playing?.id === c.id && s.catchupProg?.[0] === p[0] && s.playState !== "error";
+}
+
+async function startCatchup(c: Channel, p: Prog) {
+  const s = get();
+  set({ playingCatchup: true, catchupProg: p, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, playState: "opening", playError: null, playDetail: null, stats: null });
   try {
     await api.playCatchup(c.id, p[1], p[2]);
   } catch (e) {
@@ -309,13 +314,34 @@ export async function openCatchup(c: Channel, p: Prog) {
   }
 }
 
+export async function previewCatchup(c: Channel, p: Prog) {
+  if (isPlayingCatchup(c, p)) return;
+  await startCatchup(c, p);
+}
+
+export async function openCatchup(c: Channel, p: Prog) {
+  const playing = isPlayingCatchup(c, p);
+  set({ player: freshPlayer("catchup", c, p) });
+  document.body.classList.add("player-open");
+  await api.setFullscreen(true).catch(() => undefined);
+  if (!playing) await startCatchup(c, p);
+}
+
+export async function openPreviewFull() {
+  const s = get();
+  if (!s.playing) return;
+  if (s.playingCatchup && s.catchupProg) return openCatchup(s.playing, s.catchupProg);
+  return openLive(s.playing);
+}
+
 export async function closePlayer() {
   const p = get().player;
   if (p?.vod) await beforeVodClose();
+  const keep = p?.mode === "live" || (p?.mode === "catchup" && get().view === "live" && get().playingCatchup);
   set({ player: null, volFlash: 0 });
   document.body.classList.remove("player-open");
   await api.setFullscreen(false).catch(() => undefined);
-  if (p && p.mode !== "live") await stopPlayback();
+  if (p && !keep) await stopPlayback();
   if (p?.vod) await afterVodClose();
 }
 
@@ -576,7 +602,7 @@ export async function cancelRecordingWarning(id: number) {
 async function showAsRecording(sourceId: number, key: string, catchup: boolean) {
   const c = await api.channelByKey(sourceId, key).catch(() => null);
   if (!c) return;
-  set({ playing: c, playingCatchup: catchup, playState: "opening", playError: null, stats: null, prevPlaying: get().playing ?? get().prevPlaying });
+  set({ playing: c, playingCatchup: catchup, catchupProg: null, playState: "opening", playError: null, stats: null, prevPlaying: get().playing ?? get().prevPlaying });
 }
 
 const UPDATE_EVERY_MS = 12 * 3600 * 1000;
@@ -676,7 +702,7 @@ export async function init() {
   on.appHidden(() => {
     if (get().activeRec != null) return;
     document.body.classList.remove("player-open");
-    set({ player: null, playing: null, playingCatchup: false, playState: "idle", playError: null, stats: null, volFlash: 0 });
+    set({ player: null, playing: null, playingCatchup: false, catchupProg: null, playState: "idle", playError: null, stats: null, volFlash: 0 });
   });
   on.recordingWarning(w => set({ recWarn: { ...w, at: Date.now() } }));
   on.recordingChanged(() => {
@@ -704,7 +730,7 @@ export async function init() {
       set({ playState: "error", playError: "Stream could not be opened", playDetail: e.detail ?? null });
       if (s.playing) explainFailure(s.playing.sourceId);
     } else if (e.reason === END_EOF && s.playing) {
-      set({ playState: "error", playError: "Stream ended", playDetail: e.detail ?? null });
+      set({ playState: "error", playError: s.playingCatchup ? "This show has ended · press Live or L to go back to live" : "Stream ended", playDetail: e.detail ?? null });
     }
   });
   on.playerReconnecting(e => {
