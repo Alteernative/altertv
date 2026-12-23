@@ -33,8 +33,6 @@ body.player-open #app { visibility: hidden; }
 [data-theme="listings"] { --f-display: "Newsreader Variable", "Newsreader", Georgia, serif; }
 .pg.sel.none { background: var(--s3); }
 .pg.sel.none .t { color: var(--tx); }
-.epg-toolbar { overflow-x: auto; scrollbar-width: none; flex: none; }
-.epg-toolbar h2, .epg-toolbar .chip, .epg-toolbar > span { white-space: nowrap; flex: none; }
 .ctx { position: fixed; z-index: 96; min-width: 240px; padding: 4px; background: var(--s1); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: 0 16px 40px rgba(0,0,0,.45); }
 .ctx button { display: block; width: 100%; padding: 9px 12px; border-radius: var(--r); text-align: left; font-size: 13px; color: var(--tx); white-space: nowrap; }
 .ctx button:hover:not([disabled]) { background: var(--s3); }

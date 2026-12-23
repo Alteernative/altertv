@@ -212,7 +212,7 @@ function GroupsManager() {
             <div className="opt">
               <div>
                 {src.name}
-                <small>Choose what shows in Live TV and the TV Guide · right-click a group in the guide to rename it</small>
+                <small>Choose what shows in Live TV · right-click a group in the guide to rename it</small>
               </div>
               <button className="btn sm" disabled={confirming === src.id} onClick={() => setConfirming(src.id)}>
                 <Icon id="refresh" sm /> Reset groups and channels

@@ -268,7 +268,6 @@ export function setView(view: View) {
     return;
   }
   set({ view, zone: "grid", detail: null });
-  if (view === "live" || view === "guide") api.setSetting("last_view", view).catch(() => undefined);
 }
 
 /** Settings, scrolled to the Updates section. */
@@ -557,8 +556,7 @@ function checkReminders() {
 }
 
 async function restoreLast() {
-  const [raw, view] = await Promise.all([api.getSetting("last_channel"), api.getSetting("last_view")]);
-  if (view === "guide") set({ view: "guide" });
+  const raw = await api.getSetting("last_channel");
   if (!raw) return;
   const ref = JSON.parse(raw) as { sourceId: number; key: string };
   const c = await api.channelByKey(ref.sourceId, ref.key).catch(() => null);

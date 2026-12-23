@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Removed
+- TV Guide is gone from the sidebar (and its G shortcut): Live TV shows the same guide under the preview. If
+  you last used TV Guide, AlterTV now opens on Live TV.
+
 ## [0.6.7] - 2026-12-23
 
 ### Changed

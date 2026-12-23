@@ -6,7 +6,7 @@ import {
 import { requestScrollToSelection, scrollToNow } from "./scroll";
 import { toggleSidebar } from "./sidebar";
 import { catchupOk } from "./epg";
-import { get, sameGroup, set } from "./store";
+import { get, sameGroup, set, type View } from "./store";
 import { errText, IS_MAC, mins } from "./util";
 import { closeDetail, playNext } from "./vod";
 
@@ -31,7 +31,7 @@ export async function activate() {
   const st = statusOf(c, p, s.now);
   if (st.k === "catch" && p) return s.view === "live" && !isPlayingCatchup(c, p) ? previewCatchup(c, p) : openCatchup(c, p);
   if (st.k === "soon" && p) return toggleReminder(c, p);
-  if ((s.playing?.id === c.id && !s.playingCatchup && s.playState !== "error") || s.view === "guide") return openLive(c);
+  if ((s.playing?.id === c.id && !s.playingCatchup && s.playState !== "error")) return openLive(c);
   await tune(c);
 }
 
@@ -363,7 +363,7 @@ export function onKeyDown(e: KeyboardEvent) {
   if (s.detail) {
     if (k === "/" || k === "Escape" || k === "Backspace" || k.startsWith("Arrow")) {
       if (k !== "/") return detailKey(e);
-    } else if (!"lgmsd,tTbB".includes(k) || e.ctrlKey || e.altKey) return;
+    } else if (!"lmsd,tTbB".includes(k) || e.ctrlKey || e.altKey) return;
   }
   if (k === "/" || (k.toLowerCase() === "k" && e.ctrlKey)) {
     e.preventDefault();
@@ -391,7 +391,7 @@ export function onKeyDown(e: KeyboardEvent) {
     return;
   }
   if (!e.ctrlKey && !e.altKey) {
-    const views: Record<string, "live" | "guide" | "movies" | "series" | "recordings" | "settings"> = { l: "live", g: "guide", m: "movies", s: "series", d: "recordings", ",": "settings" };
+    const views: Record<string, View> = { l: "live", m: "movies", s: "series", d: "recordings", ",": "settings" };
     const v = views[k.toLowerCase()];
     if (v) {
       if (v !== s.view) setView(v);
@@ -399,7 +399,7 @@ export function onKeyDown(e: KeyboardEvent) {
       return;
     }
   }
-  if (k === "Escape" && (s.view === "live" || s.view === "guide") && s.playing && s.zone === "grid") {
+  if (k === "Escape" && s.view === "live" && s.playing && s.zone === "grid") {
     e.preventDefault();
     if (s.view === "live" && s.playingCatchup) tune(s.playing);
     else stopPlayback();
@@ -410,6 +410,6 @@ export function onKeyDown(e: KeyboardEvent) {
     api.command("cycle", "pause").catch(() => undefined);
     return;
   }
-  if (s.view === "live" || s.view === "guide") gridKey(e);
+  if (s.view === "live") gridKey(e);
   else if (s.view === "movies" || s.view === "series") vodKey(e);
 }
