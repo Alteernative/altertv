@@ -8,7 +8,7 @@ import { Search } from "./components/Search";
 import { Settings } from "./components/Settings";
 import { Detail, VodView } from "./components/VodView";
 import { onKeyDown } from "./keys";
-import { initSidebar, sidebarHover } from "./sidebar";
+import { toggleSidebar, useSidebarOpen } from "./sidebar";
 import { set, subscribe, get, useStore, type View } from "./store";
 import { cx, errText } from "./util";
 import { useVideoPlacement } from "./video";
@@ -21,12 +21,61 @@ const NAV: { view: View; icon: string; label: string; key: string }[] = [
   { view: "guide", icon: "guide", label: "TV Guide", key: "G" },
 ];
 
+const VIEW_LABEL: Record<View, string> = { live: "Live TV", guide: "TV Guide", movies: "Movies", series: "Series", recordings: "Recordings", settings: "Settings" };
+
+function RailTip({ tip }: { tip: { label: string; top: number } | null }) {
+  if (!tip) return null;
+  return <div className="rail-tip" style={{ top: tip.top }}>{tip.label}</div>;
+}
+
+function TopBar() {
+  const view = useStore(s => s.view);
+  const open = useSidebarOpen();
+  const crumb = useStore(s => {
+    if (s.view === "live" || s.view === "guide") {
+      const g = s.group;
+      if (g.kind === "favourites") return "Favourites";
+      if (g.kind === "recent") return "Recently watched";
+      if (g.kind === "reminders") return "Reminders";
+      return s.groups?.groups.find(x => x.id === g.id)?.dn ?? "";
+    }
+    if (s.view === "movies" || s.view === "series") {
+      const c = s.vod.cat;
+      return c ? (s.vod.cats.find(x => x.sourceId === c.sourceId && x.id === c.id)?.dn ?? "") : "";
+    }
+    return "";
+  });
+  return (
+    <header className="topbar">
+      <button className="sb-trigger" onClick={toggleSidebar} aria-expanded={open} aria-label={open ? "Collapse the sidebar" : "Expand the sidebar"} title={`${open ? "Collapse" : "Expand"} the sidebar (B)`}>
+        <Icon id="panel" />
+      </button>
+      <span className="topbar-sep" />
+      <nav className="crumb" aria-label="Location">
+        {crumb ? <span>{VIEW_LABEL[view]}</span> : <b>{VIEW_LABEL[view]}</b>}
+        {crumb && <><i aria-hidden="true">›</i><b>{crumb}</b></>}
+      </nav>
+    </header>
+  );
+}
+
 function Rail() {
   const view = useStore(s => s.view);
   const rec = useStore(s => s.activeRec != null);
   const recPaused = useStore(s => s.recPaused);
+  const open = useSidebarOpen();
+  const [tip, setTip] = useState<{ label: string; top: number } | null>(null);
+  const hover = (e: React.MouseEvent) => {
+    if (open) return setTip(null);
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-tip]");
+    if (!b) return setTip(null);
+    const r = b.getBoundingClientRect();
+    setTip({ label: b.dataset.tip ?? "", top: r.top + r.height / 2 });
+  };
   return (
-    <nav className="rail" aria-label="Main" onMouseEnter={() => sidebarHover(true)} onMouseLeave={() => sidebarHover(false)}>
+    <nav className="rail" aria-label="Main" onMouseOver={hover} onMouseLeave={() => setTip(null)}>
+      <RailTip tip={open ? null : tip} />
+      <button className="rail-edge" tabIndex={-1} aria-hidden="true" data-tip={open ? undefined : "Expand the sidebar (B)"} title={open ? "Collapse the sidebar (B)" : undefined} onClick={toggleSidebar} />
       <div className={cx("brand", rec && "rec", rec && recPaused && "paused")} aria-label={rec ? "AlterTV, recording" : "AlterTV"} title={rec ? (recPaused ? "Recording paused" : "Recording") : undefined}>
         <svg className="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
           <path className="brand-a" fillRule="evenodd" d="M1 22 7 2.5h4L17 22h-3.8l-1.3-4H6.1l-1.3 4H1Zm6.1-7.2h3.8L9 8.6 7.1 14.8Z" />
@@ -34,14 +83,14 @@ function Rail() {
         </svg>
         <span className="brand-name" aria-hidden="true">Alter<b>TV</b></span>
       </div>
-      <button className="nav" onClick={() => set({ search: true })}><Icon id="search" /><span>Search</span><kbd>/</kbd></button>
+      <button className="nav" data-tip="Search  /" onClick={() => set({ search: true })}><Icon id="search" /><span>Search</span><kbd>/</kbd></button>
       {NAV.map(n => (
-        <button key={n.view} className={cx("nav", view === n.view && "on")} onClick={() => setView(n.view)}>
+        <button key={n.view} className={cx("nav", view === n.view && "on")} data-tip={`${n.label}  ${n.key}`} onClick={() => setView(n.view)}>
           <Icon id={n.icon} /><span>{n.label}</span><kbd>{n.key}</kbd>
         </button>
       ))}
       <div className="rail-spacer" />
-      <button className={cx("nav", view === "settings" && "on")} onClick={() => setView("settings")}>
+      <button className={cx("nav", view === "settings" && "on")} data-tip="Settings  ," onClick={() => setView("settings")}>
         <Icon id="sliders" /><span>Settings</span><kbd>,</kbd>
       </button>
     </nav>
@@ -97,7 +146,7 @@ function Hints() {
   useConnections();
   const pill = !!upd.info && (upd.state === "available" || upd.state === "downloading" || upd.state === "installing") && view !== "settings";
   const h: Record<View, React.ReactNode> = {
-    live: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch / catchup / remind</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span><span><kbd>Esc</kbd>stop</span><span><kbd>L G M S ,</kbd>views</span></>,
+    live: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch / catchup / remind</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span><span><kbd>Esc</kbd>stop</span><span><kbd>L G M S ,</kbd>views</span><span><kbd>B</kbd>sidebar</span></>,
     guide: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch full screen</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span></>,
     movies: <><span><kbd>↑↓←→</kbd>browse</span><span><kbd>Enter</kbd>open</span><span><kbd>Esc</kbd>back</span><span><kbd>/</kbd>search</span><span><kbd>L G M S</kbd>views</span></>,
     series: <><span><kbd>↑↓←→</kbd>browse</span><span><kbd>Enter</kbd>open</span><span><kbd>Esc</kbd>back</span><span><kbd>/</kbd>search</span><span><kbd>L G M S</kbd>views</span></>,
@@ -185,7 +234,6 @@ export default function App() {
   const view = useStore(s => s.view);
   useVideoPlacement();
   useEffect(() => {
-    initSidebar();
     init().catch(e => toast(`Start-up failed: ${errText(e)}`));
     const kd = (e: KeyboardEvent) => onKeyDown(e);
     const click = (e: MouseEvent) => {
@@ -210,6 +258,7 @@ export default function App() {
       <div id="app">
         <Rail />
         <main id="main">
+          <TopBar />
           {view === "settings" ? <Settings /> : view === "recordings" ? <RecordingsView /> : view === "movies" || view === "series" ? <VodView /> : <LiveView guide={view === "guide"} />}
         </main>
       </div>

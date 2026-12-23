@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Changed
+- Sidebar: it is either expanded (icons, names and shortcuts) or collapsed to icons, and slides between the two
+  with the page moving alongside it. Toggle it with the panel button at the top left of the page, by clicking
+  the sidebar's edge, or with B; AlterTV remembers the choice. Collapsed, hovering an icon shows its name.
+  It no longer opens when the mouse passes over it, and the Sidebar option in Settings is gone.
+- A slim bar at the top of each page holds the sidebar button and shows where you are (for example
+  Live TV › News).
+
 ## [0.6.2] - 2026-12-22
 
 ### Changed

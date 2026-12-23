@@ -4,6 +4,10 @@ import { subscribe, get } from "./store";
 
 let last = "";
 let raf = 0;
+let busy = false;
+let again = false;
+let trackUntil = 0;
+let trackRaf = 0;
 
 function place() {
   raf = 0;
@@ -18,10 +22,39 @@ function place() {
   }
   const key = [r.x, r.y, r.w, r.h, cw, ch].map(v => v.toFixed(1)).join(",");
   if (key === last) return;
+  if (busy) {
+    again = true;
+    return;
+  }
   last = key;
-  api.videoRect(r.x, r.y, r.w, r.h, cw, ch).catch(() => {
-    last = "";
-  });
+  busy = true;
+  api
+    .videoRect(r.x, r.y, r.w, r.h, cw, ch)
+    .catch(() => {
+      last = "";
+    })
+    .finally(() => {
+      busy = false;
+      if (again) {
+        again = false;
+        place();
+      }
+    });
+}
+
+export function trackPlace(ms: number) {
+  trackUntil = performance.now() + ms + 60;
+  if (trackRaf) return;
+  const step = () => {
+    place();
+    if (performance.now() < trackUntil) {
+      trackRaf = requestAnimationFrame(step);
+    } else {
+      trackRaf = 0;
+      forcePlace();
+    }
+  };
+  trackRaf = requestAnimationFrame(step);
 }
 
 export function forcePlace() {
