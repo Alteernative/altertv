@@ -271,6 +271,12 @@ export function setView(view: View) {
   if (view === "live" || view === "guide") api.setSetting("last_view", view).catch(() => undefined);
 }
 
+/** Settings, scrolled to the Updates section. */
+export function openUpdates() {
+  setView("settings");
+  requestAnimationFrame(() => document.getElementById("set-updates")?.scrollIntoView({ block: "start" }));
+}
+
 export function setLook(theme: ThemeId, density: Density) {
   applyLook(theme, density);
   set({ theme, density });

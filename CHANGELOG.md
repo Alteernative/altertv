@@ -4,6 +4,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Changed
+- When an update is available, the sidebar shows it on Settings: a dot on the icon, and an "Update" tag (the
+  download percentage while it downloads) when the sidebar is open. Clicking it opens Settings › Updates. The
+  update button in the bottom bar is gone.
+
 ## [0.6.5] - 2026-12-23
 
 ### Added

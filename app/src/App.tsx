@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { cancelRecordingWarning, init, refreshConnections, setView, toast } from "./actions";
+import { cancelRecordingWarning, init, openUpdates, refreshConnections, setView, toast } from "./actions";
 import { Icon } from "./components/Icon";
 import { LiveView } from "./components/LiveView";
 import { Player } from "./components/Player";
@@ -9,7 +9,7 @@ import { Settings } from "./components/Settings";
 import { Detail, VodView } from "./components/VodView";
 import { onKeyDown } from "./keys";
 import { toggleSidebar, useSidebarOpen } from "./sidebar";
-import { set, subscribe, get, useStore, type View } from "./store";
+import { set, subscribe, get, updatePending, updatePercent, useStore, type UpdateUI, type View } from "./store";
 import { cx, errText } from "./util";
 import { useVideoPlacement } from "./video";
 
@@ -59,8 +59,21 @@ function TopBar() {
   );
 }
 
+/** What the update hint on Settings says: the short tag and the tooltip line. */
+function updateHint(u: UpdateUI): { tag: string; tip: string } | null {
+  if (!updatePending(u)) return null;
+  const v = u.info?.version ?? "";
+  if (u.state === "installing") return { tag: "Installing", tip: `Installing ${v}…` };
+  if (u.state === "downloading") {
+    const pct = updatePercent(u);
+    return pct === null ? { tag: "Updating", tip: `Downloading ${v}…` } : { tag: `${pct}%`, tip: `Downloading ${v}… ${pct}%` };
+  }
+  return { tag: "Update", tip: `Update to ${v}` };
+}
+
 function Rail() {
   const view = useStore(s => s.view);
+  const upd = updateHint(useStore(s => s.upd));
   const rec = useStore(s => s.activeRec != null);
   const recPaused = useStore(s => s.recPaused);
   const open = useSidebarOpen();
@@ -90,8 +103,15 @@ function Rail() {
         </button>
       ))}
       <div className="rail-spacer" />
-      <button className={cx("nav", view === "settings" && "on")} data-tip="Settings  ," onClick={() => setView("settings")}>
-        <Icon id="sliders" /><span>Settings</span><kbd>,</kbd>
+      <button
+        className={cx("nav", view === "settings" && "on")}
+        data-tip={upd ? `Settings  ,\n${upd.tip}` : "Settings  ,"}
+        aria-label={upd ? `Settings, ${upd.tip}` : undefined}
+        onClick={() => (upd ? openUpdates() : setView("settings"))}
+      >
+        <span className="nav-ic"><Icon id="sliders" />{upd && <i className="upd-dot" />}</span>
+        <span>Settings</span>
+        {upd ? <span className="upd-tag">{upd.tag}</span> : <kbd>,</kbd>}
       </button>
     </nav>
   );
@@ -142,9 +162,7 @@ function ConnectionCounter() {
 
 function Hints() {
   const view = useStore(s => s.view);
-  const upd = useStore(s => s.upd);
   useConnections();
-  const pill = !!upd.info && (upd.state === "available" || upd.state === "downloading" || upd.state === "installing") && view !== "settings";
   const h: Record<View, React.ReactNode> = {
     live: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch / catchup / remind</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span><span><kbd>Esc</kbd>stop</span><span><kbd>L G M S ,</kbd>views</span><span><kbd>B</kbd>sidebar</span></>,
     guide: <><span><kbd>↑↓←→</kbd>navigate</span><span><kbd>Enter</kbd>watch full screen</span><span><kbd>F</kbd>favourite</span><span><kbd>/</kbd>search</span></>,
@@ -157,12 +175,7 @@ function Hints() {
     <>
       <div className="hints">
         {h[view]}
-        {pill && (
-          <button className="upd-pill" title="Open Settings to install the update" onClick={() => setView("settings")}>
-            <Icon id="refresh" sm /> Update {upd.info?.version}
-          </button>
-        )}
-        <span className={cx("r", pill && "after-pill")} />
+        <span className="r" />
         <ConnectionCounter />
       </div>
     </>

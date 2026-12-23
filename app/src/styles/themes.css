@@ -34,6 +34,8 @@
 [data-theme="regie"] .badge.live::before { border-radius: 0; }
 [data-theme="regie"] .nav { border-radius: 0; }
 [data-theme="regie"] .nav.on { background: none; box-shadow: inset 3px 0 var(--ac); }
+[data-theme="regie"] .upd-dot, [data-theme="regie"] .nav .upd-tag { border-radius: 0; }
+[data-theme="regie"] .nav.on .upd-dot { box-shadow: 0 0 0 2px var(--s1); }
 [data-theme="regie"] .pg { top: 0; bottom: 0; border-radius: 0; background: transparent; border-left: 1px solid var(--line); padding: 0 10px; }
 [data-theme="regie"] .pg:hover { background: var(--s2); }
 [data-theme="regie"] .pg.past { background: transparent; }
@@ -155,6 +157,8 @@
 [data-theme="cinema"] .nav.on { background: none; color: var(--tx); }
 [data-theme="cinema"] .nav.on .i { color: var(--tx); }
 [data-theme="cinema"] .nav { color: var(--tx3); }
+[data-theme="cinema"] .upd-dot { background: var(--ok); }
+[data-theme="cinema"] .nav.on .upd-dot { box-shadow: 0 0 0 2px var(--s1); }
 [data-theme="cinema"] .brand-dot { rx: 2.25px; }
 [data-theme="cinema"] .groups { background: var(--bg); border-right-color: transparent; }
 [data-theme="cinema"] .grp.on { background: var(--tx); color: var(--bg); }

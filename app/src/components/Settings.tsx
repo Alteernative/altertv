@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type Connections, type NewSource, type SourceInfo } from "../api";
 import { checkForUpdate, chooseRecordingsFolder, installUpdate, reloadCatalogue, resetGroups, setLook, toast } from "../actions";
 import { GroupTree } from "./GroupTree";
-import { set, useStore } from "../store";
+import { set, updatePercent, useStore } from "../store";
 import { THEMES, type Density } from "../themes";
 import { cx, errText, fmt, fmtDay } from "../util";
 import { Icon } from "./Icon";
@@ -304,7 +304,7 @@ function UpdatesCard() {
   const activeRec = useStore(s => s.activeRec);
   if (!info) return null;
   const busy = upd.state === "checking" || upd.state === "downloading" || upd.state === "installing";
-  const pct = upd.total ? Math.min(100, Math.round((upd.got / upd.total) * 100)) : null;
+  const pct = updatePercent(upd);
   const status =
     upd.state === "checking" ? "Checking for updates…"
       : upd.state === "current" ? `Up to date · checked at ${fmt(upd.checkedAt ?? 0)}`

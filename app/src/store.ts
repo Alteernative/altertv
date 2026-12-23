@@ -56,6 +56,14 @@ export interface UpdateUI {
   checkedAt: number | null;
 }
 
+/** An update was found and is not installed yet: the sidebar dot and the status-bar pill show it. */
+export const updatePending = (u: UpdateUI): boolean =>
+  !!u.info && (u.state === "available" || u.state === "downloading" || u.state === "installing");
+
+/** Download progress in percent, or null while the size is unknown. */
+export const updatePercent = (u: UpdateUI): number | null =>
+  u.total ? Math.min(100, Math.round((u.got / u.total) * 100)) : null;
+
 export interface PlayerUI {
   mode: "live" | "catchup" | "movie" | "episode";
   channel: Channel | null;
