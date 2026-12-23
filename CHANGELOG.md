@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-23
+
 ### Added
 - Settings › Groups & channels is a tree of countries › groups › channels. Tick or untick at any level to show
   or hide it; a box shows – when only part of it is shown, so you can keep, say, only the HD copies of a
