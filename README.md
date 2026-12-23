@@ -49,7 +49,8 @@ movies and series, in one fast, keyboard-friendly app.
 - libmpv playback with hardware decoding, audio and subtitle selection,
   stream info and live bandwidth charts.
 - One connection at a time, for accounts that only allow one, and a clear message when
-  another device is already using the account.
+  another device is already using the account. The status bar shows how many of your
+  account's connections are in use (Xtream Codes).
 - Instant search across channels, programmes, movies and series.
 - Four themes, system-tray mode, and the app reopens on the channel you
   left.

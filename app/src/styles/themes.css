@@ -121,8 +121,7 @@
 [data-theme="listings"] .sr.kf { background: var(--tx); color: var(--bg); }
 [data-theme="listings"] .sr.kf b mark { color: #fff; }
 [data-theme="listings"] .toast { background: var(--tx); color: var(--bg); box-shadow: none; }
-[data-theme="listings"] .hints, [data-theme="listings"] .theme-btn { background: var(--bg); }
-[data-theme="listings"] .theme-pop { background: var(--s2); }
+[data-theme="listings"] .hints, [data-theme="listings"] .cons-pill { background: var(--bg); }
 [data-theme="listings"] .conf.measured { color: #1f6b3d; background: rgba(47,125,79,.12); }
 [data-theme="listings"] .conf.provider { color: #24548f; background: rgba(36,84,143,.10); }
 [data-theme="listings"] .conf.estimated { color: #8A560C; background: rgba(168,106,18,.12); }

@@ -594,6 +594,20 @@ export async function checkForUpdate(manual: boolean) {
   }
 }
 
+let consBusy = false;
+
+export async function refreshConnections(fresh: boolean) {
+  if (consBusy) return;
+  consBusy = true;
+  try {
+    set({ cons: await api.currentConnections(fresh) });
+  } catch {
+    set({ cons: null });
+  } finally {
+    consBusy = false;
+  }
+}
+
 export async function installUpdate() {
   set(s => ({ upd: { ...s.upd, state: "downloading", got: 0, total: null, error: null } }));
   try {

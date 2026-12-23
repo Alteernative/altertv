@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type {
-  AppInfo, Channel, ContinueItem, Episode, GroupRef, Groups, ImportProgress, MovieDetail, PlayerStats, Prog, Reminder, SeriesDetail,
+  AppInfo, Channel, Connections, ContinueItem, Episode, GroupRef, Groups, ImportProgress, MovieDetail, PlayerStats, Prog, Reminder, SeriesDetail,
   SourceInfo, UpdateInfo, VodCategory, VodItem, VodKind,
 } from "./api";
 import { applyLook, readDensity, readTheme, type Density, type ThemeId } from "./themes";
@@ -108,7 +108,7 @@ export interface State {
   stats: PlayerStats | null;
   net: NetPoint[];
   now: number;
-  themePop: boolean;
+  cons: Connections | null;
   menu: { x: number; y: number; items: MenuItem[] } | null;
   activeRec: number | null;
   recPaused: boolean;
@@ -154,7 +154,7 @@ let state: State = {
   stats: null,
   net: [],
   now: nowS(),
-  themePop: false,
+  cons: null,
   menu: null,
   recWarn: null,
   activeRec: null,

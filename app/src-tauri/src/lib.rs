@@ -593,6 +593,23 @@ pub(crate) fn set_stream_source(s: &AppState, source_id: i64) {
 }
 
 #[tauri::command(async)]
+fn current_connections(s: State<AppState>, fresh: bool) -> Res<Option<account::Connections>> {
+    if s.dev.data_dir.is_some() {
+        return Ok(None);
+    }
+    let current = s.stream_source.lock().map(|g| g[0]).unwrap_or(None);
+    let ids: Vec<i64> = s.db.with(|c| {
+        let mut st = c.prepare("SELECT id FROM sources WHERE kind='xtream' ORDER BY id")?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        rows.collect()
+    })?;
+    match current.filter(|id| ids.contains(id)).or(ids.first().copied()) {
+        Some(id) => account::check(&s, id, fresh),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command(async)]
 fn account_connections(s: State<AppState>, source_id: i64, fresh: bool) -> Res<Option<account::Connections>> {
     account::check(&s, source_id, fresh)
 }
@@ -1140,7 +1157,7 @@ pub fn run() {
             vod_categories, vod_items, movie_info, series_info, play_vod, save_progress, set_watched,
             continue_watching, search_vod, player_command, player_set, player_get,
             video_rect, set_fullscreen, set_pip, set_tray_recording, updates::check_update, updates::install_update,
-            get_track_pref, save_track_pref, count_track_prefs, reset_track_prefs, account_connections, explain_stream_failure
+            get_track_pref, save_track_pref, count_track_prefs, reset_track_prefs, account_connections, current_connections, explain_stream_failure
         ])
         .build(tauri::generate_context!())
         .expect("failed to build app")
