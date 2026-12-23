@@ -350,7 +350,9 @@ export function GroupTree({ sourceId, groups }: { sourceId: number; groups: Grou
                 if (r.k !== "h") toggleOpen(r);
               }}
             >
-              {r.k !== "h" ? <span className="gt-caret">{r.open ? "▾" : "▸"}</span> : <span className="gt-caret" />}
+              <span className={cx("gt-caret", r.k === "h" ? "leaf" : r.open && "open")} aria-hidden="true">
+                <Icon id="down" />
+              </span>
               <span className="gt-grip" title="Drag to reorder (or Alt + ↑ ↓)" onPointerDown={e => grab(e, r)} onClick={e => e.stopPropagation()}>
                 <Icon id="grip" sm />
               </span>
