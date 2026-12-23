@@ -17,6 +17,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ### Fixed
 - No more white square at the bottom right of the guide, where its two scrollbars meet. Every list, Search
   included, now has the same thin dark scrollbar.
+- Search by country now finds every channel of that country. "On now", "Upcoming" and "Catchup" used to miss
+  channels whose name has no country prefix (or another one, like "ALB" in the AL groups); the preferred
+  country ranks them the same way.
 
 ## [0.6.7] - 2026-12-23
 
