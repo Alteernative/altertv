@@ -1,6 +1,6 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
-  closePlayer, cycleTheme, isPlayingCatchup, previewCatchup, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, safely, loadChannels, openCatchup, openLive, patchPlayer, rowProgs,
+  closePlayer, cycleTheme, isPlayingCatchup, previewCatchup, showOf, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, safely, loadChannels, openCatchup, openLive, patchPlayer, rowProgs,
   selected, setView, toggleFavourite, toggleReminder, tune, windowRange, zapDigit, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection, scrollToNow } from "./scroll";
@@ -29,7 +29,10 @@ export async function activate() {
   if (!c) return;
   const s = get();
   const st = statusOf(c, p, s.now);
-  if (st.k === "catch" && p) return s.view === "live" && !isPlayingCatchup(c, p) ? previewCatchup(c, p) : openCatchup(c, p);
+  if (st.k === "catch" && p) {
+    const show = showOf(p);
+    return s.view === "live" && !isPlayingCatchup(c, show) ? previewCatchup(c, show) : openCatchup(c, show);
+  }
   if (st.k === "soon" && p) return toggleReminder(c, p);
   if ((s.playing?.id === c.id && !s.playingCatchup && s.playState !== "error")) return openLive(c);
   await tune(c);

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { api, type PlayerStats, type Track } from "../api";
-import { closePlayer, openLive, patchPlayer, setVolume, toast, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
+import { closePlayer, openLive, showOf, patchPlayer, setVolume, toast, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
 import { remember as rememberTrack } from "../tracks";
 import { playNext } from "../vod";
 import { nextAfter, progAt } from "../epg";
@@ -379,21 +379,22 @@ export function Player() {
   if (!P) return null;
   const c = P.channel;
   const list = P.mode === "live" ? channels : [];
-  const p = !c ? undefined : P.mode === "catchup" ? P.prog ?? undefined : progAt(c, now);
+  const live = c && P.mode !== "catchup" ? progAt(c, now) : undefined;
+  const p = P.mode === "catchup" ? P.show : live ? showOf(live) : null;
   const pos = num(st?.props["time-pos"]);
   const dur = num(st?.props.duration);
   let pct = 0, l = "", r = "", total = 0;
   if (P.mode === "catchup" && p) {
-    total = dur || p[2] - p[1];
+    total = dur || p.stop - p.start;
     pct = pos && total ? pos / total : 0;
-    l = fmt(p[1] + (pos || 0));
-    r = fmt(p[2]);
+    l = fmt(p.start + (pos || 0));
+    r = fmt(p.stop);
   } else if (p) {
-    pct = (now - p[1]) / (p[2] - p[1]);
-    l = fmt(p[1]);
-    r = fmt(p[2]);
+    pct = (now - p.start) / (p.stop - p.start);
+    l = fmt(p.start);
+    r = fmt(p.stop);
   }
-  const nx = c && p ? nextAfter(c, p[2]) : undefined;
+  const nx = c && p ? nextAfter(c, p.stop) : undefined;
   const bs = badges(st);
   const paused = st?.props.pause === "yes";
   return (
@@ -459,7 +460,7 @@ export function Player() {
                   </span>
                 )}
               </div>
-              <h2>{p ? p[3] : "No programme information"}</h2>
+              <h2>{p ? p.title : "No programme information"}</h2>
               <div className="tm">
                 <span>{l}</span>
                 <div className={cx("track", P.mode === "catchup" && "seekable")} onClick={P.mode === "catchup" ? e => seekTo(e, total) : undefined}>

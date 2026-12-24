@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Group, type GroupRef } from "../api";
-import { groupMenu, hasReminder, isPlayingCatchup, loadChannels, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, safely, selected, stopPlayback, togglePauseRecording, toggleRecord, tune } from "../actions";
+import { groupMenu, hasReminder, isPlayingCatchup, loadChannels, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, safely, selected, showOf, stopPlayback, togglePauseRecording, toggleRecord, tune } from "../actions";
 import { startRowDrag } from "../drag";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
@@ -51,11 +51,11 @@ function Preview() {
   const now = useStore(s => s.now);
   const stats = useStore(s => s.stats);
   useStore(s => s.epgVersion);
-  const catchup = useStore(s => (s.playingCatchup ? s.catchupProg : null));
-  const p = playing ? (catchup ?? progAt(playing, now)) : undefined;
+  const catchup = useStore(s => (s.playingCatchup ? s.catchupShow : null));
+  const title = playing ? (catchup ? catchup.title : progAt(playing, now)?.[3]) : undefined;
   const paused = stats?.props.pause === "yes";
   const pos = Number(stats?.props["time-pos"]) || 0;
-  const dur = Number(stats?.props.duration) || (catchup ? catchup[2] - catchup[1] : 0);
+  const dur = Number(stats?.props.duration) || (catchup ? catchup.stop - catchup.start : 0);
   const pct = catchup && dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
   return (
     <div className="preview-wrap">
@@ -103,7 +103,7 @@ function Preview() {
               <b>
                 {playing.num} {playing.dn}
               </b>
-              <span className="muted">{p ? p[3] : ""}</span>
+              <span className="muted">{title ?? ""}</span>
             </div>
           </>
         )}
@@ -131,7 +131,7 @@ function Info() {
   const group = groups?.groups.find(g => g.id === c.group);
   const action = {
     live: playing?.id === c.id ? "Full screen" : "Watch",
-    catch: p && isPlayingCatchup(c, p) ? "Full screen" : "Watch from start",
+    catch: p && isPlayingCatchup(c, showOf(p)) ? "Full screen" : "Watch from start",
     soon: p && hasReminder(c, p) ? "Remove reminder" : "Set reminder",
     past: "Watch live",
     none: "Watch",

@@ -1,5 +1,6 @@
 import { api, type Episode, type MovieDetail, type PlayerStats, type SeriesDetail, type VodItem, type VodKind } from "./api";
-import { OPENING, playback, toast } from "./actions";
+import { fullscreen, OPENING, toast } from "./actions";
+import { newRequest, isShown, playback, showRequest, untilStopped } from "./playback";
 import { get, set, type Detail, type VodPlay, type VodState } from "./store";
 import * as tracks from "./tracks";
 import { errText, latest } from "./util";
@@ -269,20 +270,24 @@ async function openVodPlayer(v: VodPlay, start?: number) {
   const s = get();
   last = { pos: start ?? 0, dur: 0, saved: Date.now() };
   set({
-    player: { mode: v.kind, channel: null, vod: v, ended: false, prog: null, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true },
+    player: { mode: v.kind, channel: null, vod: v, ended: false, show: null, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true },
     prevPlaying: s.playing ?? s.prevPlaying,
     playing: null,
     playingCatchup: false,
+    catchupShow: null,
     ...OPENING,
   });
+  showRequest("none");
   document.body.classList.add("player-open");
-  await api.setFullscreen(true).catch(() => undefined);
+  await fullscreen(true);
+  const key = await tracks.prepare(v);
+  await untilStopped();
+  if (!current()) return;
+  const request = newRequest();
   try {
-    const key = await tracks.prepare(v);
-    if (!current()) return;
-    await api.playVod(v.sourceId, v.kind, v.id, v.ext, start, key);
+    await api.playVod(v.sourceId, v.kind, v.id, v.ext, request, start, key);
   } catch (e) {
-    if (!current()) return;
+    if (!isShown(request)) return;
     set({ playState: "error", playError: friendly(e) });
     toast(friendly(e));
   }
@@ -338,9 +343,12 @@ export function playEpisode(d: SeriesDetail, e: Episode, fromStart = false) {
 
 export async function playNext() {
   const v = get().player?.vod;
-  if (!v?.next || !series) return;
+  const d = series;
+  if (!v?.next || !d) return;
+  const current = playback.watch();
   await beforeVodClose();
-  await playEpisode(series, v.next, true);
+  if (!current()) return;
+  await playEpisode(d, v.next, true);
 }
 
 export async function toggleWatched(sourceId: number, kind: "movie" | "episode", id: number, watched: boolean, meta?: { title: string; dur: number; poster: string | null; parent: number | null; ext: string }) {

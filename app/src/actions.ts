@@ -1,7 +1,8 @@
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog, type RecordingItem, type RecordingStarted } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
-import { get, sameGroup, set, subscribe, upcomingReminders, type MenuItem, type PlayerUI, type State, type View } from "./store";
+import { isShown, newRequest, playback, showRequest, shownRequest, stopWith, untilStopped } from "./playback";
+import { get, sameGroup, set, subscribe, upcomingReminders, type MenuItem, type PlayerUI, type Show, type State, type View } from "./store";
 import { DEFAULT_COUNTRIES } from "./countries";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
 import { errText, fmt, latest, nowS, setClockOffset } from "./util";
@@ -51,7 +52,6 @@ const groupsReq = latest();
 const remindersReq = latest();
 const navigation = latest();
 const reloads = latest();
-export const playback = latest();
 
 export const OPENING: Pick<State, "playState" | "playError" | "playDetail" | "stats" | "playStart"> = {
   playState: "opening",
@@ -69,7 +69,7 @@ export async function loadSources() {
 
 export async function loadGroups() {
   const current = groupsReq.begin();
-  const groups = await api.groups(nowS());
+  const groups = await api.groups();
   if (current()) set({ groups });
   return groups;
 }
@@ -241,7 +241,7 @@ export function groupMenu(g: Group): MenuItem[] {
 async function fetchLibrary(now: number) {
   const g = groupsReq.begin();
   const r = remindersReq.begin();
-  const [groups, reminders] = await Promise.all([api.groups(now), api.reminders(now)]);
+  const [groups, reminders] = await Promise.all([api.groups(), api.reminders(now)]);
   if (g()) set({ groups });
   if (r()) set({ reminders });
   return groups;
@@ -276,29 +276,35 @@ export async function reloadCatalogue() {
   await loadChannels(start, { keepRow: valid });
 }
 
+export const fullscreen = (on: boolean) =>
+  api.setFullscreen(on).catch(e => console.error(`full screen could not be turned ${on ? "on" : "off"}`, e));
+
 export async function playRecording(r: RecordingItem) {
   const current = playback.begin();
   const s = get();
+  showRequest("none");
   set({
     player: {
       mode: "movie",
       channel: null,
       vod: { kind: "movie", sourceId: -1, id: r.id, ext: "ts", title: r.title, sub: `${r.channel} · recording`, poster: null, parent: null, next: null },
-      ended: false, prog: null, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true,
+      ended: false, show: null, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true,
     },
     prevPlaying: s.playing ?? s.prevPlaying,
     playing: null,
     playingCatchup: false,
-    catchupProg: null,
+    catchupShow: null,
     ...OPENING,
   });
   document.body.classList.add("player-open");
-  await api.setFullscreen(true).catch(() => undefined);
+  await fullscreen(true);
+  await untilStopped();
   if (!current()) return;
+  const request = newRequest();
   try {
-    await api.playRecording(r.id);
+    await api.playRecording(r.id, request);
   } catch (e) {
-    if (!current()) return;
+    if (!isShown(request)) return;
     set({ playState: "error", playError: errText(e) });
     toast(errText(e));
   }
@@ -374,91 +380,124 @@ export function cycleTheme() {
   setTheme(THEMES[(i + 1) % THEMES.length].id);
 }
 
-export async function tune(c: Channel) {
+const tuned = (c: Channel) => {
   const s = get();
-  if (s.playing?.id === c.id && !s.playingCatchup && s.playState !== "error") return;
-  const current = playback.begin();
-  set({ playingCatchup: false, catchupProg: null, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, ...OPENING });
+  return s.playing?.id === c.id && !s.playingCatchup && s.playState !== "error";
+};
+
+export async function tune(c: Channel) {
+  if (tuned(c)) return;
+  await tuneWith(c, playback.begin());
+}
+
+async function tuneWith(c: Channel, current: () => boolean) {
+  await untilStopped();
+  if (!current()) return;
+  const s = get();
+  const request = newRequest();
+  set({ playingCatchup: false, catchupShow: null, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, ...OPENING });
   try {
-    await api.playChannel(c.id);
+    await api.playChannel(c.id, request);
   } catch (e) {
-    if (current()) {
+    if (isShown(request)) {
       set({ playState: "error", playError: errText(e) });
       toast(errText(e));
     }
     return;
   }
-  if (!current()) return;
-  api.setSetting("last_channel", JSON.stringify({ sourceId: c.sourceId, key: c.key })).catch(() => undefined);
+  if (!isShown(request)) return;
+  api.setSetting("last_channel", JSON.stringify({ sourceId: c.sourceId, key: c.key })).catch(e => console.error("the last channel could not be saved", e));
   safely(refreshLibrary);
 }
 
-export async function stopPlayback() {
+export function stopPlayback(): Promise<void> {
   const current = playback.begin();
-  await api.stop().catch(() => undefined);
-  if (!current()) return;
-  set({ playing: null, playingCatchup: false, catchupProg: null, playState: "idle", stats: null, playStart: null });
+  const s = get();
+  const request = shownRequest();
+  const was = { playing: s.playing, playingCatchup: s.playingCatchup, catchupShow: s.catchupShow, stats: s.stats, playStart: s.playStart };
+  showRequest("none");
+  set({ playing: null, playingCatchup: false, catchupShow: null, playState: "idle", playError: null, playDetail: null, stats: null, playStart: null });
+  const done = api.stop().then(
+    () => undefined,
+    e => {
+      const why = `Couldn't stop playback: ${errText(e)}`;
+      toast(why);
+      if (!current()) return;
+      showRequest(request);
+      set({ ...was, playState: "error", playError: why, playDetail: null });
+    },
+  );
+  stopWith(done);
+  return done;
 }
 
-const freshPlayer = (mode: PlayerUI["mode"], channel: Channel, prog: Prog | null): PlayerUI => ({
-  mode, channel, vod: null, ended: false, prog, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true,
+const freshPlayer = (mode: PlayerUI["mode"], channel: Channel | null, show: Show | null): PlayerUI => ({
+  mode, channel, vod: null, ended: false, show, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true,
 });
 
 export async function openLive(c: Channel) {
+  const current = playback.begin();
+  const fresh = !tuned(c);
   set({ player: freshPlayer("live", c, null) });
   document.body.classList.add("player-open");
-  await api.setFullscreen(true).catch(() => undefined);
-  await tune(c);
+  await fullscreen(true);
+  if (fresh && current()) await tuneWith(c, current);
 }
 
-export function isPlayingCatchup(c: Channel, p: Prog) {
+export const showOf = (p: Prog): Show => ({ start: p[1], stop: p[2], title: p[3] });
+
+export function isPlayingCatchup(c: Channel, show: Pick<Show, "start" | "stop">) {
   const s = get();
-  return s.playingCatchup && s.playing?.id === c.id && s.catchupProg?.[0] === p[0] && s.playState !== "error";
+  const cu = s.catchupShow;
+  return s.playingCatchup && s.playing?.sourceId === c.sourceId && s.playing.key === c.key && cu?.start === show.start && cu.stop === show.stop && s.playState !== "error";
 }
 
-async function startCatchup(c: Channel, p: Prog) {
-  const current = playback.begin();
+async function startCatchup(c: Channel, show: Show, current: () => boolean) {
+  await untilStopped();
+  if (!current()) return;
   const s = get();
-  set({ playingCatchup: true, catchupProg: p, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, ...OPENING });
+  const request = newRequest();
+  set({ playingCatchup: true, catchupShow: show, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, ...OPENING });
   try {
-    await api.playCatchup(c.id, p[1], p[2]);
+    await api.playCatchup(c.id, show.start, show.stop, request);
   } catch (e) {
-    if (!current()) return;
+    if (!isShown(request)) return;
     set({ playState: "error", playError: errText(e) });
     toast(errText(e));
   }
 }
 
-export async function previewCatchup(c: Channel, p: Prog) {
-  if (isPlayingCatchup(c, p)) return;
-  await startCatchup(c, p);
+export async function previewCatchup(c: Channel, show: Show) {
+  if (isPlayingCatchup(c, show)) return;
+  await startCatchup(c, show, playback.begin());
 }
 
-export async function openCatchup(c: Channel, p: Prog) {
-  const playing = isPlayingCatchup(c, p);
-  set({ player: freshPlayer("catchup", c, p) });
+export async function openCatchup(c: Channel, show: Show) {
+  const current = playback.begin();
+  const fresh = !isPlayingCatchup(c, show);
+  set({ player: freshPlayer("catchup", c, show) });
   document.body.classList.add("player-open");
-  await api.setFullscreen(true).catch(() => undefined);
-  if (!playing) await startCatchup(c, p);
+  await fullscreen(true);
+  if (fresh && current()) await startCatchup(c, show, current);
 }
 
 export async function openPreviewFull() {
   const s = get();
   if (!s.playing) return;
-  if (s.playingCatchup && s.catchupProg) return openCatchup(s.playing, s.catchupProg);
+  if (s.playingCatchup && s.catchupShow) return openCatchup(s.playing, s.catchupShow);
   return openLive(s.playing);
 }
 
 export async function closePlayer() {
   cancelPendingZap();
-  const current = playback.watch();
+  const current = playback.begin();
   const p = get().player;
   if (p?.vod) await beforeVodClose();
   if (!current()) return;
   const keep = p?.mode === "live" || (p?.mode === "catchup" && get().view === "live" && get().playingCatchup);
   set({ player: null, volFlash: 0 });
   document.body.classList.remove("player-open");
-  await api.setFullscreen(false).catch(() => undefined);
+  await fullscreen(false);
   if (p && !keep && current()) await stopPlayback();
   if (p?.vod) await afterVodClose();
 }
@@ -592,9 +631,8 @@ export function canRecord(c: Channel, p: Prog, now = get().now) {
 }
 
 export async function recordShow(c: Channel, p: Prog) {
-  const current = await api.getSetting("recordings_dir");
-  if (!current && !(await chooseRecordingsFolder())) return;
   try {
+    if (!(await api.getSetting("recordings_dir")) && !(await chooseRecordingsFolder())) return;
     await api.scheduleRecording(c.id, p[3], p[1], p[2]);
     toast(p[1] > get().now ? `Recording set: ${p[3]} · ${fmt(p[1])}` : `Recording queued: ${p[3]}`);
   } catch (e) {
@@ -624,46 +662,65 @@ let digitTimer = 0;
 let zapBuf = "";
 const digitZap = latest();
 
-export function cancelPendingZap() {
+function cancelArrowZap() {
   clearTimeout(zapTimer);
+}
+
+function cancelDigitZap() {
   clearTimeout(digitTimer);
   zapBuf = "";
   digitZap.begin();
+}
+
+export function cancelPendingZap() {
+  cancelArrowZap();
+  cancelDigitZap();
   const { player, playing } = get();
   if (player?.mode === "live") patchPlayer({ zap: "", channel: playing ?? player.channel });
 }
 
 export function zapDigit(d: string) {
+  cancelArrowZap();
   zapBuf += d;
-  patchPlayer({ zap: zapBuf });
+  const { player, playing } = get();
+  patchPlayer({ zap: zapBuf, channel: playing ?? player?.channel ?? null });
   clearTimeout(digitTimer);
   digitTimer = window.setTimeout(async () => {
     const n = zapBuf;
     zapBuf = "";
     patchPlayer({ zap: "" });
     const current = digitZap.begin();
-    const c = await api.channelByNum(Number(n)).catch(() => null);
+    let c: Channel | null;
+    try {
+      c = await api.channelByNum(Number(n));
+    } catch (e) {
+      if (current()) toast(`Couldn't look up channel ${n}: ${errText(e)}`);
+      return;
+    }
     if (!current()) return;
     if (c) await zapTo(c);
     else toast(`No channel ${n}`);
   }, ZAP_DIGITS_MS);
 }
 
-export function zapSoon(c: Channel) {
+function showZap(c: Channel) {
   const s = get();
   const r = s.channels.findIndex(x => x.id === c.id);
   if (r >= 0) set({ row: r, progId: null, ft: s.now });
-  if (s.player) set({ player: { ...s.player, mode: "live", channel: c, prog: null, vod: null, ended: false } });
-  clearTimeout(zapTimer);
-  zapTimer = window.setTimeout(() => tune(c), ZAP_SETTLE_MS);
+  if (s.player) set({ player: { ...s.player, mode: "live", channel: c, show: null, vod: null, ended: false, zap: "" } });
+}
+
+export function zapSoon(c: Channel) {
+  cancelArrowZap();
+  cancelDigitZap();
+  showZap(c);
+  zapTimer = window.setTimeout(() => safely(tune, c), ZAP_SETTLE_MS);
 }
 
 export async function zapTo(c: Channel) {
-  clearTimeout(zapTimer);
-  const s = get();
-  const r = s.channels.findIndex(x => x.id === c.id);
-  if (r >= 0) set({ row: r, progId: null, ft: s.now });
-  if (s.player) set({ player: { ...s.player, mode: "live", channel: c, prog: null, vod: null, ended: false } });
+  cancelArrowZap();
+  cancelDigitZap();
+  showZap(c);
   await tune(c);
 }
 
@@ -740,25 +797,18 @@ export async function toggleRecord() {
     }
     return;
   }
-  const P = s.player;
-  const c = P?.channel ?? s.playing;
-  if (!c) return toast("Nothing is playing");
-  let title: string;
-  let start: number;
-  let stop: number;
-  if (P?.mode === "catchup" && P.prog) {
-    const pr = P.prog;
-    title = pr[3];
-    start = pr[1];
-    stop = pr[2];
-  } else {
-    const p = progAt(c, s.now);
-    title = p ? p[3] : c.dn;
-    start = s.now;
-    stop = 0;
-  }
-  if (!(await api.getSetting("recordings_dir")) && !(await chooseRecordingsFolder())) return;
+  if (!s.playing) return toast("Nothing is playing");
   try {
+    if (!(await api.getSetting("recordings_dir")) && !(await chooseRecordingsFolder())) return;
+    cancelPendingZap();
+    const now = get();
+    const c = now.playing;
+    if (!c) return toast("Nothing is playing");
+    const show = now.playingCatchup ? now.catchupShow : null;
+    const live = progAt(c, now.now);
+    const title = show ? show.title : live ? live[3] : c.dn;
+    const start = show ? show.start : now.now;
+    const stop = show ? show.stop : 0;
     const id = await api.recordNow(title, start, stop);
     set({ activeRec: id, recPaused: false });
     toast(`Recording: ${title}`);
@@ -778,21 +828,34 @@ export async function cancelRecordingWarning(id: number) {
   await syncRecordingState();
 }
 
-async function showAsRecording(r: RecordingStarted) {
+function showAsRecording(r: RecordingStarted) {
+  cancelPendingZap();
   const current = playback.begin();
-  const c = await api.channelByKey(r.sourceId, r.key).catch(() => null);
-  if (!c || !current()) return;
-  const P = get().player;
-  const prog: Prog | null = r.catchup ? [0, r.start, r.stop, r.title] : null;
+  showRequest(null);
+  const s = get();
+  const P = s.player;
+  const saving = P?.vod ? beforeVodClose() : null;
+  const show: Show | null = r.catchup ? { start: r.start, stop: r.stop, title: r.title } : null;
   set({
-    playing: c,
+    recWarn: null,
+    playing: null,
     playingCatchup: r.catchup,
-    catchupProg: prog,
+    catchupShow: show,
     ...OPENING,
-    prevPlaying: get().playing ?? get().prevPlaying,
-    player: P ? freshPlayer(r.catchup ? "catchup" : "live", c, prog) : null,
+    prevPlaying: s.playing ?? s.prevPlaying,
+    player: P ? freshPlayer(r.catchup ? "catchup" : "live", null, show) : null,
   });
-  if (P?.vod) await afterVodClose();
+  toast(`Recording: ${r.title} · ${r.channel}`);
+  if (saving) void saving.then(afterVodClose);
+  api.channelByKey(r.sourceId, r.key).then(
+    c => {
+      if (!current()) return;
+      if (!c) return toast(`Recording ${r.channel}: this channel is no longer in the list`);
+      const p = get().player;
+      set({ playing: c, player: p && !p.vod ? { ...p, channel: c } : p });
+    },
+    e => toast(`Recording ${r.channel}: couldn't find the channel: ${errText(e)}`),
+  );
 }
 
 const UPDATE_EVERY_MS = 12 * 3600 * 1000;
@@ -841,10 +904,12 @@ export async function installUpdate() {
   }
 }
 
-async function explainFailure(sourceId: number) {
-  const current = playback.watch();
-  const why = await api.explainStreamFailure(sourceId).catch(() => null);
-  if (!why || !current() || get().playState !== "error") return;
+async function explainFailure(sourceId: number, request: number | null) {
+  const why = await api.explainStreamFailure(sourceId).catch(e => {
+    console.error("the stream failure could not be explained", e);
+    return null;
+  });
+  if (!why || !isShown(request) || get().playState !== "error") return;
   set({ playError: why.charAt(0).toUpperCase() + why.slice(1) });
 }
 
@@ -903,46 +968,47 @@ export async function init() {
     cancelPendingZap();
     if (get().activeRec != null) return;
     playback.begin();
+    showRequest("none");
     document.body.classList.remove("player-open");
-    set({ player: null, playing: null, playingCatchup: false, catchupProg: null, playState: "idle", playError: null, stats: null, playStart: null, volFlash: 0 });
+    set({ player: null, playing: null, playingCatchup: false, catchupShow: null, playState: "idle", playError: null, playDetail: null, stats: null, playStart: null, volFlash: 0 });
   });
   on.recordingWarning(w => set({ recWarn: { ...w, at: Date.now() } }));
   on.recordingChanged(() => {
     syncRecordingState();
   });
-  on.recordingStarted(r => {
-    set({ recWarn: null });
-    toast(`Recording: ${r.title} · ${r.channel}`);
-    void showAsRecording(r);
-  });
-  on.playerEvent(name => {
-    if (name === "playback-restart" || name === "file-loaded") set(s => ({ playState: "playing", playStart: s.playStart ?? Date.now() }));
+  on.recordingStarted(showAsRecording);
+  on.playerEvent(e => {
+    if (!isShown(e.request)) return;
+    if (e.name === "playback-restart" || e.name === "file-loaded") set(s => ({ playState: "playing", playStart: s.playStart ?? Date.now() }));
   });
   on.playerEnded(e => {
+    if (!isShown(e.request)) return;
     const s = get();
     if (s.player?.vod) {
-      if (e.reason === END_EOF) onVodEnded();
+      if (e.reason === END_EOF) void onVodEnded();
       else if (e.reason === END_ERROR) {
         set({ playState: "error", playError: "This title could not be opened" });
-        explainFailure(s.player.vod.sourceId);
+        void explainFailure(s.player.vod.sourceId, e.request);
       }
       return;
     }
     if (e.reason === END_ERROR && s.playState !== "idle") {
-      set({ playState: "error", playError: "Stream could not be opened", playDetail: e.detail ?? null });
-      if (s.playing) explainFailure(s.playing.sourceId);
+      set({ playState: "error", playError: "Stream could not be opened", playDetail: e.detail });
+      if (s.playing) void explainFailure(s.playing.sourceId, e.request);
     } else if (e.reason === END_EOF && s.playing) {
-      set({ playState: "error", playError: s.playingCatchup ? "This show has ended · press Live or L to go back to live" : "Stream ended", playDetail: e.detail ?? null });
+      set({ playState: "error", playError: s.playingCatchup ? "This show has ended · press Live or L to go back to live" : "Stream ended", playDetail: e.detail });
     }
   });
   on.playerReconnecting(e => {
+    if (!isShown(e.request)) return;
     set({
       playState: "reconnecting",
       playError: `Connection lost · reconnecting in ${e.wait} s (try ${e.attempt} of ${e.max})`,
-      playDetail: e.detail ?? null,
+      playDetail: e.detail,
     });
   });
   on.playerStats(st => {
+    if (!isShown(st.request)) return;
     const pt = netPoint(st);
     set(s => ({ stats: st, net: [...(s.stats ? s.net : []), pt].slice(-NET_KEEP) }));
     onVodStats(st);

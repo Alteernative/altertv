@@ -1,7 +1,7 @@
 import { DEFAULT_COUNTRIES } from "./countries";
 import { useSyncExternalStore } from "react";
 import type {
-  AppInfo, Channel, Connections, ContinueItem, Episode, GroupRef, Groups, ImportProgress, MovieDetail, PlayerStats, Prog, Reminder, SeriesDetail,
+  AppInfo, Channel, Connections, ContinueItem, Episode, GroupRef, Groups, ImportProgress, MovieDetail, PlayerStats, Reminder, SeriesDetail,
   SourceInfo, UpdateInfo, VodCategory, VodItem, VodKind,
 } from "./api";
 import { applyLook, readDensity, readTheme, type Density, type ThemeId } from "./themes";
@@ -12,6 +12,12 @@ export interface NetPoint {
   down: number;
   bitrate: number;
   buf: number;
+}
+
+export interface Show {
+  start: number;
+  stop: number;
+  title: string;
 }
 
 export type View = "live" | "movies" | "series" | "recordings" | "settings";
@@ -70,7 +76,7 @@ export interface PlayerUI {
   channel: Channel | null;
   vod: VodPlay | null;
   ended: boolean;
-  prog: Prog | null;
+  show: Show | null;
   list: boolean;
   lf: number;
   menu: boolean;
@@ -103,7 +109,7 @@ export interface State {
   gfocus: number;
   playing: Channel | null;
   playingCatchup: boolean;
-  catchupProg: Prog | null;
+  catchupShow: Show | null;
   prevPlaying: Channel | null;
   playState: "idle" | "opening" | "playing" | "reconnecting" | "error";
   playError: string | null;
@@ -156,7 +162,7 @@ let state: State = {
   gfocus: 0,
   playing: null,
   playingCatchup: false,
-  catchupProg: null,
+  catchupShow: null,
   prevPlaying: null,
   playState: "idle",
   playError: null,
