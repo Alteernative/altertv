@@ -19,26 +19,38 @@ pub fn utc_stamp(t: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}:{:02}-{:02}", s / 3600, s % 3600 / 60)
 }
 
+pub fn component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn base(a: &SourceAddr) -> &str {
     a.url.trim_end_matches('/')
 }
 
 pub fn xtream_live(a: &SourceAddr, stream_id: i64, format: &str) -> String {
     let ext = if format == "m3u8" { "m3u8" } else { "ts" };
-    format!("{}/live/{}/{}/{stream_id}.{ext}", base(a), a.username, a.password)
+    format!("{}/live/{}/{}/{stream_id}.{ext}", base(a), component(&a.username), component(&a.password))
 }
 
 pub fn xtream_catchup(a: &SourceAddr, stream_id: i64, start: i64, stop: i64) -> String {
     let minutes = ((stop - start) + 59) / 60;
-    format!("{}/timeshift/{}/{}/{minutes}/{}/{stream_id}.ts", base(a), a.username, a.password, utc_stamp(start))
+    format!("{}/timeshift/{}/{}/{minutes}/{}/{stream_id}.ts", base(a), component(&a.username), component(&a.password), utc_stamp(start))
 }
 
 pub fn xtream_movie(a: &SourceAddr, id: i64, ext: &str) -> String {
-    format!("{}/movie/{}/{}/{id}.{}", base(a), a.username, a.password, safe_ext(ext))
+    format!("{}/movie/{}/{}/{id}.{}", base(a), component(&a.username), component(&a.password), safe_ext(ext))
 }
 
 pub fn xtream_episode(a: &SourceAddr, id: i64, ext: &str) -> String {
-    format!("{}/series/{}/{}/{id}.{}", base(a), a.username, a.password, safe_ext(ext))
+    format!("{}/series/{}/{}/{id}.{}", base(a), component(&a.username), component(&a.password), safe_ext(ext))
 }
 
 fn safe_ext(ext: &str) -> &str {
@@ -61,5 +73,30 @@ mod tests {
         assert_eq!(xtream_movie(&a, 1386014, "mkv"), "http://h:80/movie/u/p/1386014.mkv");
         assert_eq!(xtream_episode(&a, 1099536, "../x"), "http://h:80/series/u/p/1099536.mp4");
         assert_eq!(xtream_catchup(&a, 2632, 1797526800, 1797526800 + 3000), "http://h:80/timeshift/u/p/50/2026-12-17:17-00/2632.ts");
+    }
+
+    #[test]
+    fn logins_with_reserved_characters_are_encoded() {
+        let a = SourceAddr { url: "http://h".into(), username: "me@x.fr".into(), password: "pa#s&w/rd%?é".into(), epg_url: None };
+        assert_eq!(xtream_live(&a, 1, "ts"), "http://h/live/me%40x.fr/pa%23s%26w%2Frd%25%3F%C3%A9/1.ts");
+        let u = url::Url::parse(&xtream_movie(&a, 2, "mkv")).unwrap();
+        let seg: Vec<String> = u.path_segments().unwrap().map(|s| percent_decode(s)).collect();
+        assert_eq!(seg, ["movie", "me@x.fr", "pa#s&w/rd%?é", "2.mkv"]);
+    }
+
+    fn percent_decode(s: &str) -> String {
+        let b = s.as_bytes();
+        let mut out = vec![];
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'%' {
+                out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+                i += 3;
+            } else {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+        String::from_utf8(out).unwrap()
     }
 }

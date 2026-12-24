@@ -118,7 +118,7 @@ impl HttpFetch {
     pub fn url_for(src: &SourceAddr, what: Resource) -> String {
         let base = src.url.trim_end_matches('/');
         let api = |action: &str| {
-            let mut u = format!("{base}/player_api.php?username={}&password={}", src.username, src.password);
+            let mut u = format!("{base}/player_api.php?username={}&password={}", crate::urls::component(&src.username), crate::urls::component(&src.password));
             if !action.is_empty() {
                 u.push_str("&action=");
                 u.push_str(action);
@@ -132,7 +132,7 @@ impl HttpFetch {
             Resource::Xmltv => src
                 .epg_url
                 .clone()
-                .unwrap_or_else(|| format!("{base}/xmltv.php?username={}&password={}", src.username, src.password)),
+                .unwrap_or_else(|| format!("{base}/xmltv.php?username={}&password={}", crate::urls::component(&src.username), crate::urls::component(&src.password))),
             Resource::Playlist => src.url.clone(),
             Resource::VodCategories => api("get_vod_categories"),
             Resource::SeriesCategories => api("get_series_categories"),
