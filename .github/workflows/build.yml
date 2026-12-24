@@ -118,7 +118,15 @@ jobs:
             echo "Not a release PR; nothing to check."
             exit 0
           fi
-          python3 .github/scripts/release-files.py HEAD^1 HEAD
+          BASE=$(git rev-parse HEAD^1)
+          CHECKER=.github/scripts/release-files.py
+          if ! git cat-file -e "$BASE:$CHECKER"; then
+            echo "::error::$BASE has no $CHECKER, so this release PR cannot be checked"
+            exit 1
+          fi
+          git show "$BASE:$CHECKER" > "$RUNNER_TEMP/release-files.py"
+          echo "Checking with $CHECKER from $BASE"
+          python3 -I "$RUNNER_TEMP/release-files.py" "$BASE" HEAD
 
   windows:
     name: Windows
