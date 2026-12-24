@@ -438,7 +438,10 @@ export function Settings() {
       setAt(cur);
     };
     const forget = () => {
-      if (get().settingsAt) set({ settingsAt: null });
+      const opened = get().settingsAt;
+      if (!opened) return;
+      setAt(opened.id);
+      set({ settingsAt: null });
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     // Scrolling by hand forgets the section that was opened.

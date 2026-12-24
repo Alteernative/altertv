@@ -68,7 +68,7 @@ export async function refreshContinue() {
 }
 
 export async function openVodView(kind: VodKind) {
-  set({ view: viewOf(kind), zone: "grid", detail: null });
+  set({ view: viewOf(kind), zone: "grid", detail: null, settingsAt: null });
   const s = get();
   if (s.vod.kind === kind && s.vod.cats.length) {
     await refreshContinue();
