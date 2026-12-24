@@ -36,9 +36,11 @@ Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `build`. Scop
 
 ## Releasing
 
-1. In a `release/x.y.z` branch: bump the version files above, rename `Unreleased` in
-   `CHANGELOG.md` to `[x.y.z] - YYYY-MM-DD` (its text becomes the release notes and the notes shown
-   in the app), open a PR titled `chore: release x.y.z` and merge it. The Build workflow skips this PR
+1. In a `release/x.y.z` branch: bump the version files above, add `## [x.y.z] - YYYY-MM-DD` under
+   `## [Unreleased]` in `CHANGELOG.md` so the Unreleased entries become that version's (its text
+   becomes the release notes and the notes shown in the app), open a PR titled
+   `chore: release x.y.z` and merge it. The **Release files** check fails the PR if it changes
+   anything else (see `.github/scripts/release-files.py`). The Build workflow skips this PR
    and its merge commit, because the tag build in step 3 builds the same code; run Build by hand
    (Actions › Build › Run workflow) if you want a check before tagging.
 2. Tag the merge commit on `main`: `git tag -a vX.Y.Z -m "AlterTV X.Y.Z" && git push origin vX.Y.Z`.

@@ -17,7 +17,7 @@
       "mpv-scripts/pip-controls.lua": "./pip-controls.lua"
     },
     "macOS": {
-      "minimumSystemVersion": "11.0"
+      "minimumSystemVersion": "15.0"
     }
   }
 }

@@ -1,0 +1,96 @@
+name: macOS app on this runner
+description: >-
+  Takes AlterTV.app out of a built DMG (and, if given, the update tarball, which must hold
+  the same files), checks its signature and the minimum macOS of every binary, plays a
+  clip through the bundled libmpv, and starts the app to check that it runs and loads
+  the bundled player.
+
+inputs:
+  dmg:
+    description: Path to AlterTV-<version>-macos-arm64.dmg
+    required: true
+  tarball:
+    description: Path to AlterTV-<version>-macos-arm64.app.tar.gz (optional)
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Copy the app out of the DMG
+      shell: bash
+      env:
+        DMG: ${{ inputs.dmg }}
+      run: |
+        sw_vers
+        hdiutil verify "$DMG"
+        MNT="$RUNNER_TEMP/dmg"
+        mkdir -p "$MNT" "$RUNNER_TEMP/verify"
+        hdiutil attach -nobrowse -noautoopen -readonly -mountpoint "$MNT" "$DMG"
+        ditto "$MNT/AlterTV.app" "$RUNNER_TEMP/verify/AlterTV.app"
+        hdiutil detach "$MNT"
+        codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/verify/AlterTV.app"
+
+    - name: The update tarball holds the same app
+      if: inputs.tarball != ''
+      shell: bash
+      env:
+        TGZ: ${{ inputs.tarball }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/tarball"
+        tar -xzf "$TGZ" -C "$RUNNER_TEMP/tarball"
+        codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/tarball/AlterTV.app"
+        list() {
+          (cd "$1" && find . -print0 | sort -z | while IFS= read -r -d '' f; do
+            if [ -L "$f" ]; then
+              printf '%s link %s\n' "$f" "$(readlink "$f")"
+            elif [ -d "$f" ]; then
+              printf '%s dir %s\n' "$f" "$(stat -f %Lp "$f")"
+            else
+              printf '%s file %s %s\n' "$f" "$(stat -f %Lp "$f")" "$(shasum -a 256 < "$f" | cut -d' ' -f1)"
+            fi
+          done)
+        }
+        list "$RUNNER_TEMP/verify/AlterTV.app" > "$RUNNER_TEMP/dmg.list"
+        list "$RUNNER_TEMP/tarball/AlterTV.app" > "$RUNNER_TEMP/tarball.list"
+        diff "$RUNNER_TEMP/dmg.list" "$RUNNER_TEMP/tarball.list"
+        echo "$(wc -l < "$RUNNER_TEMP/dmg.list") entries are the same in the DMG and the tarball"
+
+    - uses: ./.github/actions/macos-check-app
+      with:
+        app: ${{ runner.temp }}/verify/AlterTV.app
+
+    - name: Start the app
+      shell: bash
+      run: |
+        APP="$RUNNER_TEMP/verify/AlterTV.app"
+        EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+        LOG="$RUNNER_TEMP/app.log"
+        "$APP/Contents/MacOS/$EXE" > "$LOG" 2>&1 &
+        PID=$!
+        sleep 20
+        if ! kill -0 "$PID" 2>/dev/null; then
+          wait "$PID" && rc=0 || rc=$?
+          cat "$LOG"
+          echo "::error::The app exited with status $rc within 20 s"
+          exit 1
+        fi
+        lsof -p "$PID" -Fn | sed -n 's/^n//p' > "$RUNNER_TEMP/app.files"
+        kill "$PID"
+        wait "$PID" || true
+        cat "$LOG"
+        fail=0
+        if grep -Eq 'dyld|Library not loaded|player unavailable' "$LOG"; then
+          echo "::error::The app log shows a loading or player error"
+          fail=1
+        fi
+        for lib in libmpv.2.dylib libvulkan.1.dylib libMoltenVK.dylib; do
+          if grep -qxF "$APP/Contents/Resources/$lib" "$RUNNER_TEMP/app.files"; then
+            echo "The running app had $APP/Contents/Resources/$lib loaded"
+          else
+            echo "::error::The running app did not load the bundled $lib"
+            grep -E 'dylib' "$RUNNER_TEMP/app.files" | grep -v '^/System\|^/usr/lib' || true
+            fail=1
+          fi
+        done
+        exit "$fail"
