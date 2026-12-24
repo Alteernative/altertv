@@ -1,4 +1,4 @@
-use crate::guard;
+use crate::guard::{self, Unreachable};
 use std::time::Duration;
 use ureq::http::Response;
 use ureq::Body;
@@ -37,14 +37,13 @@ impl std::fmt::Display for GetError {
     }
 }
 
-pub fn get(raw: &str, o: &Opts) -> Result<Response<Body>, String> {
-    fetch(raw, o).map_err(|e| e.to_string())
-}
-
 pub fn fetch(raw: &str, o: &Opts) -> Result<Response<Body>, GetError> {
     let mut url = guard::web_url(raw).map_err(GetError::Refused)?;
     for _ in 0..6 {
-        guard::reachable(&url, o.trusted).map_err(GetError::Refused)?;
+        guard::reachable(&url, o.trusted).map_err(|e| match e {
+            Unreachable::Refused(e) => GetError::Refused(e),
+            Unreachable::Unresolved(e) => GetError::Transport(e),
+        })?;
         let resp = ureq::get(url.as_str())
             .header("User-Agent", o.user_agent)
             .config()
@@ -81,7 +80,7 @@ pub fn trusted_hosts(urls: &[&str]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::GetError;
+    use super::*;
 
     #[test]
     fn only_lasting_failures_are_remembered() {
@@ -91,5 +90,13 @@ mod tests {
         assert!(!GetError::Status(429).lasting());
         assert!(!GetError::Status(408).lasting());
         assert!(!GetError::Transport("timed out".into()).lasting());
+    }
+
+    #[test]
+    fn a_name_that_does_not_resolve_is_tried_again_but_a_private_address_is_not() {
+        let t = Duration::from_secs(5);
+        let o = Opts { user_agent: "t", trusted: &[], connect: t, response: t, body: t };
+        assert!(!fetch("http://no-such-host.invalid/logo.png", &o).unwrap_err().lasting());
+        assert!(fetch("http://192.168.1.5/logo.png", &o).unwrap_err().lasting());
     }
 }
