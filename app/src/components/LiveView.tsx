@@ -4,7 +4,7 @@ import { groupMenu, hasReminder, isPlayingCatchup, loadChannels, moveGroupTo, NO
 import { startRowDrag } from "../drag";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
-import { sameGroup, set, useStore } from "../store";
+import { sameGroup, set, upcomingReminders, useStore } from "../store";
 import { cx, errText, fmt, fmtDay } from "../util";
 import { EpgGrid } from "./EpgGrid";
 import { Volume } from "./Player";
@@ -222,6 +222,7 @@ function GroupsList() {
   const gfocus = useStore(s => s.gfocus);
   const renaming = useStore(s => s.renaming);
   const reorder = useStore(s => s.reorder);
+  const reminders = useStore(s => upcomingReminders(s).length);
   const ref = useRef<HTMLElement>(null);
   const [drag, setDrag] = useState<{ from: number; to: number; top: number; rowH: number } | null>(null);
   useEffect(() => {
@@ -232,7 +233,7 @@ function GroupsList() {
   const lib = [
     { dn: "Favourites", ic: "star", count: groups.library.favourites },
     { dn: "Recently watched", ic: "history", count: groups.library.recent },
-    { dn: "Reminders", ic: "bell", count: groups.library.reminders },
+    { dn: "Reminders", ic: "bell", count: reminders },
   ];
   const shown = groups.groups.filter(g => !g.hidden);
   const grab = (e: ReactPointerEvent, from: number) => {

@@ -213,5 +213,7 @@ export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore(subscribe, () => sel(state));
 }
 
+export const upcomingReminders = (s: State) => s.reminders.filter(r => r.start > s.now);
+
 export const sameGroup = (a: GroupRef, b: GroupRef) =>
   a.kind === b.kind && (a.kind !== "group" || (b.kind === "group" && a.id === b.id));

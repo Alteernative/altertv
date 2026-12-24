@@ -486,7 +486,7 @@ export function Player() {
                   <Icon id={paused ? "play" : "pause"} />
                 </button>
               )}
-              {activeRec == null && <button className={cx("icon-btn recbtn", activeRec != null && "on")} onClick={() => toggleRecord()} aria-label={activeRec != null ? "Stop recording (R)" : "Record (R)"} title={activeRec != null ? "Stop recording (R)" : "Record (R)"}>
+              {activeRec == null && <button className="icon-btn recbtn" onClick={() => toggleRecord()} aria-label="Record (R)" title="Record (R)">
                 <span className="rec-dot-sm" />
               </button>}
               <Volume />

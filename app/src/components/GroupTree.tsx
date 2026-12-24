@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { api, type Group, type TreeChannel } from "../api";
 import { hideGroups, setGroupOrderList, showGroups, toast, treeChanged } from "../actions";
 import { countryLabel } from "../countries";
-import { cx, errText } from "../util";
+import { cx, errText, fold } from "../util";
 import { Icon } from "./Icon";
 
 type Filter = "all" | "shown" | "hidden";
@@ -22,7 +22,6 @@ type Row =
 const SEARCH_MIN = 2;
 const SEARCH_DELAY_MS = 200;
 
-const fold = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 const groupCheck = (g: Group): Check => (g.hidden ? "off" : g.count < g.total ? "part" : "on");
 function countryCheck(c: Country): Check {
   const s = c.groups.map(groupCheck);

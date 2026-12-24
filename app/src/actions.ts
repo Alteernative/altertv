@@ -1,7 +1,7 @@
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog, type RecordingItem, type RecordingStarted } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
-import { get, sameGroup, set, subscribe, type MenuItem, type PlayerUI, type State, type View } from "./store";
+import { get, sameGroup, set, subscribe, upcomingReminders, type MenuItem, type PlayerUI, type State, type View } from "./store";
 import { DEFAULT_COUNTRIES } from "./countries";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
 import { errText, fmt, latest, nowS, setClockOffset } from "./util";
@@ -45,6 +45,7 @@ export function selected(): { c: Channel | undefined; p: Prog | undefined } {
   return { c, p };
 }
 
+const sourcesReq = latest();
 const groupsReq = latest();
 const remindersReq = latest();
 const navigation = latest();
@@ -58,6 +59,12 @@ export const OPENING: Pick<State, "playState" | "playError" | "playDetail" | "st
   stats: null,
   playStart: null,
 };
+
+export async function loadSources() {
+  const current = sourcesReq.begin();
+  const sources = await api.listSources();
+  if (current()) set({ sources });
+}
 
 export async function loadGroups() {
   const current = groupsReq.begin();
@@ -78,7 +85,7 @@ export async function loadChannels(group: GroupRef, opts: { keepRow?: boolean; f
   const at = was ? channels.findIndex(c => c.sourceId === was.sourceId && c.key === was.key) : -1;
   let ft = opts.ft ?? (keep ? s.ft : s.now);
   if (group.kind === "reminders" && !opts.ft && channels.length) {
-    const r = s.reminders.find(x => x.key === channels[0].key && x.sourceId === channels[0].sourceId);
+    const r = upcomingReminders(s).find(x => x.key === channels[0].key && x.sourceId === channels[0].sourceId);
     if (r) ft = r.start + 1;
   }
   set({
@@ -247,13 +254,13 @@ export async function refreshLibrary() {
 
 export async function reloadCatalogue() {
   clearEpg();
-  const [range, groups, sources, country] = await Promise.all([
+  const [range, groups, , country] = await Promise.all([
     api.epgRange(),
     fetchLibrary(nowS()),
-    api.listSources(),
+    loadSources(),
     api.getSetting("preferred_country"),
   ]);
-  set({ range, sources });
+  set({ range });
   const g = get().group;
   const valid = g.kind !== "group" || groups.groups.some(x => x.id === g.id && !x.hidden);
   const shown = groups.groups.filter(x => !x.hidden);
@@ -592,9 +599,9 @@ export async function recordShow(c: Channel, p: Prog) {
 }
 
 export function reminderMenu(c?: Channel, p?: Prog): MenuItem[] {
-  const s = get();
-  const total = s.reminders.length;
-  const onChannel = c ? s.reminders.filter(r => r.sourceId === c.sourceId && r.key === c.key).length : 0;
+  const upcoming = upcomingReminders(get());
+  const total = upcoming.length;
+  const onChannel = c ? upcoming.filter(r => r.sourceId === c.sourceId && r.key === c.key).length : 0;
   const items: MenuItem[] = [];
   if (c && p) items.push({ label: "Record this show…", run: () => recordShow(c, p), disabled: !canRecord(c, p) });
   if (c && p && hasReminder(c, p)) items.push({ label: "Remove this reminder", run: () => toggleReminder(c, p) });
@@ -604,7 +611,7 @@ export function reminderMenu(c?: Channel, p?: Prog): MenuItem[] {
 }
 
 export const hasReminder = (c: Channel, p: Prog) =>
-  get().reminders.some(r => r.sourceId === c.sourceId && r.key === c.key && r.start === p[1]);
+  upcomingReminders(get()).some(r => r.sourceId === c.sourceId && r.key === c.key && r.start === p[1]);
 
 const ZAP_SETTLE_MS = 500;
 const ZAP_DIGITS_MS = 1200;
@@ -867,7 +874,7 @@ export async function init() {
       delete im[d.sourceId];
       return { importing: im };
     });
-    api.listSources().then(sources => set({ sources }), () => undefined);
+    loadSources().catch(() => undefined);
     if (d.ok) void afterVodSync(d.kind);
   });
   on.pipChanged(v => {
@@ -929,10 +936,6 @@ export async function init() {
     set({ now: nowS() });
     checkReminders();
   }, 15000);
-  window.setInterval(() => {
-    api.groups(nowS()).then(groups => set({ groups }), () => undefined);
-    api.reminders(nowS()).then(reminders => set({ reminders }), () => undefined);
-  }, 5000);
   await reloadCatalogue();
   loadSearchCountries().catch(() => undefined);
   const restored = await restoreLast();

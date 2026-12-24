@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, on, type RecordingItem } from "../api";
 import { chooseRecordingsFolder, playRecording, toast } from "../actions";
 import { useStore } from "../store";
@@ -43,11 +43,11 @@ function until(t: number, now: number) {
   return `in ${Math.round(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
 }
 
-function Card({ r, now }: { r: RecordingItem; now: number }) {
+function Card({ r, now, reload }: { r: RecordingItem; now: number; reload: () => void }) {
   const g = groupOf(r);
   const recorded = r.status === "recording" ? Math.max(0, now - r.start) : null;
   const length = r.status === "done" && r.ended ? Math.max(0, Math.min(r.ended, r.stop) - r.start) : null;
-  const act = (p: Promise<unknown>) => p.catch(e => toast(errText(e)));
+  const act = (p: Promise<unknown>) => p.then(reload, e => toast(errText(e)));
   const pct = r.status === "recording" && r.stop > r.start ? Math.min(100, ((now - r.start) / (r.stop - r.start)) * 100) : 0;
   return (
     <article className={cx("rcard", `s-${r.status}`)}>
@@ -110,20 +110,19 @@ export function RecordingsView() {
   const [dir, setDir] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const load = useCallback(() => {
+    api.listRecordings().then(setList, e => toast(errText(e)));
+  }, []);
   useEffect(() => {
-    const load = () => api.listRecordings().then(setList, () => undefined);
     load();
     api.getSetting("recordings_dir").then(setDir, () => undefined);
-    const t = window.setInterval(() => {
-      load();
-      setNow(Math.floor(Date.now() / 1000));
-    }, 1000);
-    const un = on.recordingChanged(() => load());
+    const t = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    const un = on.recordingChanged(load);
     return () => {
       clearInterval(t);
       un.then(f => f());
     };
-  }, []);
+  }, [load]);
   const activeRec = useStore(s => s.activeRec);
   const shown = list.filter(r => filter === "all" || groupOf(r) === filter);
   const groups: Filter[] = ["recording", "coming", "saved", "other"];
@@ -176,7 +175,7 @@ export function RecordingsView() {
             <div key={g} className="rec-group">
               <h4>{FILTERS.find(f => f[0] === g)?.[1]}</h4>
               {items.map(r => (
-                <Card key={r.id} r={r} now={now} />
+                <Card key={r.id} r={r} now={now} reload={load} />
               ))}
             </div>
           );

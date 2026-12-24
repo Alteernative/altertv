@@ -33,6 +33,7 @@
   --groups: 248px;
   --chan: 232px;
   --row: 58px;
+  --epg-head: 34px;
   --fs: 14px;
   --radius: 10px;
   --ease: cubic-bezier(.2, .8, .2, 1);
@@ -179,14 +180,14 @@ html.rail-collapsed .rail-edge { cursor: e-resize; }
 .chip:hover { color: var(--tx); border-color: var(--s4); }
 .chip.on { background: var(--ac-soft); border-color: var(--ac-line); color: var(--tx); }
 .chip[disabled] { opacity: .45; cursor: not-allowed; }
-.epg { position: relative; flex: 1; overflow: auto; scroll-padding-left: calc(var(--chan) + 8px); scroll-padding-top: 34px; outline: none; }
+.epg { position: relative; flex: 1; overflow: auto; scroll-padding-left: calc(var(--chan) + 8px); scroll-padding-top: var(--epg-head); outline: none; }
 /* One scrollbar style for every scrolling area. The transparent border insets the thumb on any background, and
    the transparent corner stops Windows painting a white square where two scrollbars meet. */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--s3) padding-box; border-radius: var(--r-lg); border: 2px solid transparent; }
 .epg-inner { position: relative; }
-.tl { position: sticky; top: 0; z-index: 6; display: flex; height: 34px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.tl { position: sticky; top: 0; z-index: 6; display: flex; height: var(--epg-head); background: var(--bg); border-bottom: 1px solid var(--line); }
 .tl .corner { position: sticky; left: 0; z-index: 2; width: var(--chan); flex: none; background: var(--bg); display: flex; align-items: center; padding-left: 16px; color: var(--tx3); font-size: 12px; font-weight: 500; }
 .tl .slot { position: absolute; top: 0; height: 100%; display: flex; align-items: center; padding-left: 8px; color: var(--tx2); font-size: 12px; font-weight: 500; border-left: 1px solid var(--line); }
 .nowline { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--live); z-index: 3; pointer-events: none; box-shadow: 0 0 10px rgba(239,68,68,.5); }
@@ -242,7 +243,6 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; }
 .pg.none { background: repeating-linear-gradient(-45deg, var(--s1), var(--s1) 8px, var(--bg) 8px, var(--bg) 16px); color: var(--tx3); }
 .pg.sel { background: var(--ac); color: var(--ac-tx); box-shadow: 0 6px 18px var(--ac-line); z-index: 2; }
 .pg.sel .t, .pg.sel .h, .pg.sel .t .i { color: var(--ac-tx); }
-.pg.sel.none { background: var(--s4); box-shadow: none; outline: 2px solid var(--ac); }
 .pg .rem { color: var(--warn); }
 .pg.sel .rem { color: #fff; }
 .vod-head { padding: 22px 28px 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -418,9 +418,9 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; }
 .pcard b { font-size: 15px; }
 .pcard small { display: block; color: var(--tx2); }
 .stats-row { display: flex; gap: 24px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); grid-column: 1 / -1; flex-wrap: wrap; }
-.stats-row div { font-size: 12px; color: var(--tx3); }
-.stats-row div b { display: block; font-size: 18px; color: var(--tx); font-weight: 600; }
-.stats-row .cons { cursor: pointer; }
+.stats-row div, .stats-row .cons { font-size: 12px; color: var(--tx3); }
+.stats-row div b, .stats-row .cons b { display: block; font-size: 18px; color: var(--tx); font-weight: 600; }
+.stats-row .cons { padding: 0; text-align: left; }
 .stats-row .cons.full b { color: var(--live); }
 .opt { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 12px 0; }
 .opt + .opt { border-top: 1px solid var(--line); }
@@ -442,6 +442,6 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; }
 @keyframes fade { from { opacity: 0; } }
 .info h1, .detail h1, .vod-head h2, .set h2, .player .bar h2, .poster .nm { font-family: var(--f-display); }
 .ch .num, .info .row1 .clock, .tl .slot, .tl .corner, .pg .h, .nowpill, .ci .num, .player .bar .tm, .player .bar .chn .num,
-.sr .r, .grp .n, .info .meta, .ep .d, .player .zap, .stats-row div b { font-family: var(--f-num); font-variant-numeric: tabular-nums; }
+.sr .r, .grp .n, .info .meta, .ep .d, .player .zap, .stats-row div b, .stats-row .cons b { font-family: var(--f-num); font-variant-numeric: tabular-nums; }
 .pg.tiny.remind { background: var(--warn); }
 .grp .i.sm[data-bell] { color: var(--warn); }

@@ -10,7 +10,6 @@ import { cx, fmt, fmtDay } from "../util";
 import { Icon, Logo } from "./Icon";
 
 export const PPM = 6.4;
-const HEAD = 34;
 const NOW_LEAD = 2.2 * 30 * PPM;
 const OVERSCAN_ROWS = 6;
 const TIME_MARGIN = 2 * 3600;
@@ -18,7 +17,7 @@ const TIME_MARGIN = 2 * 3600;
 
 const cssPx = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
 
-const readDims = () => ({ rowH: cssPx("--row"), chanW: cssPx("--chan") });
+const readDims = () => ({ rowH: cssPx("--row"), chanW: cssPx("--chan"), head: cssPx("--epg-head") });
 
 export function EpgGrid() {
   const channels = useStore(s => s.channels);
@@ -44,7 +43,7 @@ export function EpgGrid() {
   useLayoutEffect(() => {
     setDims(d => {
       const n = readDims();
-      return n.rowH === d.rowH && n.chanW === d.chanW ? d : n;
+      return n.rowH === d.rowH && n.chanW === d.chanW && n.head === d.head ? d : n;
     });
   }, [density]);
 
@@ -65,7 +64,7 @@ export function EpgGrid() {
     setVp({ left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight });
   }, [groupKey]);
 
-  const r0 = Math.max(0, Math.floor((vp.top - HEAD) / dims.rowH) - OVERSCAN_ROWS);
+  const r0 = Math.max(0, Math.floor((vp.top - dims.head) / dims.rowH) - OVERSCAN_ROWS);
   const r1 = Math.min(channels.length, Math.ceil((vp.top + vp.h) / dims.rowH) + OVERSCAN_ROWS);
   const t0 = W0 + (vp.left / PPM) * 60 - TIME_MARGIN;
   const t1 = W0 + ((vp.left + vp.w) / PPM) * 60 + TIME_MARGIN;
@@ -85,8 +84,8 @@ export function EpgGrid() {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !sel.p || !takeScrollRequest()) return;
-    const top = HEAD + row * dims.rowH;
-    if (top < el.scrollTop + HEAD) el.scrollTop = top - HEAD;
+    const top = dims.head + row * dims.rowH;
+    if (top < el.scrollTop + dims.head) el.scrollTop = top - dims.head;
     else if (top + dims.rowH > el.scrollTop + el.clientHeight) el.scrollTop = top + dims.rowH - el.clientHeight;
     const x0 = X(sel.p[1]), x1 = X(sel.p[2]);
     const viewL = el.scrollLeft, viewW = el.clientWidth - dims.chanW;
@@ -109,7 +108,7 @@ export function EpgGrid() {
       from,
       count: channels.length,
       rowH: dims.rowH,
-      top: HEAD,
+      top: dims.head,
       onTarget: to => setDrag(d => (to === null ? null : d && d.to === to ? d : { from, to })),
       onDrop: moveChannel,
     });
@@ -138,7 +137,7 @@ export function EpgGrid() {
 
   return (
     <div className={cx("epg", reorder && group.kind === "group" && "reorder")} ref={ref} tabIndex={-1} onScroll={onScroll}>
-      <div className="epg-inner" style={{ width: `calc(var(--chan) + ${width}px)`, height: HEAD + channels.length * dims.rowH }}>
+      <div className="epg-inner" style={{ width: `calc(var(--chan) + ${width}px)`, height: dims.head + channels.length * dims.rowH }}>
         <div className="tl">
           <div className={cx("corner", reorder && "hint")}>
             {reorder ? (
@@ -164,7 +163,7 @@ export function EpgGrid() {
             key={c.id}
             c={c}
             r={r0 + i}
-            top={HEAD + (r0 + i) * dims.rowH}
+            top={dims.head + (r0 + i) * dims.rowH}
             width={width}
             sel={r0 + i === row}
             selId={r0 + i === row ? sel.p?.[0] ?? null : null}
@@ -177,7 +176,7 @@ export function EpgGrid() {
             onGrab={grab}
           />
         ))}
-        {drag && <div className="dropline" style={{ top: HEAD + drag.to * dims.rowH - 2, left: vp.left }} />}
+        {drag && <div className="dropline" style={{ top: dims.head + drag.to * dims.rowH - 2, left: vp.left }} />}
         <div className="nowline" style={{ left: `calc(var(--chan) + ${nowX}px)` }} />
       </div>
     </div>

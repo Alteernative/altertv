@@ -31,7 +31,7 @@ body.player-open #app { visibility: hidden; }
 .player .menu button.on .ck { visibility: visible; }
 .player .menu button .ck { visibility: hidden; }
 [data-theme="listings"] { --f-display: "Newsreader Variable", "Newsreader", Georgia, serif; }
-.pg.sel.none { background: var(--s3); }
+.pg.sel.none { background: var(--s3); box-shadow: none; outline: 2px solid var(--ac); }
 .pg.sel.none .t { color: var(--tx); }
 .ctx { position: fixed; z-index: 96; min-width: 240px; padding: 4px; background: var(--s1); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: 0 16px 40px rgba(0,0,0,.45); }
 .ctx button { display: block; width: 100%; padding: 9px 12px; border-radius: var(--r); text-align: left; font-size: 13px; color: var(--tx); white-space: nowrap; }
@@ -117,7 +117,8 @@ body.player-open #app { visibility: hidden; }
 .set-toc button { height: 28px; padding: 0 11px; border: 1px solid var(--line); border-radius: var(--r-chip); color: var(--tx2); font-size: 12.5px; }
 .set-toc button:hover { color: var(--tx); border-color: var(--tx3); }
 .set-toc button.on { color: var(--ac); border-color: var(--ac); }
-.set h3 { scroll-margin-top: 64px; }
+.set { --set-jump: 64px; }
+.set h3 { scroll-margin-top: var(--set-jump); }
 .keys-ov { align-items: center; padding-top: 0; }
 .keys-box { width: min(600px, 92vw); max-height: 84vh; }
 .keys-box header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 10px 10px 20px; border-bottom: 1px solid var(--line); }
@@ -192,7 +193,6 @@ body.player-open #app { visibility: hidden; }
 .rec-actions { display: flex; gap: 8px; flex: none; }
 .badge.rec { background: var(--live); color: #fff; }
 .recbtn .rec-dot-sm { width: 12px; height: 12px; border-radius: 50%; background: var(--live); }
-.recbtn.on .rec-dot-sm { animation: recpulse 1.2s ease-in-out infinite; }
 @keyframes recpulse { 50% { opacity: .35; } }
 .rec-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .rec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 26px 28px 12px; }
@@ -233,21 +233,14 @@ body.player-open #app { visibility: hidden; }
 .rec-empty kbd { margin: 0 2px; }
 .badge.rec.paused { background: var(--warn); color: #111; }
 .rpill.p-recording.paused-pill { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
-.recbtn-ctl { width: 36px; height: 36px; }
-.player .recctl { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; }
-.player .recctl .recbtn-ctl { width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--r); background: rgba(255,255,255,.08); color: var(--tx); }
-.player .recctl .recbtn-ctl:hover { background: rgba(255,255,255,.18); }
-.player .recctl .recbtn-ctl { width: auto; padding: 0 9px 0 7px; gap: 5px; height: 26px; font: 600 11px/1 var(--f-ui); letter-spacing: .03em; color: var(--tx); }
-.player .recctl .recbtn-ctl { display: inline-flex; flex-direction: row; align-items: center; }
 .preview .ppause { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); padding: 7px; border-radius: var(--r); background: rgba(0,0,0,.5); opacity: 0; transition: opacity var(--t); }
 .preview:hover .ppause { opacity: 1; }
 .recctl { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; }
-.recctl .recbtn-ctl { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; height: 26px; padding: 0 9px 0 7px; border-radius: var(--r); background: rgba(255,255,255,.08); color: var(--tx); font: 600 11px/1 var(--f-ui); letter-spacing: .03em; }
+.recctl .recbtn-ctl { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px 0 7px; border-radius: var(--r); background: rgba(255,255,255,.08); color: var(--tx); font: 600 11px/1 var(--f-ui); letter-spacing: .03em; }
 .recctl .recbtn-ctl:hover { background: rgba(255,255,255,.18); }
 .info .next .recctl { flex-basis: 100%; order: -1; margin: 0 0 4px; gap: 8px; white-space: nowrap; }
 .info .next .recctl .recbtn-ctl { white-space: nowrap; height: 28px; padding: 0 10px 0 8px; }
 .info .next .recctl .badge { height: 22px; }
-.info .next .recctl .recbtn-ctl { width: auto; }
 .gt-head .seg button { height: 24px; padding: 0 10px; font-size: 12.5px; }
 
 /* Settings › Search: countries in Search (chips + "Add a country…") */

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, type Connections, type NewSource, type SourceInfo } from "../api";
-import { checkForUpdate, chooseRecordingsFolder, installUpdate, openSettingsAt, reloadCatalogue, resetGroups, setLook, setPreferredCountry, setSearchCountries, settingsJump, toast } from "../actions";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type Connections, type ImportProgress, type NewSource, type SourceInfo } from "../api";
+import { checkForUpdate, chooseRecordingsFolder, installUpdate, loadSources, openSettingsAt, reloadCatalogue, resetGroups, setLook, setPreferredCountry, setSearchCountries, settingsJump, toast } from "../actions";
 import { CountryPicker } from "./CountryPicker";
 import { GroupTree } from "./GroupTree";
 import { set, updatePercent, useStore } from "../store";
@@ -20,7 +20,7 @@ function expiry(info: Record<string, unknown> | null) {
 
 function SourceCard({ s }: { s: SourceInfo }) {
   const progress = useStore(st => st.importing[s.id]);
-  const busy = s.importing || !!progress;
+  const busy = !!progress;
   const [editing, setEditing] = useState(false);
   const [cons, setCons] = useState<Connections | null | "error">(null);
   const xtream = s.kind === "xtream";
@@ -32,8 +32,19 @@ function SourceCard({ s }: { s: SourceInfo }) {
   );
   useEffect(() => checkCons(false), [checkCons]);
   if (editing) return <AddSource kind={s.kind} editId={s.id} onDone={() => setEditing(false)} />;
-  const refresh = (epg: boolean) =>
-    api.refreshSource(s.id, epg).then(() => set(st => ({ sources: st.sources.map(x => (x.id === s.id ? { ...x, importing: true } : x)) })), e => toast(errText(e)));
+  const refresh = (epg: boolean) => {
+    const starting: ImportProgress = { sourceId: s.id, stage: "groups", done: 0, message: "Starting…" };
+    set(st => ({ importing: { ...st.importing, [s.id]: starting } }));
+    api.refreshSource(s.id, epg).catch(e => {
+      set(st => {
+        if (st.importing[s.id] !== starting) return {};
+        const im = { ...st.importing };
+        delete im[s.id];
+        return { importing: im };
+      });
+      toast(errText(e));
+    });
+  };
   const remove = async () => {
     if (!confirm(`Remove "${s.name}" and its channels, favourites and guide? Its scheduled recordings are cancelled; finished recordings are kept.`)) return;
     try {
@@ -73,7 +84,7 @@ function SourceCard({ s }: { s: SourceInfo }) {
         <div><b>{s.lastEpg ? `${fmtDay(s.lastEpg)} ${fmt(s.lastEpg)}` : "never"}</b>Guide updated</div>
         {s.kind === "xtream" && <div><b>{s.lastVod ? `${fmtDay(s.lastVod)} ${fmt(s.lastVod)}` : "never"}</b>Movies &amp; series updated</div>}
         {xtream && cons && cons !== "error" && (
-          <div
+          <button
             className={cx("cons", cons.max > 0 && cons.active >= cons.max && !cons.thisDevice && !cons.recentOwn && "full")}
             title="According to your provider; it can take a minute to update. Click to check again."
             onClick={() => checkCons(true)}
@@ -86,7 +97,7 @@ function SourceCard({ s }: { s: SourceInfo }) {
                   ? "Connections in use (maybe your last stream)"
                   : "Connections in use (another device)"
                 : "Connections in use"}
-          </div>
+          </button>
         )}
       </div>
       {busy && (
@@ -132,7 +143,7 @@ function AddSource({ kind, editId, onDone }: { kind: "xtream" | "m3u"; editId?: 
         await api.addSource({ ...f, name: f.name || (kind === "xtream" ? "Xtream" : "Playlist") });
         toast("Playlist added · importing");
       }
-      set({ sources: await api.listSources() });
+      await loadSources();
       onDone();
     } catch (e) {
       setErr(errText(e));
@@ -383,6 +394,8 @@ const SECTIONS: [string, string][] = [
   ["set-keys", "Keyboard shortcuts"],
 ];
 
+const BY_HAND = ["wheel", "pointerdown", "keydown"];
+
 export function Settings() {
   const sources = useStore(s => s.sources);
   const theme = useStore(s => s.theme);
@@ -394,10 +407,13 @@ export function Settings() {
   const [audioOrder, setAudioOrder] = useSetting("audio_order", "french");
   const [closeMode, setCloseMode] = useSetting("close_to_tray", "1");
   const [at, setAt] = useState<string>(SECTIONS[0][0]);
-  const setRef = useCallback((el: HTMLDivElement | null) => {
+  const setRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = setRef.current;
     if (!el) return;
+    const jump = parseFloat(getComputedStyle(el).getPropertyValue("--set-jump"));
     const onScroll = () => {
-      const top = el.getBoundingClientRect().top + 90;
+      const top = el.getBoundingClientRect().top + jump + 1;
       let cur = SECTIONS[0][0];
       for (const [id] of SECTIONS) {
         const h = document.getElementById(id);
@@ -408,14 +424,17 @@ export function Settings() {
       if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) cur = settingsJump() ?? SECTIONS[SECTIONS.length - 1][0];
       setAt(cur);
     };
+    const forget = () => settingsJump(true);
     el.addEventListener("scroll", onScroll, { passive: true });
     // Scrolling by hand forgets the section that was opened.
-    for (const ev of ["wheel", "pointerdown", "keydown"]) el.addEventListener(ev, () => settingsJump(true), { passive: true });
+    for (const ev of BY_HAND) el.addEventListener(ev, forget, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      for (const ev of BY_HAND) el.removeEventListener(ev, forget);
+    };
   }, []);
   useEffect(() => {
-    const t = window.setInterval(() => api.listSources().then(s => set({ sources: s })), 2000);
-    api.listSources().then(s => set({ sources: s }));
-    return () => clearInterval(t);
+    loadSources().catch(e => toast(errText(e)));
   }, []);
   return (
     <section className="view on">
@@ -481,7 +500,7 @@ export function Settings() {
           </div>
           <div className="opt">
             <div>Single connection<small>The current stream is always closed before another opens</small></div>
-            <Seg value="on" options={[["on", "Always on"]]} onPick={() => undefined} />
+            <small>Always on</small>
           </div>
         </div>
         <h3 id="set-search">Search</h3>
