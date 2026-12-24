@@ -93,7 +93,7 @@ function NetChart() {
 }
 
 function Stats({ st }: { st: PlayerStats | null }) {
-  const startRef = useRef(Date.now());
+  const start = useStore(s => s.playStart);
   const detail = useStore(s => s.playDetail);
   const p = st?.props ?? {};
   const tracks = st?.props["track-list"] ?? [];
@@ -159,7 +159,7 @@ function Stats({ st }: { st: PlayerStats | null }) {
         </>)}
         {sec("Source", <>
           {row("Container", String(p["file-format"] ?? ""))}
-          {row("Uptime", hms((Date.now() - startRef.current) / 1000))}
+          {row("Uptime", start == null ? "" : hms((Date.now() - start) / 1000))}
           {row("Last error", detail ?? "", "live")}
         </>)}
       </div>
@@ -419,7 +419,7 @@ export function Player() {
       {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
       {P.ended && P.vod && <Ended P={P} />}
       <div className="ui-layer">
-        <div className="topbar">
+        <div className="player-top">
           {bs.map(b => (
             <span key={b} className={cx("badge q", /HDR|HLG/.test(b) && "hdr")}>
               {b}

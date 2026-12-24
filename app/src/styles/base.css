@@ -307,7 +307,7 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; }
 .player .ph .lbl { position: absolute; top: 58%; color: #5d6b7e; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
 .player .ui-layer { opacity: 0; transition: opacity 200ms; }
 .player.ui .ui-layer { opacity: 1; }
-.player .topbar { position: absolute; inset: 0 0 auto 0; padding: 20px 28px 50px; display: flex; gap: 8px; justify-content: flex-end; background: linear-gradient(rgba(0,0,0,.7), transparent); }
+.player .player-top { position: absolute; inset: 0 0 auto 0; z-index: 5; height: var(--top-h); padding: 20px 28px 50px; display: flex; align-items: center; gap: 8px; justify-content: flex-end; background: linear-gradient(rgba(0,0,0,.7), transparent); }
 .player .bar {
   position: absolute; left: 28px; right: 28px; bottom: 24px; padding: 18px 22px; border-radius: var(--r-lg);
   background: var(--ov); backdrop-filter: var(--glass); border: 1px solid rgba(255,255,255,.07);
@@ -382,10 +382,9 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; }
 .conf.estimated { background: rgba(245,158,11,.16); color: #FCD34D; }
 .badge.q.est { border-style: dashed; color: var(--tx3); }
 .badge.q.hdr { background: var(--hdr-bg); color: var(--hdr-tx); border-color: transparent; }
-.player .topbar .info-btn { width: 22px; justify-content: center; padding: 0; font: 700 12px/1 Georgia, serif; text-transform: none; cursor: pointer; }
-.player .topbar .info-btn:hover { color: var(--tx); border-color: var(--tx3); }
-.player .topbar { align-items: center; }
-.player .topbar .badge, .detail .meta .badge.q { text-transform: none; letter-spacing: .02em; }
+.player .player-top .info-btn { width: 22px; justify-content: center; padding: 0; font: 700 12px/1 Georgia, serif; text-transform: none; cursor: pointer; }
+.player .player-top .info-btn:hover { color: var(--tx); border-color: var(--tx3); }
+.player .player-top .badge, .detail .meta .badge.q { text-transform: none; letter-spacing: .02em; }
 .search { position: fixed; inset: 0; z-index: 70; background: rgba(5,8,12,.6); backdrop-filter: var(--glass); display: grid; justify-items: center; align-items: start; padding-top: 9vh; animation: fade 120ms; }
 .sbox { width: min(760px, 92vw); max-height: 76vh; display: flex; flex-direction: column; border-radius: var(--r-lg); background: var(--s1); border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0,0,0,.6); overflow: hidden; }
 .sin { display: flex; align-items: center; gap: 12px; padding: 0 18px; border-bottom: 1px solid var(--line); }

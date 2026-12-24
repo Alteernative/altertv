@@ -108,6 +108,7 @@ export interface State {
   playState: "idle" | "opening" | "playing" | "reconnecting" | "error";
   playError: string | null;
   playDetail: string | null;
+  playStart: number | null;
   player: PlayerUI | null;
   pip: boolean;
   search: boolean;
@@ -160,6 +161,7 @@ let state: State = {
   playState: "idle",
   playError: null,
   playDetail: null,
+  playStart: null,
   player: null,
   pip: false,
   search: false,

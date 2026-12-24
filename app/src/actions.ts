@@ -1,7 +1,7 @@
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog, type RecordingItem, type RecordingStarted } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
-import { get, sameGroup, set, subscribe, type MenuItem, type PlayerUI, type View } from "./store";
+import { get, sameGroup, set, subscribe, type MenuItem, type PlayerUI, type State, type View } from "./store";
 import { DEFAULT_COUNTRIES } from "./countries";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
 import { errText, fmt, latest, nowS, setClockOffset } from "./util";
@@ -50,6 +50,14 @@ const remindersReq = latest();
 const navigation = latest();
 const reloads = latest();
 export const playback = latest();
+
+export const OPENING: Pick<State, "playState" | "playError" | "playDetail" | "stats" | "playStart"> = {
+  playState: "opening",
+  playError: null,
+  playDetail: null,
+  stats: null,
+  playStart: null,
+};
 
 export async function loadGroups() {
   const current = groupsReq.begin();
@@ -274,9 +282,7 @@ export async function playRecording(r: RecordingItem) {
     playing: null,
     playingCatchup: false,
     catchupProg: null,
-    playState: "opening",
-    playError: null,
-    stats: null,
+    ...OPENING,
   });
   document.body.classList.add("player-open");
   await api.setFullscreen(true).catch(() => undefined);
@@ -364,7 +370,7 @@ export async function tune(c: Channel) {
   const s = get();
   if (s.playing?.id === c.id && !s.playingCatchup && s.playState !== "error") return;
   const current = playback.begin();
-  set({ playingCatchup: false, catchupProg: null, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, playState: "opening", playError: null, playDetail: null, stats: null });
+  set({ playingCatchup: false, catchupProg: null, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, ...OPENING });
   try {
     await api.playChannel(c.id);
   } catch (e) {
@@ -382,7 +388,7 @@ export async function tune(c: Channel) {
 export async function stopPlayback() {
   playback.begin();
   await api.stop().catch(() => undefined);
-  set({ playing: null, playingCatchup: false, catchupProg: null, playState: "idle", stats: null });
+  set({ playing: null, playingCatchup: false, catchupProg: null, playState: "idle", stats: null, playStart: null });
 }
 
 const freshPlayer = (mode: PlayerUI["mode"], channel: Channel, prog: Prog | null): PlayerUI => ({
@@ -404,7 +410,7 @@ export function isPlayingCatchup(c: Channel, p: Prog) {
 async function startCatchup(c: Channel, p: Prog) {
   const current = playback.begin();
   const s = get();
-  set({ playingCatchup: true, catchupProg: p, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, playState: "opening", playError: null, playDetail: null, stats: null });
+  set({ playingCatchup: true, catchupProg: p, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, ...OPENING });
   try {
     await api.playCatchup(c.id, p[1], p[2]);
   } catch (e) {
@@ -768,9 +774,7 @@ async function showAsRecording(r: RecordingStarted) {
     playing: c,
     playingCatchup: r.catchup,
     catchupProg: prog,
-    playState: "opening",
-    playError: null,
-    stats: null,
+    ...OPENING,
     prevPlaying: get().playing ?? get().prevPlaying,
     player: P ? freshPlayer(r.catchup ? "catchup" : "live", c, prog) : null,
   });
@@ -878,7 +882,7 @@ export async function init() {
     if (get().activeRec != null) return;
     playback.begin();
     document.body.classList.remove("player-open");
-    set({ player: null, playing: null, playingCatchup: false, catchupProg: null, playState: "idle", playError: null, stats: null, volFlash: 0 });
+    set({ player: null, playing: null, playingCatchup: false, catchupProg: null, playState: "idle", playError: null, stats: null, playStart: null, volFlash: 0 });
   });
   on.recordingWarning(w => set({ recWarn: { ...w, at: Date.now() } }));
   on.recordingChanged(() => {
@@ -890,7 +894,7 @@ export async function init() {
     void showAsRecording(r);
   });
   on.playerEvent(name => {
-    if (name === "playback-restart" || name === "file-loaded") set({ playState: "playing" });
+    if (name === "playback-restart" || name === "file-loaded") set(s => ({ playState: "playing", playStart: s.playStart ?? Date.now() }));
   });
   on.playerEnded(e => {
     const s = get();

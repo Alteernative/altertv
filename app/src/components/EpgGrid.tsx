@@ -16,10 +16,9 @@ const OVERSCAN_ROWS = 6;
 const TIME_MARGIN = 2 * 3600;
 
 
-const cssPx = (name: string, fallback: number) => {
-  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
-  return Number.isFinite(v) ? v : fallback;
-};
+const cssPx = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+
+const readDims = () => ({ rowH: cssPx("--row"), chanW: cssPx("--chan") });
 
 export function EpgGrid() {
   const channels = useStore(s => s.channels);
@@ -37,13 +36,16 @@ export function EpgGrid() {
 
   const ref = useRef<HTMLDivElement>(null);
   const [vp, setVp] = useState({ left: 0, top: 0, w: 1200, h: 600 });
-  const [dims, setDims] = useState({ rowH: 58, chanW: 232 });
+  const [dims, setDims] = useState(readDims);
   const { W0, W1 } = windowRange();
   const X = useCallback((t: number) => ((Math.max(W0, Math.min(W1, t)) - W0) / 60) * PPM, [W0, W1]);
   const width = ((W1 - W0) / 60) * PPM;
 
   useLayoutEffect(() => {
-    setDims({ rowH: cssPx("--row", 58), chanW: cssPx("--chan", 232) });
+    setDims(d => {
+      const n = readDims();
+      return n.rowH === d.rowH && n.chanW === d.chanW ? d : n;
+    });
   }, [density]);
 
   useEffect(() => {

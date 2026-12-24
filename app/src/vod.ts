@@ -1,5 +1,5 @@
 import { api, type Episode, type MovieDetail, type PlayerStats, type SeriesDetail, type VodItem, type VodKind } from "./api";
-import { playback, toast } from "./actions";
+import { OPENING, playback, toast } from "./actions";
 import { get, set, type Detail, type VodPlay, type VodState } from "./store";
 import * as tracks from "./tracks";
 import { errText, latest } from "./util";
@@ -273,9 +273,7 @@ async function openVodPlayer(v: VodPlay, start?: number) {
     prevPlaying: s.playing ?? s.prevPlaying,
     playing: null,
     playingCatchup: false,
-    playState: "opening",
-    playError: null,
-    stats: null,
+    ...OPENING,
   });
   document.body.classList.add("player-open");
   await api.setFullscreen(true).catch(() => undefined);
