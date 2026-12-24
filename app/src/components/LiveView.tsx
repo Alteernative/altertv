@@ -64,7 +64,7 @@ function Preview() {
         id="video-hole"
         className={cx("preview", !playing && "empty")}
         title="Double-click for full screen"
-        onDoubleClick={() => openPreviewFull()}
+        onDoubleClick={() => safely(openPreviewFull)}
       >
         {!playing ? (
           <div>
@@ -80,20 +80,20 @@ function Preview() {
             {playState === "opening" && <div className="state">Opening stream…</div>}
             {playState === "reconnecting" && <div className="state">{playError}</div>}
             {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
-            <button className="max" tabIndex={-1} onClick={() => openPreviewFull()} aria-label="Full screen (Enter)" title="Full screen (Enter)">
+            <button className="max" tabIndex={-1} onClick={() => safely(openPreviewFull)} aria-label="Full screen (Enter)" title="Full screen (Enter)">
               <Icon id="max" sm />
             </button>
-            <button className="ppause" tabIndex={-1} onClick={() => api.command("cycle", "pause").catch(() => undefined)} aria-label={paused ? "Play" : "Pause"} title={paused ? "Play" : "Pause"}>
+            <button className="ppause" tabIndex={-1} onClick={() => safely(api.command, "cycle", "pause")} aria-label={paused ? "Play" : "Pause"} title={paused ? "Play" : "Pause"}>
               <Icon id={paused ? "play" : "pause"} sm />
             </button>
             <div className="pvol">
               <Volume compact />
             </div>
-            <button className="stop" tabIndex={-1} onClick={() => stopPlayback()} aria-label="Stop (Esc)" title="Stop (Esc)">
+            <button className="stop" tabIndex={-1} onClick={() => safely(stopPlayback)} aria-label="Stop (Esc)" title="Stop (Esc)">
               <Icon id="x" sm />
             </button>
             {catchup && (
-              <button className="golive-pv" tabIndex={-1} onClick={() => tune(playing)} aria-label="Back to live (L)" title="Back to live (L)">
+              <button className="golive-pv" tabIndex={-1} onClick={() => safely(tune, playing)} aria-label="Back to live (L)" title="Back to live (L)">
                 Live
               </button>
             )}
@@ -197,11 +197,11 @@ function Info() {
         {activeRec != null && (
           <span className="recctl">
             <span className={cx("badge rec", recPaused && "paused")}>{recPaused ? "Paused" : "REC"}</span>
-            <button className="recbtn-ctl" onClick={() => togglePauseRecording()} title={recPaused ? "Resume recording. The feed keeps playing" : "Pause the recording only. The feed keeps playing"}>
+            <button className="recbtn-ctl" onClick={() => safely(togglePauseRecording)} title={recPaused ? "Resume recording. The feed keeps playing" : "Pause the recording only. The feed keeps playing"}>
               <Icon id={recPaused ? "play" : "pause"} sm />
               <span>{recPaused ? "Resume rec" : "Pause rec"}</span>
             </button>
-            <button className="recbtn-ctl" onClick={() => toggleRecord()} title="Stop the recording only. The feed keeps playing">
+            <button className="recbtn-ctl" onClick={() => safely(toggleRecord)} title="Stop the recording only. The feed keeps playing">
               <Icon id="stop" sm />
               <span>Stop rec</span>
             </button>

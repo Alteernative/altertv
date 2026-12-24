@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { api, type PlayerStats, type Track } from "../api";
-import { closePlayer, openLive, showOf, patchPlayer, setVolume, toast, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
+import { closePlayer, openLive, safely, showOf, patchPlayer, setVolume, toast, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
 import { remember as rememberTrack } from "../tracks";
 import { playNext } from "../vod";
 import { nextAfter, progAt } from "../epg";
@@ -263,7 +263,7 @@ function seekTo(e: React.MouseEvent<HTMLDivElement>, total: number) {
   if (!total) return;
   const b = e.currentTarget.getBoundingClientRect();
   const f = Math.max(0, Math.min(1, (e.clientX - b.left) / b.width));
-  api.command("seek", String(Math.floor(f * total)), "absolute").catch(() => undefined);
+  safely(api.command, "seek", String(Math.floor(f * total)), "absolute");
 }
 
 function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
@@ -296,18 +296,18 @@ function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
         )}
       </div>
       <div className="ctrls">
-        <button className="icon-btn" onClick={() => api.command("seek", "-10").catch(() => undefined)} aria-label="Back 10 seconds">
+        <button className="icon-btn" onClick={() => safely(api.command, "seek", "-10")} aria-label="Back 10 seconds">
           <span className="skip">-10</span>
         </button>
-        <button className="icon-btn" onClick={() => api.command("cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
+        <button className="icon-btn" onClick={() => safely(api.command, "cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
           <Icon id={paused ? "play" : "pause"} />
         </button>
-        <button className="icon-btn" onClick={() => api.command("seek", "30").catch(() => undefined)} aria-label="Forward 30 seconds">
+        <button className="icon-btn" onClick={() => safely(api.command, "seek", "30")} aria-label="Forward 30 seconds">
           <span className="skip">+30</span>
         </button>
         <Volume />
         {v.next && (
-          <button className="icon-btn" onClick={() => playNext()} aria-label="Next episode" title="Next episode (N)">
+          <button className="icon-btn" onClick={() => safely(playNext)} aria-label="Next episode" title="Next episode (N)">
             <Icon id="next" />
           </button>
         )}
@@ -319,7 +319,7 @@ function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
         <button className="icon-btn" onClick={() => patchPlayer({ menu: !P.menu })} aria-label="Audio and subtitles">
           <Icon id="cc" />
         </button>
-        <button className="icon-btn" onClick={() => closePlayer()} aria-label="Close player">
+        <button className="icon-btn" onClick={() => safely(closePlayer)} aria-label="Close player">
           <Icon id="x" />
         </button>
       </div>
@@ -336,10 +336,10 @@ function Ended({ P }: { P: PlayerUI }) {
           <small>Up next</small>
           <b>{`S${v.next.season} E${v.next.num} · ${v.next.title}`}</b>
           <div className="btns">
-            <button className="btn pri" autoFocus onClick={() => playNext()}>
+            <button className="btn pri" autoFocus onClick={() => safely(playNext)}>
               <Icon id="play" sm /> Play next <kbd>Enter</kbd>
             </button>
-            <button className="btn" onClick={() => closePlayer()}>
+            <button className="btn" onClick={() => safely(closePlayer)}>
               Close <kbd>Esc</kbd>
             </button>
           </div>
@@ -349,7 +349,7 @@ function Ended({ P }: { P: PlayerUI }) {
           <small>Finished</small>
           <b>{v.title}</b>
           <div className="btns">
-            <button className="btn" autoFocus onClick={() => closePlayer()}>
+            <button className="btn" autoFocus onClick={() => safely(closePlayer)}>
               Close <kbd>Esc</kbd>
             </button>
           </div>
@@ -408,7 +408,7 @@ export function Player() {
       onClick={() => {
         if (P.list || P.menu) patchPlayer({ list: false, menu: false });
       }}
-      onDoubleClick={() => closePlayer()}
+      onDoubleClick={() => safely(closePlayer)}
       onWheel={e => {
         if ((e.target as HTMLElement).closest(".clist, .menu, .stats")) return;
         volumeStep(e.deltaY < 0 ? 1 : -1);
@@ -449,11 +449,11 @@ export function Player() {
                 {activeRec != null && <span className={cx("badge rec", recPaused && "paused")}>{recPaused ? "Paused" : "REC"}</span>}
                 {activeRec != null && (
                   <span className="recctl">
-                    <button className="recbtn-ctl" onClick={() => togglePauseRecording()} aria-label={recPaused ? "Resume recording (P)" : "Pause recording (P)"} title={recPaused ? "Resume recording (P). The feed keeps playing either way" : "Pause the recording only. The feed keeps playing (P)"}>
+                    <button className="recbtn-ctl" onClick={() => safely(togglePauseRecording)} aria-label={recPaused ? "Resume recording (P)" : "Pause recording (P)"} title={recPaused ? "Resume recording (P). The feed keeps playing either way" : "Pause the recording only. The feed keeps playing (P)"}>
                       <Icon id={recPaused ? "play" : "pause"} sm />
                       <span>{recPaused ? "Resume rec" : "Pause rec"}</span>
                     </button>
-                    <button className="recbtn-ctl" onClick={() => toggleRecord()} aria-label="Stop recording (R)" title="Stop the recording only. The feed keeps playing (R)">
+                    <button className="recbtn-ctl" onClick={() => safely(toggleRecord)} aria-label="Stop recording (R)" title="Stop the recording only. The feed keeps playing (R)">
                       <Icon id="stop" sm />
                       <span>Stop rec</span>
                     </button>
@@ -477,17 +477,17 @@ export function Player() {
             </div>
             <div className="ctrls">
               {P.mode === "catchup" && c && (
-                <button className="icon-btn golive" onClick={() => openLive(c)} aria-label="Go to live (L)" title="Go to live (L)">
+                <button className="icon-btn golive" onClick={() => safely(openLive, c)} aria-label="Go to live (L)" title="Go to live (L)">
                   <span className="live-dot" />
                   <span className="lbl">Live</span>
                 </button>
               )}
               {P.mode !== "live" && (
-                <button className="icon-btn" onClick={() => api.command("cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
+                <button className="icon-btn" onClick={() => safely(api.command, "cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
                   <Icon id={paused ? "play" : "pause"} />
                 </button>
               )}
-              {activeRec == null && <button className="icon-btn recbtn" onClick={() => toggleRecord()} aria-label="Record (R)" title="Record (R)">
+              {activeRec == null && <button className="icon-btn recbtn" onClick={() => safely(toggleRecord)} aria-label="Record (R)" title="Record (R)">
                 <span className="rec-dot-sm" />
               </button>}
               <Volume />
@@ -504,7 +504,7 @@ export function Player() {
               <button className="icon-btn" onClick={() => patchPlayer({ menu: !P.menu })} aria-label="Audio and subtitles">
                 <Icon id="cc" />
               </button>
-              <button className="icon-btn" onClick={() => closePlayer()} aria-label="Stop and close (Esc)">
+              <button className="icon-btn" onClick={() => safely(closePlayer)} aria-label="Stop and close (Esc)">
                 <Icon id="x" />
               </button>
             </div>
@@ -522,7 +522,7 @@ export function Player() {
               list.map((x, i) => {
                 const xp = progAt(x, now);
                 return (
-                  <button key={x.id} className={cx("ci", x.id === c.id && "on", i === P.lf && "kf")} onClick={() => { patchPlayer({ list: false }); zapTo(x); }}>
+                  <button key={x.id} className={cx("ci", x.id === c.id && "on", i === P.lf && "kf")} onClick={() => { patchPlayer({ list: false }); safely(zapTo, x); }}>
                     <span className="num">{x.num}</span>
                     <Logo c={x} />
                     <span style={{ minWidth: 0 }}>

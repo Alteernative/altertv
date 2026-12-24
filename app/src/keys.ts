@@ -1,6 +1,6 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
-  closePlayer, cycleTheme, isPlayingCatchup, previewCatchup, showOf, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, safely, loadChannels, openCatchup, openLive, patchPlayer, rowProgs,
+  closePlayer, cycleTheme, isPlayingCatchup, previewCatchup, showOf, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, NO_PROG, safely, loadChannels, openCatchup, openLive, patchPlayer, rowProgs,
   selected, setView, toggleFavourite, toggleReminder, tune, userMoved, windowRange, zapDigit, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection, scrollToNow } from "./scroll";
@@ -121,16 +121,16 @@ function playerKey(e: KeyboardEvent) {
       break;
     case "ArrowLeft":
       if (P.mode === "live" && list.length) patchPlayer({ list: true, lf: Math.max(0, cur) });
-      else api.command("seek", P.vod ? "-10" : "-30").catch(() => undefined);
+      else safely(api.command, "seek", P.vod ? "-10" : "-30");
       break;
     case "n": case "N":
       if (P.vod?.next) safely(playNext);
       break;
     case "ArrowRight":
-      if (P.mode !== "live") api.command("seek", "30").catch(() => undefined);
+      if (P.mode !== "live") safely(api.command, "seek", "30");
       break;
     case " ":
-      if (P.mode !== "live") api.command("cycle", "pause").catch(() => undefined);
+      if (P.mode !== "live") safely(api.command, "cycle", "pause");
       break;
     case "Backspace":
       if (P.vod) safely(closePlayer);
@@ -235,7 +235,6 @@ function gridKey(e: KeyboardEvent) {
       break;
     case "r": case "R":
       if (c && p && p[0] !== NO_PROG && p[1] > s.now) safely(toggleReminder, c, p);
-      else if (c && p && hasReminder(c, p)) safely(toggleReminder, c, p);
       break;
     case "Backspace":
       if (s.prevPlaying) safely(tune, s.prevPlaying);
@@ -401,7 +400,7 @@ export function onKeyDown(e: KeyboardEvent) {
   }
   if (k === " " && s.view === "live" && s.playing && s.zone === "grid" && !e.ctrlKey && !e.altKey) {
     e.preventDefault();
-    api.command("cycle", "pause").catch(() => undefined);
+    safely(api.command, "cycle", "pause");
     return;
   }
   if (s.view === "live") gridKey(e);

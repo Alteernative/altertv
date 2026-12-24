@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Channel, Prog } from "../api";
 import { activate } from "../keys";
-import { channelMenu, hasReminder, moveChannel, NO_PROG, openMenu, reminderMenu, rowProgs, selected, tune, userMoved, windowRange } from "../actions";
+import { channelMenu, hasReminder, moveChannel, NO_PROG, openMenu, reminderMenu, rowProgs, safely, selected, tune, userMoved, windowRange } from "../actions";
 import { catchupOk, ensureEpg } from "../epg";
 import { get, set, useStore } from "../store";
 import { startRowDrag } from "../drag";
@@ -114,7 +114,7 @@ export function EpgGrid() {
       rowH: dims.rowH,
       top: dims.head,
       onTarget: to => setDrag(d => (to === null ? null : d && d.to === to ? d : { from, to })),
-      onDrop: moveChannel,
+      onDrop: (from, to) => safely(moveChannel, from, to),
     });
   };
 
@@ -201,7 +201,7 @@ function Row(props: {
         onClick={() => {
           userMoved();
           set({ row: r, progId: null, ft: get().now, zone: "grid" });
-          tune(c);
+          safely(tune, c);
         }}
         onPointerDown={e => onGrab(e, r)}
         onDragStart={e => e.preventDefault()}
@@ -259,7 +259,7 @@ function Block({ c, p, r, sel, now, X }: { c: Channel; p: Prog; r: number; sel: 
   };
   const onDouble = () => {
     onClick();
-    activate();
+    safely(activate);
   };
   if (w < 46) {
     return <div className={cx("pg", cls, "tiny", sel && "sel", remind && "remind")} title={`${p[3]} · ${fmt(p[1])}`} style={style} onClick={onClick} onDoubleClick={onDouble} onContextMenu={onMenu} />;
