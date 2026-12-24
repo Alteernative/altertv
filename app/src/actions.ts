@@ -629,6 +629,8 @@ export function cancelPendingZap() {
   clearTimeout(digitTimer);
   zapBuf = "";
   digitZap.begin();
+  const { player, playing } = get();
+  if (player?.mode === "live") patchPlayer({ zap: "", channel: playing ?? player.channel });
 }
 
 export function zapDigit(d: string) {
