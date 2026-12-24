@@ -458,6 +458,7 @@ export const on = {
   recordingChanged: (f: (id: number) => void): Promise<UnlistenFn> => listen<number>("recording-changed", e => f(e.payload)),
   importProgress: (f: (p: ImportProgress) => void): Promise<UnlistenFn> => listen<ImportProgress>("import-progress", e => f(e.payload)),
   importDone: (f: (p: ImportDone) => void): Promise<UnlistenFn> => listen<ImportDone>("import-done", e => f(e.payload)),
+  sourcesChanged: (f: () => void): Promise<UnlistenFn> => listen<number>("sources-changed", () => f()),
   playerEvent: (f: (name: string) => void): Promise<UnlistenFn> => listen<string>("player-event", e => f(e.payload)),
   pipChanged: (f: (on: boolean) => void): Promise<UnlistenFn> => listen<boolean>("pip-changed", e => f(e.payload)),
   vodSynced: (f: (d: { sourceId: number; kind: VodKind; ok: boolean }) => void): Promise<UnlistenFn> =>

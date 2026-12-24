@@ -20,7 +20,7 @@ function expiry(info: Record<string, unknown> | null) {
 
 function SourceCard({ s }: { s: SourceInfo }) {
   const progress = useStore(st => st.importing[s.id]);
-  const busy = !!progress;
+  const busy = s.importing || !!progress;
   const [editing, setEditing] = useState(false);
   const [cons, setCons] = useState<Connections | null | "error">(null);
   const xtream = s.kind === "xtream";

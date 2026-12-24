@@ -44,22 +44,18 @@ fn run_due(app: &AppHandle) {
             if !first {
                 std::thread::sleep(BETWEEN);
             }
-            if !s.importing.lock().map(|mut g| g.insert(id)).unwrap_or(false) {
+            if !s.claim(app, id) {
                 continue;
             }
             if now() - last(&ok_key) < EVERY {
-                if let Ok(mut g) = s.importing.lock() {
-                    g.remove(&id);
-                }
+                s.release(app, id);
                 continue;
             }
             first = false;
             let _ = s.db.set_setting(&try_key, &now().to_string());
             let _ = app.emit("import-progress", Progress { source_id: id, stage: "vod", done: 0, message: label(kind) });
             let r = sync(&s, id, kind);
-            if let Ok(mut g) = s.importing.lock() {
-                g.remove(&id);
-            }
+            s.release(app, id);
             match &r {
                 Ok(n) => println!("[vod] catalogue saved: {n} {}", kind.as_str()),
                 Err(e) => eprintln!("[vod] catalogue download failed ({}): {e}", kind.as_str()),

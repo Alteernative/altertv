@@ -70,6 +70,22 @@ pub(crate) struct AppState {
     clock_offset: i64,
 }
 
+impl AppState {
+    pub(crate) fn claim(&self, app: &AppHandle, id: i64) -> bool {
+        let claimed = self.importing.lock().map(|mut g| g.insert(id)).unwrap_or(false);
+        if claimed {
+            let _ = app.emit("sources-changed", id);
+        }
+        claimed
+    }
+
+    pub(crate) fn release(&self, app: &AppHandle, id: i64) {
+        if self.importing.lock().map(|mut g| g.remove(&id)).unwrap_or(false) {
+            let _ = app.emit("sources-changed", id);
+        }
+    }
+}
+
 fn clock_offset(spec: Option<&str>, real_now: i64, guide: Option<(i64, i64)>) -> i64 {
     match spec {
         None => 0,
@@ -357,22 +373,20 @@ fn purge_guides(app: &AppHandle, only: Option<i64>) {
             },
         };
         for id in ids {
-            if !st.importing.lock().map(|mut g| g.insert(id)).unwrap_or(false) {
+            if !st.claim(&app, id) {
                 continue;
             }
             if let Err(e) = guide::purge(&c, id) {
                 eprintln!("[guide] could not remove old programmes of source {id}: {e}");
             }
-            if let Ok(mut g) = st.importing.lock() {
-                g.remove(&id);
-            }
+            st.release(&app, id);
         }
     });
 }
 
 #[tauri::command(async)]
 fn delete_source(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
-    if !s.importing.lock().map_err(|_| "lock")?.insert(id) {
+    if !s.claim(&app, id) {
         return Err("this playlist is refreshing; remove it when the refresh has finished".into());
     }
     let r = (|| {
@@ -387,9 +401,7 @@ fn delete_source(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
             catalog::delete_source(c, id).map(Ok)
         })?
     })();
-    if let Ok(mut g) = s.importing.lock() {
-        g.remove(&id);
-    }
+    s.release(&app, id);
     if r.is_ok() {
         purge_guides(&app, Some(id));
     }
@@ -397,16 +409,13 @@ fn delete_source(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
 }
 
 fn start_refresh(app: &AppHandle, s: &AppState, id: i64, with_epg: bool) -> Res<()> {
-    {
-        let mut g = s.importing.lock().map_err(|_| "lock")?;
-        if !g.insert(id) {
-            return Err("this source is already refreshing".into());
-        }
+    if !s.claim(app, id) {
+        return Err("this source is already refreshing".into());
     }
     let fetch = match s.fetcher() {
         Ok(f) => f,
         Err(e) => {
-            s.importing.lock().map_err(|_| "lock")?.remove(&id);
+            s.release(app, id);
             return Err(e);
         }
     };
@@ -419,9 +428,7 @@ fn start_refresh(app: &AppHandle, s: &AppState, id: i64, with_epg: bool) -> Res<
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| import::refresh(&path, id, with_epg, fetch.as_ref(), &emit)))
             .unwrap_or_else(|_| Err("the import stopped unexpectedly".into()));
         if let Some(st) = app.try_state::<AppState>() {
-            if let Ok(mut g) = st.importing.lock() {
-                g.remove(&id);
-            }
+            st.release(&app, id);
         }
         let payload = match r {
             Ok(sum) => serde_json::json!({ "sourceId": id, "ok": true, "summary": sum }),

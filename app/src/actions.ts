@@ -865,6 +865,7 @@ export async function init() {
   }
   if (info.playerReady) restoreAudio().catch(() => undefined);
   on.importProgress(p => set(s => ({ importing: { ...s.importing, [p.sourceId]: p } })));
+  on.sourcesChanged(() => loadSources().catch(e => toast(errText(e))));
   on.importDone(async d => {
     set(s => {
       const im = { ...s.importing };
@@ -891,7 +892,6 @@ export async function init() {
       delete im[d.sourceId];
       return { importing: im };
     });
-    loadSources().catch(() => undefined);
     if (d.ok) void afterVodSync(d.kind);
   });
   on.pipChanged(v => {
