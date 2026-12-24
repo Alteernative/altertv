@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-24
+
 ### Added
 - M3U playlists: catch-up works when the playlist announces it (`catchup`, `catchup-source`, `catchup-days`). Refresh
   the playlist once to see it. Channels whose catch-up cannot play no longer show the badge.
