@@ -144,6 +144,7 @@ export interface State {
   renaming: number | null;
   reorder: boolean;
   upd: UpdateUI;
+  settingsAt: { id: string; smooth: boolean } | null;
 }
 
 let state: State = {
@@ -196,6 +197,7 @@ let state: State = {
   renaming: null,
   reorder: false,
   upd: { state: "idle", info: null, got: 0, total: null, error: null, checkedAt: null },
+  settingsAt: null,
 };
 
 applyLook(state.theme, state.density);

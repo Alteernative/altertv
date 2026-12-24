@@ -70,7 +70,9 @@ export const OPENING: Pick<State, "playState" | "playError" | "playDetail" | "st
 export async function loadSources() {
   const current = sourcesReq.begin();
   const sources = await api.listSources();
-  if (current()) set({ sources });
+  if (!current()) return;
+  const busy = (id: string) => sources.some(x => x.id === Number(id) && x.importing);
+  set(s => ({ sources, importing: Object.fromEntries(Object.entries(s.importing).filter(([id]) => busy(id))) }));
 }
 
 interface ChannelsOpts {
@@ -323,30 +325,21 @@ export async function playRecording(r: RecordingItem) {
 
 export function setView(view: View) {
   if (get().reorder) set({ reorder: false });
+  if (view !== "settings" && get().settingsAt) set({ settingsAt: null });
   if (view === "movies" || view === "series") {
     openVodView(view === "movies" ? "movie" : "series");
     return;
   }
-  if (view !== "settings") settingsTarget = null;
   set({ view, zone: "grid", detail: null });
 }
 
 const SEARCH_CC_KEY = "search_countries";
 
-let settingsTarget: string | null = null;
-
 /** Settings, scrolled to one section. The section links keep that section highlighted until the user scrolls,
  *  even when it sits too low to reach the top of the page. */
 export function openSettingsAt(id: string, smooth = false) {
-  settingsTarget = id;
   if (get().view !== "settings") setView("settings");
-  requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" }));
-}
-
-export function settingsJump(clear = false) {
-  const t = settingsTarget;
-  if (clear) settingsTarget = null;
-  return t;
+  set({ settingsAt: { id, smooth } });
 }
 
 export function openUpdates() {
