@@ -1,9 +1,9 @@
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use tauri::http::{header, Response, StatusCode, Uri};
 use tauri::{AppHandle, Manager};
@@ -15,9 +15,15 @@ const MAX_PARALLEL: usize = 6;
 const KEEP_FOR: Duration = Duration::from_secs(30 * 24 * 3600);
 const MAX_CACHE_BYTES: u64 = 1 << 30;
 const MAX_FAILED: usize = 5000;
+const FAILED_FOR: Duration = Duration::from_secs(6 * 3600);
 const RASTER: [&str; 9] = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "image/avif", "image/bmp", "image/x-icon", "image/vnd.microsoft.icon"];
 
-static FAILED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static FAILED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+
+enum Failure {
+    Lasting,
+    Passing,
+}
 static SLOTS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
 pub fn serve(app: &AppHandle, uri: &Uri, user_agent: &str) -> Response<Vec<u8>> {
@@ -28,7 +34,7 @@ pub fn serve(app: &AppHandle, uri: &Uri, user_agent: &str) -> Response<Vec<u8>> 
         return status(StatusCode::BAD_REQUEST);
     }
     let failed = FAILED.get_or_init(Default::default);
-    if failed.lock().map(|f| f.contains(&url)).unwrap_or(false) {
+    if failed.lock().map(|f| f.get(&url).is_some_and(|t| t.elapsed() < FAILED_FOR)).unwrap_or(false) {
         return status(StatusCode::NOT_FOUND);
     }
     let file = cache_dir(app).map(|d| d.join(cache_name(&url)));
@@ -44,15 +50,17 @@ pub fn serve(app: &AppHandle, uri: &Uri, user_agent: &str) -> Response<Vec<u8>> 
             }
             image(&mime, bytes)
         }
-        Err(_) => {
+        Err(Failure::Lasting) => {
             if let Ok(mut f) = failed.lock() {
+                f.retain(|_, t| t.elapsed() < FAILED_FOR);
                 if f.len() >= MAX_FAILED {
                     f.clear();
                 }
-                f.insert(url);
+                f.insert(url, Instant::now());
             }
             status(StatusCode::NOT_FOUND)
         }
+        Err(Failure::Passing) => status(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
 
@@ -94,10 +102,10 @@ fn source_urls(c: &rusqlite::Connection) -> rusqlite::Result<Vec<String>> {
     rows.collect()
 }
 
-fn fetch(url: &str, user_agent: &str, trusted: &[String]) -> Result<(String, Vec<u8>), String> {
+fn fetch(url: &str, user_agent: &str, trusted: &[String]) -> Result<(String, Vec<u8>), Failure> {
     let _slot = Slot::take();
     let opts = crate::net::Opts { user_agent, trusted, connect: TIMEOUT, response: TIMEOUT, body: TIMEOUT };
-    let mut resp = crate::net::get(url, &opts)?;
+    let mut resp = crate::net::fetch(url, &opts).map_err(|e| if e.lasting() { Failure::Lasting } else { Failure::Passing })?;
     let mime = resp
         .headers()
         .get("content-type")
@@ -105,9 +113,12 @@ fn fetch(url: &str, user_agent: &str, trusted: &[String]) -> Result<(String, Vec
         .map(|v| v.split(';').next().unwrap_or("").trim().to_ascii_lowercase())
         .unwrap_or_default();
     if !RASTER.contains(&mime.as_str()) {
-        return Err(format!("not an image: {mime}"));
+        return Err(Failure::Lasting);
     }
-    let bytes = resp.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(|e| e.to_string())?;
+    let bytes = resp.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(|e| match e {
+        ureq::Error::BodyExceedsLimit(_) => Failure::Lasting,
+        _ => Failure::Passing,
+    })?;
     Ok((mime, bytes))
 }
 
