@@ -148,7 +148,13 @@ fn read_json(fetch: &dyn Fetch, src: &SourceAddr, what: Resource) -> Result<Valu
     serde_json::from_reader(r).map_err(|e| format!("{what:?}: {e}"))
 }
 
-fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64), String> {
+fn saved_groups(c: &Connection, source_id: i64) -> Result<Vec<(String, String)>, String> {
+    let mut st = c.prepare("SELECT ext_id, name FROM groups WHERE source_id=? AND ext_id<>? ORDER BY sort").map_err(|e| e.to_string())?;
+    let v = st.query_map(params![source_id, UNCATEGORISED_EXT], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?.collect::<rusqlite::Result<Vec<_>>>();
+    v.map_err(|e| e.to_string())
+}
+
+fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64, Option<String>), String> {
     let send = |stage, done, message: String| p(Progress { source_id: s.id, stage, done, message });
     if let Ok(acct) = read_json(fetch, &s.addr, Resource::Account) {
         let mut info = acct.get("user_info").cloned().unwrap_or(Value::Null);
@@ -163,7 +169,7 @@ fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &
     }
     send("groups", 0, "Downloading categories".into());
     let cats = read_json(fetch, &s.addr, Resource::LiveCategories)?;
-    let groups: Vec<(String, String)> = cats
+    let mut groups: Vec<(String, String)> = cats
         .as_array()
         .ok_or("categories: not a list")?
         .iter()
@@ -194,12 +200,20 @@ fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &
     if chans.is_empty() && has_channels(c, s.id)? {
         return Err("the provider returned no live channels; the saved channels are kept".into());
     }
+    let mut warning = None;
+    if groups.is_empty() && chans.iter().any(|ch| !ch.group_ext.is_empty()) {
+        let saved = saved_groups(c, s.id)?;
+        if !saved.is_empty() {
+            groups = saved;
+            warning = Some("the provider returned no live categories; the saved ones are kept".to_string());
+        }
+    }
     send("channels", chans.len() as u64, format!("Saving {} channels", chans.len()));
     let tx = c.transaction().map_err(|e| e.to_string())?;
-    let r = write_channels(&tx, s.id, &groups, &chans).map_err(|e| e.to_string())?;
+    let (g, n) = write_channels(&tx, s.id, &groups, &chans).map_err(|e| e.to_string())?;
     tx.execute("UPDATE sources SET last_refresh=unixepoch() WHERE id=?", [s.id]).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
-    Ok(r)
+    Ok((g, n, warning))
 }
 
 fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64, u64), String> {
@@ -322,15 +336,16 @@ pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch:
     let t0 = Instant::now();
     let mut c = crate::db::open(db_path).map_err(|e| e.to_string())?;
     let s = load_source(&c, source_id)?;
+    let mut warnings = vec![];
     let (groups, channels, unsupported) = match s.kind.as_str() {
         "xtream" => {
-            let (g, n) = import_xtream_live(&mut c, &s, fetch, p)?;
+            let (g, n, warning) = import_xtream_live(&mut c, &s, fetch, p)?;
+            warnings.extend(warning);
             (g, n, 0)
         }
         "m3u" => import_m3u(&mut c, &s, fetch, p)?,
         k => return Err(format!("unknown source kind {k}")),
     };
-    let mut warnings = vec![];
     if s.kind == "xtream" {
         for kind in [crate::vod::Kind::Movie, crate::vod::Kind::Series] {
             p(Progress { source_id, stage: "vod", done: 0, message: format!("Downloading {} categories", kind.as_str()) });
@@ -427,6 +442,19 @@ mod keep_tests {
         let e = refresh(&p, 1, false, &f, &|_| {}).unwrap_err();
         assert!(e.contains("saved channels are kept"), "{e}");
         assert_eq!(count(&p, "SELECT count(*) FROM channels"), 1);
+    }
+
+    #[test]
+    fn empty_live_categories_keep_the_saved_groups() {
+        let p = db("livecats", "xtream");
+        let f = xtream();
+        refresh(&p, 1, false, &f, &|_| {}).unwrap();
+        f.set("LiveCategories", "[]");
+        f.set("LiveStreams", r#"[{"stream_id":10,"name":"TF1","category_id":"1"},{"stream_id":11,"name":"M6","category_id":"1"}]"#);
+        let sum = refresh(&p, 1, false, &f, &|_| {}).unwrap();
+        assert!(sum.warnings.iter().any(|w| w.contains("no live categories")), "{:?}", sum.warnings);
+        assert_eq!(count(&p, "SELECT count(*) FROM channels c JOIN groups g ON g.id=c.group_id WHERE g.name='FR | NEWS'"), 2);
+        assert_eq!(count(&p, "SELECT count(*) FROM groups WHERE ext_id=''"), 0);
     }
 
     #[test]
