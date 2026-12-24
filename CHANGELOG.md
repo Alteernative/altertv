@@ -35,6 +35,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   - the size of a running recording grows as it records, and a recording whose parts could not be joined says
     why and can still be shown in its folder.
 - Picture in picture only reports that it is on once it is, and leaving it always brings the window back.
+- Windows: the video stays behind the app's controls even when its window is slow to appear (the app no longer
+  searches for it and gives up after 2 seconds).
 - Moving through groups or channels quickly no longer lets a slow, older answer replace the newer one (channel
   list, guide, programme details, movie and series pages and categories).
 - After a list reloads (for example Recently watched after tuning), the same channel stays selected instead of
