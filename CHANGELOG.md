@@ -16,10 +16,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - Channels without a known category appear in an "Uncategorised" group instead of nowhere.
 - M3U playlists no longer show a catch-up badge for catch-up that cannot play yet.
 - Search: hidden channels and hidden groups stay out of the results, group counts match the sidebar, renamed
-  groups are found by their new name, catch-up lists only shows still within each channel's catch-up window, and
+  groups are found by their new name, catch-up only lists shows still within each channel's catch-up window, and
   results are no longer cut short before being ranked or filtered by country.
 - Channel logos that failed during a short network drop load again instead of staying blank until restart.
 - Database upgrades run as numbered migrations and stop with a clear message on failure instead of being ignored.
+- Recordings:
+  - a short network drop no longer ends a live recording: it carries on into a new part when the stream
+    reconnects, and the parts are joined at the end;
+  - a catch-up recording counts as done only when the whole show came through, and says how far it got
+    otherwise;
+  - joining the parts of a paused or reconnected recording is safe if the app or the PC stops halfway, and it is
+    finished at the next start; quitting during a recording no longer leaves parts that cannot be played;
+  - scheduled recordings keep recording the right channel after a playlist refresh;
+  - older recordings stay listed and usable however many there are, and a slow recordings drive no longer slows
+    the app;
+  - stopping or cancelling a recording only says so when it worked, and errors are shown instead of dropped;
+  - a scheduled recording that starts while a movie or episode plays no longer overwrites its resume position.
+- Picture in picture only reports that it is on once it is, and leaving it always brings the window back.
 
 ## [0.6.8] - 2026-12-23
 

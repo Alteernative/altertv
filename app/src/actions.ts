@@ -1,5 +1,5 @@
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog, type RecordingItem } from "./api";
+import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog, type RecordingItem, type RecordingStarted } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
 import { get, sameGroup, set, subscribe, type MenuItem, type PlayerUI, type View } from "./store";
 import { DEFAULT_COUNTRIES } from "./countries";
@@ -624,9 +624,14 @@ export async function togglePauseRecording() {
 export async function toggleRecord() {
   const s = get();
   if (s.activeRec != null) {
-    await api.stopRecording().catch(e => toast(errText(e)));
-    set({ activeRec: null, recPaused: false });
-    toast("Recording stopped");
+    try {
+      await api.stopRecording();
+      set({ activeRec: null, recPaused: false });
+      toast("Recording stopped");
+    } catch (e) {
+      toast(errText(e));
+      await syncRecordingState();
+    }
     return;
   }
   const P = s.player;
@@ -658,14 +663,31 @@ export async function toggleRecord() {
 
 export async function cancelRecordingWarning(id: number) {
   set({ recWarn: null });
-  await api.cancelRecording(id).catch(e => toast(errText(e)));
-  toast("Recording cancelled");
+  try {
+    await api.cancelRecording(id);
+    toast("Recording cancelled");
+  } catch (e) {
+    toast(errText(e));
+  }
+  await syncRecordingState();
 }
 
-async function showAsRecording(sourceId: number, key: string, catchup: boolean) {
-  const c = await api.channelByKey(sourceId, key).catch(() => null);
+async function showAsRecording(r: RecordingStarted) {
+  const c = await api.channelByKey(r.sourceId, r.key).catch(() => null);
   if (!c) return;
-  set({ playing: c, playingCatchup: catchup, catchupProg: null, playState: "opening", playError: null, stats: null, prevPlaying: get().playing ?? get().prevPlaying });
+  const P = get().player;
+  const prog: Prog | null = r.catchup ? [0, r.start, r.stop, r.title] : null;
+  set({
+    playing: c,
+    playingCatchup: r.catchup,
+    catchupProg: prog,
+    playState: "opening",
+    playError: null,
+    stats: null,
+    prevPlaying: get().playing ?? get().prevPlaying,
+    player: P ? freshPlayer(r.catchup ? "catchup" : "live", c, prog) : null,
+  });
+  if (P?.vod) await afterVodClose();
 }
 
 const UPDATE_EVERY_MS = 12 * 3600 * 1000;
@@ -775,7 +797,7 @@ export async function init() {
   on.recordingStarted(r => {
     set({ recWarn: null });
     toast(`Recording: ${r.title} · ${r.channel}`);
-    showAsRecording(r.sourceId, r.key, r.catchup);
+    void showAsRecording(r);
   });
   on.playerEvent(name => {
     if (name === "playback-restart" || name === "file-loaded") set({ playState: "playing" });

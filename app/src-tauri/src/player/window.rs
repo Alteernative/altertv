@@ -130,6 +130,18 @@ mod mac {
         unsafe { dispatch_async_f(std::ptr::addr_of!(_dispatch_main_q), ctx, run::<F>) };
     }
 
+    pub fn on_main_sync<T: Send + 'static, F: FnOnce() -> T + Send + 'static>(f: F) -> Result<T, String> {
+        let main: bool = unsafe { msg_send![class!(NSThread), isMainThread] };
+        if main {
+            return Ok(f());
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        on_main(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv().map_err(|_| "the main thread did not answer".to_string())
+    }
+
     unsafe fn has_title(w: *mut AnyObject, want: &str) -> bool {
         let t: *mut AnyObject = msg_send![w, title];
         if t.is_null() {
@@ -157,12 +169,12 @@ mod mac {
         None
     }
 
-    pub fn enter_pip(view: isize, aspect: f64) -> bool {
+    pub fn enter_pip(view: isize, aspect: f64) -> Result<(), String> {
         if PIP.load(Ordering::SeqCst) {
-            return true;
+            return Ok(());
         }
         unsafe {
-            let Some((parent, video)) = windows_of(view) else { return false };
+            let (parent, video) = windows_of(view).ok_or("the video window was not found")?;
             let style: usize = msg_send![video, styleMask];
             let behavior: usize = msg_send![video, collectionBehavior];
             let level: isize = msg_send![video, level];
@@ -194,7 +206,7 @@ mod mac {
             let _: () = msg_send![video, setFrameOrigin: origin];
             let _: () = msg_send![video, orderFrontRegardless];
             let _: () = msg_send![parent, orderOut: std::ptr::null::<AnyObject>()];
-            true
+            Ok(())
         }
     }
 
@@ -203,15 +215,20 @@ mod mac {
             return;
         }
         unsafe {
-            let Some((parent, video)) = windows_of(view) else { return };
-            if let Some((style, behavior, level)) = SAVED.lock().ok().and_then(|mut s| s.take()) {
-                let _: () = msg_send![video, setStyleMask: style];
-                let _: () = msg_send![video, setCollectionBehavior: behavior];
-                let _: () = msg_send![video, setLevel: level];
+            let saved = SAVED.lock().ok().and_then(|mut s| s.take());
+            if let Some((_, video)) = windows_of(view) {
+                if let Some((style, behavior, level)) = saved {
+                    let _: () = msg_send![video, setStyleMask: style];
+                    let _: () = msg_send![video, setCollectionBehavior: behavior];
+                    let _: () = msg_send![video, setLevel: level];
+                }
+                let _: () = msg_send![video, setMovableByWindowBackground: false];
+                let _: () = msg_send![video, setContentResizeIncrements: NSSize::new(1.0, 1.0)];
             }
-            let _: () = msg_send![video, setMovableByWindowBackground: false];
-            let _: () = msg_send![video, setContentResizeIncrements: NSSize::new(1.0, 1.0)];
-            let _: () = msg_send![parent, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+            let parent: *mut AnyObject = msg_send![view as *mut AnyObject, window];
+            if !parent.is_null() {
+                let _: () = msg_send![parent, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+            }
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let _: () = msg_send![app, activateIgnoringOtherApps: true];
         }
@@ -323,17 +340,18 @@ pub fn pip_active() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub fn set_pip(parent: isize, on: bool, aspect: f64) {
-    mac::on_main(move || {
+pub fn set_pip(parent: isize, on: bool, aspect: f64) -> Result<(), String> {
+    mac::on_main_sync(move || {
         if on {
-            if !mac::enter_pip(parent, aspect) {
-                eprintln!("[player] picture in picture: mpv video window not found");
-            }
+            mac::enter_pip(parent, aspect)
         } else {
             mac::exit_pip(parent);
+            Ok(())
         }
-    });
+    })?
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn set_pip(_parent: isize, _on: bool, _aspect: f64) {}
+pub fn set_pip(_parent: isize, _on: bool, _aspect: f64) -> Result<(), String> {
+    Err("picture in picture is only available on macOS".into())
+}

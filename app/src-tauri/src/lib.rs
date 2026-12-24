@@ -58,7 +58,7 @@ impl DevConfig {
 pub(crate) struct AppState {
     pub(crate) db: Arc<Db>,
     player: OnceLock<Arc<Player>>,
-    pub(crate) active_rec: Mutex<Option<i64>>,
+    pub(crate) active_rec: Mutex<Option<recording::Active>>,
     pub(crate) now_playing: Mutex<Option<recording::Playing>>,
     pub(crate) stream_source: Mutex<[Option<i64>; 2]>,
     pub(crate) rec_paused: Mutex<bool>,
@@ -380,7 +380,7 @@ fn delete_source(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
         let active = *s.active_rec.lock().map_err(|_| "lock")?;
         s.db.with(|c| {
             if let Some(rec) = active {
-                if c.query_row("SELECT source_id FROM recordings WHERE id=?", [rec], |r| r.get::<_, i64>(0)).optional()? == Some(id) {
+                if c.query_row("SELECT source_id FROM recordings WHERE id=?", [rec.id], |r| r.get::<_, i64>(0)).optional()? == Some(id) {
                     return Ok(Err("a recording from this playlist is running; stop it first".to_string()));
                 }
             }
@@ -547,7 +547,7 @@ fn schedule_recording(s: State<AppState>, channel_id: i64, title: String, start:
 
 #[tauri::command(async)]
 fn list_recordings(s: State<AppState>) -> Res<Vec<recording::Rec>> {
-    s.db.with(recording::list)
+    Ok(recording::with_sizes(s.db.with(recording::list)?))
 }
 
 #[tauri::command(async)]
@@ -740,7 +740,7 @@ fn play_channel(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
     };
     let url = s.playable(url)?;
     s.player()?.load_live(&url)?;
-    recording::set_playing(&s, Some(recording::Playing { source_id: ch.source_id, channel_id: id, catchup: false }));
+    recording::set_playing(&s, Some(recording::Playing { source_id: ch.source_id, key: ch.key.clone(), catchup: false }));
     set_stream_source(&s, ch.source_id);
     s.db.with(|c| catalog::touch_recent(c, ch.source_id, &ch.key))
 }
@@ -761,7 +761,7 @@ fn play_catchup(app: AppHandle, s: State<AppState>, id: i64, start: i64, stop: i
     };
     let url = s.playable(url)?;
     s.player()?.load(&url, offset)?;
-    recording::set_playing(&s, Some(recording::Playing { source_id: ch.source_id, channel_id: id, catchup: true }));
+    recording::set_playing(&s, Some(recording::Playing { source_id: ch.source_id, key: ch.key.clone(), catchup: true }));
     set_stream_source(&s, ch.source_id);
     Ok(())
 }
@@ -903,7 +903,7 @@ fn play_vod(app: AppHandle, s: State<AppState>, source_id: i64, kind: String, id
     let url = s.playable_as(url, true)?;
     recording::set_playing(&s, None);
     set_stream_source(&s, source_id);
-    s.player()?.load(&url, start.filter(|t| *t > 1.0))
+    s.player()?.load(&url, start.filter(|t| *t > 1.0)).map(|_| ())
 }
 
 #[tauri::command(async)]
@@ -978,11 +978,7 @@ fn set_tray_recording(app: AppHandle, on: bool) -> Res<()> {
 
 #[tauri::command]
 fn set_pip(s: State<AppState>, on: bool) -> Res<bool> {
-    if !cfg!(target_os = "macos") {
-        return Err("picture in picture is only available on macOS".into());
-    }
-    let p = s.player()?;
-    p.set_pip(on);
+    s.player()?.set_pip(on)?;
     Ok(on)
 }
 
@@ -1004,8 +1000,10 @@ fn window_fullscreen(window: &tauri::WebviewWindow, on: bool) -> tauri::Result<(
 pub(crate) fn show_main(app: &AppHandle) {
     if let Some(p) = app.try_state::<AppState>().and_then(|s| s.player.get().cloned()) {
         if p.pip_active() {
-            p.set_pip(false);
-            let _ = app.emit("pip-changed", false);
+            if let Err(e) = p.set_pip(false) {
+                eprintln!("[player] leaving picture in picture: {e}");
+            }
+            let _ = app.emit("pip-changed", p.pip_active());
         }
     }
     if let Some(w) = app.get_webview_window("main") {
@@ -1141,7 +1139,6 @@ pub fn run() {
                 println!("[app] dev clock shifted by {offset} s");
             }
             db.with(|c| c.execute("DELETE FROM reminders WHERE stop <= ?", [now() + offset]))?;
-            db.with(|c| c.execute("UPDATE recordings SET status='done', error='the app closed during this recording' WHERE status IN ('recording','paused')", []))?;
             if let Some(d) = &dev.data_dir {
                 bootstrap_dev_source(&db, d)?;
                 println!("[app] dev data: {}", d.display());
@@ -1190,6 +1187,7 @@ pub fn run() {
             }
             app.manage(state);
             purge_guides(app.handle(), None);
+            recording::recover(app.handle());
             recording::spawn(app.handle().clone());
             vod_sync::spawn(app.handle().clone());
             let show = MenuItem::with_id(app, "show", "Show AlterTV", true, None::<&str>)?;

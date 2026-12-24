@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS track_prefs(source_id INTEGER NOT NULL, kind TEXT NOT
 CREATE TABLE IF NOT EXISTS recordings(id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, channel_id INTEGER NOT NULL,
   channel_name TEXT NOT NULL, title TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, status TEXT NOT NULL,
   file TEXT, error TEXT, catchup INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL DEFAULT (unixepoch()),
-  ended INTEGER, parts INTEGER NOT NULL DEFAULT 1);
+  ended INTEGER, parts INTEGER NOT NULL DEFAULT 1, ext_key TEXT);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS channels_fts USING fts5(nn, tokenize='trigram remove_diacritics 1',
   content='channels', content_rowid='id');
@@ -69,7 +69,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS prog_fts USING fts5(title, descr, tokenize='u
 
 type Migration = fn(&Connection) -> rusqlite::Result<()>;
 
-const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations, no_m3u_catchup, searchable_group_names];
+const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations, no_m3u_catchup, searchable_group_names, recording_channel_keys];
 
 fn has_column(c: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
     let mut st = c.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name=?"))?;
@@ -138,6 +138,18 @@ fn searchable_group_names(c: &Connection) -> rusqlite::Result<()> {
         up.execute(params![crate::names::search_norm(&name), source_id, ext_id])?;
     }
     Ok(())
+}
+
+fn recording_channel_keys(c: &Connection) -> rusqlite::Result<()> {
+    add_column(c, "recordings", "ext_key", "TEXT")?;
+    c.execute_batch(
+        "UPDATE recordings SET ext_key=(SELECT ch.ext_key FROM channels ch
+           WHERE ch.id=recordings.channel_id AND ch.source_id=recordings.source_id AND ch.dn=recordings.channel_name)
+         WHERE ext_key IS NULL;
+         UPDATE recordings SET ext_key=(SELECT min(ch.ext_key) FROM channels ch
+           WHERE ch.source_id=recordings.source_id AND ch.dn=recordings.channel_name HAVING count(DISTINCT ch.ext_key)=1)
+         WHERE ext_key IS NULL;",
+    )
 }
 
 pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
@@ -302,6 +314,30 @@ mod tests {
         migrate(&c).unwrap();
         let days: Vec<i64> = c.prepare("SELECT archive_days FROM channels ORDER BY source_id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
         assert_eq!(days, [0, 3]);
+    }
+
+    #[test]
+    fn recordings_get_their_channel_key_only_when_it_is_certain() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        c.execute_batch(
+            "INSERT INTO sources(id, kind, name, url) VALUES(1, 'xtream', 'a', 'x');
+             INSERT INTO channels(id, source_id, ext_key, num, name, dn, cc, quality, ini, nn, sort) VALUES
+               (10, 1, 'tf1', 1, 'TF1', 'TF1', '', '', '', '', 0),
+               (11, 1, 'm6', 2, 'M6', 'M6', '', '', '', '', 1),
+               (12, 1, 'w9a', 3, 'W9', 'W9', '', '', '', '', 2),
+               (13, 1, 'w9b', 4, 'W9', 'W9', '', '', '', '', 3);
+             INSERT INTO recordings(id, source_id, channel_id, channel_name, title, start, stop, status) VALUES
+               (1, 1, 10, 'TF1', 'a', 0, 1, 'scheduled'),
+               (2, 1, 10, 'M6', 'b', 0, 1, 'scheduled'),
+               (3, 1, 99, 'W9', 'c', 0, 1, 'scheduled');
+             UPDATE recordings SET ext_key=NULL;
+             PRAGMA user_version=5;",
+        )
+        .unwrap();
+        migrate(&c).unwrap();
+        let keys: Vec<Option<String>> = c.prepare("SELECT ext_key FROM recordings ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(keys, [Some("tf1".to_string()), Some("m6".to_string()), None]);
     }
 
     #[test]

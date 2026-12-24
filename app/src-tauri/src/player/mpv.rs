@@ -34,7 +34,7 @@ struct RawClientMessage {
 pub enum Event {
     None,
     Shutdown,
-    Log(String),
+    Log { level: i32, text: String },
     StartFile,
     EndFile { reason: i32, error: i32 },
     FileLoaded,
@@ -100,8 +100,8 @@ pub struct Mpv {
     h: RwLock<Option<Ptr>>,
 }
 
-fn cs(s: &str) -> CString {
-    CString::new(s).unwrap_or_default()
+fn cs(s: &str) -> Result<CString, String> {
+    CString::new(s).map_err(|_| format!("{:?} contains a NUL byte", s.chars().take(40).collect::<String>()))
 }
 
 impl Mpv {
@@ -154,19 +154,21 @@ impl Mpv {
     }
 
     pub fn set_option(&self, k: &str, v: &str) -> Result<(), String> {
-        let rc = self.with(|h| unsafe { (self.api.set_option_string)(h, cs(k).as_ptr(), cs(v).as_ptr()) })?;
+        let (ck, cv) = (cs(k)?, cs(v)?);
+        let rc = self.with(|h| unsafe { (self.api.set_option_string)(h, ck.as_ptr(), cv.as_ptr()) })?;
         self.check(rc, &format!("option {k}={v}"))
     }
 
     pub fn init(&self, log_level: &str) -> Result<(), String> {
         let rc = self.with(|h| unsafe { (self.api.initialize)(h) })?;
         self.check(rc, "mpv_initialize")?;
-        self.with(|h| unsafe { (self.api.request_log_messages)(h, cs(log_level).as_ptr()) })?;
+        let level = cs(log_level)?;
+        self.with(|h| unsafe { (self.api.request_log_messages)(h, level.as_ptr()) })?;
         Ok(())
     }
 
     pub fn command(&self, args: &[&str]) -> Result<(), String> {
-        let owned: Vec<CString> = args.iter().map(|a| cs(a)).collect();
+        let owned: Vec<CString> = args.iter().map(|a| cs(a)).collect::<Result<_, _>>()?;
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         let rc = self.with(|h| unsafe { (self.api.command)(h, ptrs.as_ptr()) })?;
@@ -174,13 +176,15 @@ impl Mpv {
     }
 
     pub fn set(&self, k: &str, v: &str) -> Result<(), String> {
-        let rc = self.with(|h| unsafe { (self.api.set_property_string)(h, cs(k).as_ptr(), cs(v).as_ptr()) })?;
+        let (ck, cv) = (cs(k)?, cs(v)?);
+        let rc = self.with(|h| unsafe { (self.api.set_property_string)(h, ck.as_ptr(), cv.as_ptr()) })?;
         self.check(rc, &format!("set {k}"))
     }
 
     pub fn get(&self, k: &str) -> Option<String> {
+        let ck = cs(k).ok()?;
         self.with(|h| unsafe {
-            let p = (self.api.get_property_string)(h, cs(k).as_ptr());
+            let p = (self.api.get_property_string)(h, ck.as_ptr());
             if p.is_null() {
                 return None;
             }
@@ -200,11 +204,14 @@ impl Mpv {
                 EV_SHUTDOWN => Event::Shutdown,
                 EV_LOG_MESSAGE if !ev.data.is_null() => {
                     let m = &*(ev.data as *const RawLogMessage);
-                    Event::Log(crate::redact::redact(&format!(
-                        "[{}] {}",
-                        CStr::from_ptr(m.prefix).to_string_lossy(),
-                        CStr::from_ptr(m.text).to_string_lossy().trim_end()
-                    )))
+                    Event::Log {
+                        level: m.log_level,
+                        text: crate::redact::redact(&format!(
+                            "[{}] {}",
+                            CStr::from_ptr(m.prefix).to_string_lossy(),
+                            CStr::from_ptr(m.text).to_string_lossy().trim_end()
+                        )),
+                    }
                 }
                 EV_START_FILE => Event::StartFile,
                 EV_END_FILE => {
@@ -247,5 +254,47 @@ impl Mpv {
 impl Drop for Mpv {
     fn drop(&mut self) {
         self.destroy();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn play_to_end(m: &Mpv, file: &str) {
+        m.command(&["loadfile", file, "replace"]).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
+            if let Event::EndFile { .. } = m.wait_event(1.0) {
+                return;
+            }
+        }
+        panic!("{file} did not finish");
+    }
+
+    #[test]
+    #[ignore]
+    fn switching_the_record_file_before_the_next_stream_keeps_the_previous_part() {
+        let dir = std::path::PathBuf::from(std::env::var("MPV_TEST_DIR").expect("MPV_TEST_DIR with a.ts and b.ts"));
+        let m = Mpv::load(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/libmpv-2.dll")).unwrap();
+        for (k, v) in [("vo", "null"), ("ao", "null"), ("idle", "yes"), ("terminal", "no")] {
+            m.set_option(k, v).unwrap();
+        }
+        m.init("warn").unwrap();
+        let (one, two) = (dir.join("rec.ts"), dir.join("rec (part 2).ts"));
+        m.set("stream-record", &one.to_string_lossy()).unwrap();
+        play_to_end(&m, &dir.join("a.ts").to_string_lossy());
+        let first = std::fs::metadata(&one).unwrap().len();
+        m.set("stream-record", &two.to_string_lossy()).unwrap();
+        play_to_end(&m, &dir.join("b.ts").to_string_lossy());
+        m.set("stream-record", "").unwrap();
+        assert!(first > 10_000, "part 1 has {first} bytes");
+        assert_eq!(std::fs::metadata(&one).unwrap().len(), first, "part 1 was changed by the next stream");
+        assert!(std::fs::metadata(&two).unwrap().len() > 10_000);
+        m.set("stream-record", &one.to_string_lossy()).unwrap();
+        play_to_end(&m, &dir.join("b.ts").to_string_lossy());
+        m.set("stream-record", "").unwrap();
+        assert_ne!(std::fs::metadata(&one).unwrap().len(), first, "reusing the same record file overwrites it");
+        m.destroy();
     }
 }

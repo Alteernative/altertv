@@ -413,7 +413,6 @@ export const api = {
 export interface RecordingItem {
   id: number;
   sourceId: number;
-  channelId: number;
   channel: string;
   title: string;
   start: number;
@@ -443,6 +442,8 @@ export interface RecordingStarted {
   catchup: boolean;
   title: string;
   channel: string;
+  start: number;
+  stop: number;
 }
 
 export const on = {

@@ -24,10 +24,33 @@ struct Retry {
     connected_at: Option<Instant>,
 }
 
-fn is_problem(line: &str) -> bool {
-    let l = line.to_ascii_lowercase();
-    ["error", "failed", "http", "refused", "timed out", "forbidden", "unavailable"].iter().any(|k| l.contains(k))
+const LOG_WARN: i32 = 30;
+const END_EOF: i32 = 0;
+const END_STOP: i32 = 2;
+const END_QUIT: i32 = 3;
+const END_ERROR: i32 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Idle,
+    Opening,
+    Playing,
+    Reconnecting,
+    Finished,
+    Failed,
+    GaveUp,
+    Stopped,
 }
+
+#[derive(Clone, Debug)]
+pub struct Session {
+    pub gen: u64,
+    pub outcome: Outcome,
+    pub position: Option<f64>,
+    pub detail: Option<String>,
+}
+
+pub type ReopenHook = Arc<dyn Fn() + Send + Sync>;
 
 pub struct PlayerConfig {
     pub user_agent: String,
@@ -50,6 +73,8 @@ pub struct Player {
     retry: Mutex<Retry>,
     log_tail: Mutex<Option<String>>,
     own_closed: Mutex<Option<Instant>>,
+    session: Mutex<Session>,
+    reopen_hook: Mutex<Option<(u64, ReopenHook)>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -148,6 +173,8 @@ impl Player {
             retry: Mutex::new(Retry::default()),
             log_tail: Mutex::new(None),
             own_closed: Mutex::new(None),
+            session: Mutex::new(Session { gen: 0, outcome: Outcome::Idle, position: None, detail: None }),
+            reopen_hook: Mutex::new(None),
         });
         p.spawn_event_thread(app.clone());
         p.spawn_stats_thread(app.clone());
@@ -159,10 +186,10 @@ impl Player {
         std::thread::spawn(move || loop {
             let ev = me.mpv.wait_event(0.5);
             match &ev {
-                Event::Log(l) => {
-                    let l = &crate::redact::redact(l);
+                Event::Log { level, text } => {
+                    let l = &crate::redact::redact(text);
                     println!("[mpv] {l}");
-                    if is_problem(l) && !l.starts_with("[ytdl") {
+                    if *level <= LOG_WARN && !l.starts_with("[ytdl") {
                         let text = l.split_once("] ").map(|x| x.1).unwrap_or(l).to_string();
                         if let Ok(mut t) = me.log_tail.lock() {
                             if text.contains("HTTP error") || t.is_none() {
@@ -182,6 +209,7 @@ impl Player {
                         r.was_playing = true;
                         r.connected_at = Some(Instant::now());
                     }
+                    me.set_outcome(Outcome::Playing, None);
                 }
                 Event::EndFile { reason, error } => {
                     me.set_open(false);
@@ -197,15 +225,25 @@ impl Player {
                         }
                     }
                     if me.should_reconnect(*reason) {
+                        me.set_outcome(Outcome::Reconnecting, detail.clone());
                         me.schedule_reconnect(&app, detail);
                     } else {
+                        let outcome = match *reason {
+                            END_EOF => Outcome::Finished,
+                            END_ERROR => Outcome::Failed,
+                            END_STOP | END_QUIT => Outcome::Stopped,
+                            _ => Outcome::Failed,
+                        };
+                        me.set_outcome(outcome, detail.clone());
                         let _ = app.emit("player-ended", serde_json::json!({ "reason": reason, "error": error, "detail": detail }));
                     }
                 }
                 Event::VideoReconfig => window::keep_video_below(me.parent),
                 Event::ClientMessage(args) if args.first().map(String::as_str) == Some(PIP_EXIT_MESSAGE) => {
-                    me.set_pip(false);
-                    let _ = app.emit("pip-changed", false);
+                    if let Err(e) = me.set_pip(false) {
+                        eprintln!("[player] leaving picture in picture: {e}");
+                    }
+                    let _ = app.emit("pip-changed", me.pip_active());
                 }
                 _ => {}
             }
@@ -227,6 +265,11 @@ impl Player {
                 if !me.is_open() {
                     continue;
                 }
+                if let Some(pos) = me.mpv.get("time-pos").and_then(|v| v.parse::<f64>().ok()) {
+                    if let Ok(mut s) = me.session.lock() {
+                        s.position = Some(pos);
+                    }
+                }
                 let mut props = serde_json::Map::new();
                 for k in STRING_PROPS {
                     if let Some(v) = me.mpv.get(k) {
@@ -242,6 +285,38 @@ impl Player {
                 let _ = app.emit("player-stats", Stats { props });
             }
         });
+    }
+
+    fn set_outcome(&self, outcome: Outcome, detail: Option<String>) {
+        if let Ok(mut s) = self.session.lock() {
+            s.outcome = outcome;
+            if detail.is_some() {
+                s.detail = detail;
+            }
+        }
+    }
+
+    fn begin_session(&self, gen: u64) {
+        if let Ok(mut s) = self.session.lock() {
+            *s = Session { gen, outcome: Outcome::Opening, position: None, detail: None };
+        }
+    }
+
+    pub fn session(&self) -> Session {
+        self.session.lock().map(|s| s.clone()).unwrap_or(Session { gen: 0, outcome: Outcome::Idle, position: None, detail: None })
+    }
+
+    pub fn on_reopen(&self, gen: u64, hook: Option<ReopenHook>) {
+        if let Ok(mut h) = self.reopen_hook.lock() {
+            *h = hook.map(|f| (gen, f));
+        }
+    }
+
+    fn run_reopen_hook(&self, gen: u64) {
+        let hook = self.reopen_hook.lock().ok().and_then(|h| h.as_ref().filter(|(g, _)| *g == gen).map(|(_, f)| f.clone()));
+        if let Some(f) = hook {
+            f();
+        }
     }
 
     fn set_open(&self, v: bool) {
@@ -293,6 +368,7 @@ impl Player {
                 *u = None;
             }
             let detail = Some(format!("gave up after {} attempts{}", RECONNECT_WAITS.len(), detail.map(|d| format!(" · {d}")).unwrap_or_default()));
+            self.set_outcome(Outcome::GaveUp, detail.clone());
             let _ = app.emit("player-ended", serde_json::json!({ "reason": 4, "error": -1, "detail": detail }));
             return;
         };
@@ -303,13 +379,18 @@ impl Player {
         let app = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(wait));
+            if me.gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            me.run_reopen_hook(gen);
             if let Err(e) = me.open_if_current(&url, gen) {
+                me.set_outcome(Outcome::Failed, Some(e.clone()));
                 let _ = app.emit("player-ended", serde_json::json!({ "reason": 4, "error": -1, "detail": e }));
             }
         });
     }
 
-    pub fn load(&self, url: &str, start: Option<f64>) -> Result<(), String> {
+    pub fn load(&self, url: &str, start: Option<f64>) -> Result<u64, String> {
         crate::guard::stream_url(url)?;
         self.load_any(url, start)
     }
@@ -318,35 +399,33 @@ impl Player {
         if !path.is_absolute() || !path.is_file() {
             return Err("the file is no longer on disk".into());
         }
-        self.load_any(&path.to_string_lossy(), None)
+        self.load_any(&path.to_string_lossy(), None).map(|_| ())
     }
 
-    fn load_any(&self, target: &str, start: Option<f64>) -> Result<(), String> {
-        self.gen.fetch_add(1, Ordering::SeqCst);
+    fn load_any(&self, target: &str, start: Option<f64>) -> Result<u64, String> {
+        let gen = self.gen.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut u) = self.live_url.lock() {
             *u = None;
         }
         self.reset_retry();
-        let gen = self.gen.load(Ordering::SeqCst);
         self.open_unchecked(target, start, gen)?;
         self.unpause();
-        Ok(())
+        Ok(gen)
     }
 
     fn unpause(&self) {
         let _ = self.mpv.set("pause", "no");
     }
 
-    pub fn load_live(&self, url: &str) -> Result<(), String> {
-        self.gen.fetch_add(1, Ordering::SeqCst);
+    pub fn load_live(&self, url: &str) -> Result<u64, String> {
+        let gen = self.gen.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut u) = self.live_url.lock() {
             *u = Some(url.to_string());
         }
         self.reset_retry();
-        let gen = self.gen.load(Ordering::SeqCst);
         self.open_if_current_with(url, None, gen)?;
         self.unpause();
-        Ok(())
+        Ok(gen)
     }
 
     fn reset_retry(&self) {
@@ -374,13 +453,15 @@ impl Player {
             self.wait_closed()?;
         }
         self.set_open(true);
+        self.begin_session(gen);
         let opts = start.map(|s| format!("start={s}"));
         let r = match &opts {
             Some(o) => self.mpv.command(&["loadfile", url, "replace", "0", o]),
             None => self.mpv.command(&["loadfile", url, "replace"]),
         };
-        if r.is_err() {
+        if let Err(e) = &r {
             self.set_open(false);
+            self.set_outcome(Outcome::Failed, Some(e.clone()));
         }
         r
     }
@@ -428,16 +509,15 @@ impl Player {
         window::pip_active()
     }
 
-    pub fn set_pip(&self, on: bool) {
-        let mut aspect = 16.0 / 9.0;
+    pub fn set_pip(&self, on: bool) -> Result<(), String> {
+        let aspect = self.mpv.get("video-params/aspect").and_then(|v| v.parse().ok()).unwrap_or(16.0 / 9.0);
+        window::set_pip(self.parent, on, aspect)?;
         if on {
-            aspect = self.mpv.get("video-params/aspect").and_then(|v| v.parse().ok()).unwrap_or(aspect);
             for side in ["left", "top", "right", "bottom"] {
-                let _ = self.mpv.set(&format!("video-margin-ratio-{side}"), "0");
+                self.mpv.set(&format!("video-margin-ratio-{side}"), "0")?;
             }
         }
-        window::set_pip(self.parent, on, aspect);
-        let _ = self.mpv.command(&["script-message", PIP_MODE_MESSAGE, if on { "on" } else { "off" }]);
+        self.mpv.command(&["script-message", PIP_MODE_MESSAGE, if on { "on" } else { "off" }])
     }
 
     #[cfg(target_os = "macos")]
