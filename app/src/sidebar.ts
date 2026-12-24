@@ -15,24 +15,26 @@ function apply() {
   document.documentElement.classList.toggle("rail-collapsed", !open);
 }
 
-const sliding = (rail: HTMLElement) =>
-  rail.getAnimations().some(a => a instanceof CSSTransition && a.transitionProperty === "width" && a.playState === "running");
+let slides = 0;
 
 function followSlide() {
   const rail = document.querySelector<HTMLElement>(".rail");
-  if (!rail || !sliding(rail)) {
+  const slide = rail
+    ?.getAnimations()
+    .find(a => a instanceof CSSTransition && a.transitionProperty === "width" && a.playState === "running");
+  if (!slide) {
     forcePlace();
     return;
   }
+  const mine = ++slides;
   startTracking();
-  const done = (e: TransitionEvent) => {
-    if (e.target !== rail || e.propertyName !== "width" || sliding(rail)) return;
-    rail.removeEventListener("transitionend", done);
-    rail.removeEventListener("transitioncancel", done);
-    stopTracking();
+  const done = () => {
+    if (mine === slides) stopTracking();
   };
-  rail.addEventListener("transitionend", done);
-  rail.addEventListener("transitioncancel", done);
+  slide.finished.then(done, e => {
+    if (!(e instanceof DOMException && e.name === "AbortError")) console.error("the sidebar slide failed", e);
+    done();
+  });
 }
 
 export function toggleSidebar() {
