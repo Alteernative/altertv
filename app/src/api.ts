@@ -41,7 +41,7 @@ export interface TreeChannel {
 }
 
 export interface Groups {
-  library: { favourites: number; recent: number; reminders: number };
+  library: { favourites: number; recent: number };
   groups: Group[];
 }
 
@@ -127,6 +127,7 @@ export interface UpdateInfo {
   current: string;
   notes: string | null;
   date: number | null;
+  needs: string | null;
 }
 
 export interface ImportProgress {
@@ -140,7 +141,7 @@ export interface ImportDone {
   sourceId: number;
   ok: boolean;
   error?: string;
-  summary?: { groups: number; channels: number; programmes: number; unsupported?: number; titles: number; seconds: number };
+  summary?: { groups: number; channels: number; programmes: number; unsupported?: number; titles: number; seconds: number; warnings?: string[] };
 }
 
 export interface Track {
@@ -175,6 +176,7 @@ export interface TrackPref {
 }
 
 export interface PlayerStats {
+  request: number | null;
   props: Record<string, string | number | boolean | Record<string, unknown> | Track[] | undefined> & {
     "track-list"?: Track[];
     "demuxer-cache-state"?: { "fw-bytes"?: number; "cache-duration"?: number; "total-bytes"?: number };
@@ -336,7 +338,7 @@ export const api = {
   updateSource: (id: number, src: NewSource) => invoke<void>("update_source", { id, src }),
   deleteSource: (id: number) => invoke<void>("delete_source", { id }),
   refreshSource: (id: number, epg: boolean) => invoke<void>("refresh_source", { id, epg }),
-  groups: (now: number) => invoke<Groups>("get_groups", { now }),
+  groups: () => invoke<Groups>("get_groups"),
   setGroupsHidden: (sourceId: number, extIds: string[], hidden: boolean) =>
     invoke<number>("set_groups_hidden", { sourceId, extIds, hidden }),
   renameGroup: (sourceId: number, extId: string, name: string | null) => invoke<void>("rename_group", { sourceId, extId, name }),
@@ -372,20 +374,20 @@ export const api = {
   pauseRecording: () => invoke<void>("pause_recording"),
   resumeRecording: () => invoke<void>("resume_recording"),
   recordingState: () => invoke<{ id: number | null; paused: boolean }>("recording_state"),
-  playRecording: (id: number) => invoke<void>("play_recording", { id }),
+  playRecording: (id: number, request: number) => invoke<void>("play_recording", { id, request }),
   showRecordingInFolder: (id: number) => invoke<void>("show_recording_in_folder", { id }),
   cancelRecording: (id: number) => invoke<void>("cancel_recording", { id }),
   deleteRecording: (id: number, removeFile: boolean) => invoke<void>("delete_recording", { id, removeFile }),
-  playChannel: (id: number) => invoke<void>("play_channel", { id }),
-  playCatchup: (id: number, start: number, stop: number, offset?: number) =>
-    invoke<void>("play_catchup", { id, start, stop, offset }),
+  playChannel: (id: number, request: number) => invoke<void>("play_channel", { id, request }),
+  playCatchup: (id: number, start: number, stop: number, request: number, offset?: number) =>
+    invoke<void>("play_catchup", { id, start, stop, offset, request }),
   vodCategories: (kind: VodKind) => invoke<VodCategory[]>("vod_categories", { kind }),
   vodItems: (sourceId: number, kind: VodKind, cat: number, sort: string, refresh: boolean) =>
     invoke<VodItems>("vod_items", { sourceId, kind, cat, sort, refresh }),
   movieInfo: (sourceId: number, id: number, refresh = false) => invoke<MovieDetail>("movie_info", { sourceId, id, refresh }),
   seriesInfo: (sourceId: number, id: number, refresh = false) => invoke<SeriesDetail>("series_info", { sourceId, id, refresh }),
-  playVod: (sourceId: number, kind: "movie" | "episode", id: number, ext: string, start?: number, tracks?: TrackKey | null) =>
-    invoke<void>("play_vod", { sourceId, kind, id, ext, start: start ?? null, tracks: tracks ?? null }),
+  playVod: (sourceId: number, kind: "movie" | "episode", id: number, ext: string, request: number, start?: number, tracks?: TrackKey | null) =>
+    invoke<void>("play_vod", { sourceId, kind, id, ext, start: start ?? null, tracks: tracks ?? null, request }),
   getTrackPref: (sourceId: number, key: TrackKey) => invoke<TrackPref | null>("get_track_pref", { sourceId, key }),
   saveTrackPref: (sourceId: number, key: TrackKey, which: "audio" | "sub", lang: string | null, hint: string | null) =>
     invoke<void>("save_track_pref", { sourceId, key, which, lang, hint }),
@@ -413,7 +415,6 @@ export const api = {
 export interface RecordingItem {
   id: number;
   sourceId: number;
-  channelId: number;
   channel: string;
   title: string;
   start: number;
@@ -443,10 +444,33 @@ export interface RecordingStarted {
   catchup: boolean;
   title: string;
   channel: string;
+  start: number;
+  stop: number;
+}
+
+export interface PlayerEvent {
+  request: number | null;
+  name: string;
+}
+
+export interface PlayerEnded {
+  request: number | null;
+  reason: number;
+  error: number;
+  detail: string | null;
+}
+
+export interface PlayerReconnecting {
+  request: number | null;
+  attempt: number;
+  max: number;
+  wait: number;
+  detail: string | null;
 }
 
 export const on = {
-  appHidden: (f: () => void): Promise<UnlistenFn> => listen("app-hidden", () => f()),
+  recordingStreamClosed: (f: (request: number | null) => void): Promise<UnlistenFn> => listen<number | null>("recording-stream-closed", e => f(e.payload)),
+  appHidden: (f: (kept: boolean) => void): Promise<UnlistenFn> => listen<boolean>("app-hidden", e => f(e.payload)),
   updateProgress: (f: (p: { downloaded: number; total: number | null }) => void): Promise<UnlistenFn> =>
     listen<{ downloaded: number; total: number | null }>("update-progress", e => f(e.payload)),
   updateInstalling: (f: () => void): Promise<UnlistenFn> => listen("update-installing", () => f()),
@@ -455,15 +479,17 @@ export const on = {
   recordingStarted: (f: (p: RecordingStarted) => void): Promise<UnlistenFn> =>
     listen<RecordingStarted>("recording-started", e => f(e.payload)),
   recordingChanged: (f: (id: number) => void): Promise<UnlistenFn> => listen<number>("recording-changed", e => f(e.payload)),
+  recordingSize: (f: (p: { id: number; size: number }) => void): Promise<UnlistenFn> =>
+    listen<{ id: number; size: number }>("recording-size", e => f(e.payload)),
   importProgress: (f: (p: ImportProgress) => void): Promise<UnlistenFn> => listen<ImportProgress>("import-progress", e => f(e.payload)),
   importDone: (f: (p: ImportDone) => void): Promise<UnlistenFn> => listen<ImportDone>("import-done", e => f(e.payload)),
-  playerEvent: (f: (name: string) => void): Promise<UnlistenFn> => listen<string>("player-event", e => f(e.payload)),
+  sourcesChanged: (f: () => void): Promise<UnlistenFn> => listen<number>("sources-changed", () => f()),
+  playerEvent: (f: (e: PlayerEvent) => void): Promise<UnlistenFn> => listen<PlayerEvent>("player-event", e => f(e.payload)),
   pipChanged: (f: (on: boolean) => void): Promise<UnlistenFn> => listen<boolean>("pip-changed", e => f(e.payload)),
   vodSynced: (f: (d: { sourceId: number; kind: VodKind; ok: boolean }) => void): Promise<UnlistenFn> =>
     listen<{ sourceId: number; kind: VodKind; ok: boolean }>("vod-synced", e => f(e.payload)),
-  playerEnded: (f: (p: { reason: number; error: number; detail?: string | null }) => void): Promise<UnlistenFn> =>
-    listen<{ reason: number; error: number; detail?: string | null }>("player-ended", e => f(e.payload)),
-  playerReconnecting: (f: (p: { attempt: number; max: number; wait: number; detail?: string | null }) => void): Promise<UnlistenFn> =>
-    listen<{ attempt: number; max: number; wait: number; detail?: string | null }>("player-reconnecting", e => f(e.payload)),
+  playerEnded: (f: (p: PlayerEnded) => void): Promise<UnlistenFn> => listen<PlayerEnded>("player-ended", e => f(e.payload)),
+  playerReconnecting: (f: (p: PlayerReconnecting) => void): Promise<UnlistenFn> =>
+    listen<PlayerReconnecting>("player-reconnecting", e => f(e.payload)),
   playerStats: (f: (s: PlayerStats) => void): Promise<UnlistenFn> => listen<PlayerStats>("player-stats", e => f(e.payload)),
 };

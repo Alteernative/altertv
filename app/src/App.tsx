@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { cancelRecordingWarning, init, openUpdates, refreshConnections, setView, toast } from "./actions";
+import { cancelRecordingWarning, init, openUpdates, refreshConnections, safely, setView, toast } from "./actions";
 import { Icon } from "./components/Icon";
 import { LiveView } from "./components/LiveView";
 import { Player } from "./components/Player";
@@ -10,7 +10,7 @@ import { ShortcutsDialog } from "./components/Shortcuts";
 import { Detail, VodView } from "./components/VodView";
 import { onKeyDown } from "./keys";
 import { toggleSidebar, useSidebarOpen } from "./sidebar";
-import { set, subscribe, get, updatePending, updatePercent, useStore, type UpdateUI, type View } from "./store";
+import { set, subscribe, get, updatePending, updatePercent, useStore, type State, type UpdateUI, type View } from "./store";
 import { cx, errText } from "./util";
 import { useVideoPlacement } from "./video";
 
@@ -156,7 +156,7 @@ function ConnectionCounter() {
     <button
       className={cx("cons-pill", full && !cons.thisDevice && !cons.recentOwn && "full")}
       title="Connections in use on your account, according to your provider; it can take a minute to update. Click to check again."
-      onClick={() => refreshConnections(true)}
+      onClick={() => refreshConnections(true, true)}
     >
       <b>{cons.active} / {cons.max}</b> Connections in use{who}
     </button>
@@ -178,7 +178,7 @@ function ContextMenu() {
           disabled={it.disabled}
           onClick={() => {
             set({ menu: null });
-            it.run();
+            safely(it.run);
           }}
         >
           {it.label}
@@ -188,24 +188,25 @@ function ContextMenu() {
   );
 }
 
+type RecWarn = NonNullable<State["recWarn"]>;
+
+const secondsLeft = (w: RecWarn) => Math.max(0, Math.ceil(w.seconds - (Date.now() - w.at) / 1000));
+
 function RecordingBanner() {
   const w = useStore(s => s.recWarn);
-  const [left, setLeft] = useState(0);
+  return w ? <RecordingCountdown key={`${w.id}:${w.at}`} w={w} /> : null;
+}
+
+function RecordingCountdown({ w }: { w: RecWarn }) {
+  const [left, setLeft] = useState(() => secondsLeft(w));
   useEffect(() => {
-    if (!w) return;
-    const tick = () => {
-      const l = Math.ceil(w.seconds - (Date.now() - w.at) / 1000);
+    const t = window.setInterval(() => {
+      const l = secondsLeft(w);
       if (l <= 0) set({ recWarn: null });
-      setLeft(Math.max(0, l));
-    };
-    const first = window.setTimeout(tick, 0);
-    const t = window.setInterval(tick, 250);
-    return () => {
-      clearTimeout(first);
-      clearInterval(t);
-    };
+      setLeft(l);
+    }, 250);
+    return () => clearInterval(t);
   }, [w]);
-  if (!w) return null;
   return (
     <div className="rec-banner" role="alertdialog" aria-live="assertive">
       <span className="rec-dot" />

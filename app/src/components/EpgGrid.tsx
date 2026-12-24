@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Channel, Prog } from "../api";
 import { activate } from "../keys";
-import { channelMenu, hasReminder, moveChannel, NO_PROG, openMenu, reminderMenu, rowProgs, selected, tune, windowRange } from "../actions";
+import { channelMenu, hasReminder, moveChannel, NO_PROG, openMenu, reminderMenu, rowProgs, safely, selected, tune, userMoved, windowRange } from "../actions";
 import { catchupOk, ensureEpg } from "../epg";
 import { get, set, useStore } from "../store";
 import { startRowDrag } from "../drag";
@@ -10,16 +10,23 @@ import { cx, fmt, fmtDay } from "../util";
 import { Icon, Logo } from "./Icon";
 
 export const PPM = 6.4;
-const HEAD = 34;
 const NOW_LEAD = 2.2 * 30 * PPM;
 const OVERSCAN_ROWS = 6;
 const TIME_MARGIN = 2 * 3600;
 
 
-const cssPx = (name: string, fallback: number) => {
-  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
-  return Number.isFinite(v) ? v : fallback;
-};
+const cssPx = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+
+const readDims = () => ({ rowH: cssPx("--row"), chanW: cssPx("--chan"), head: cssPx("--epg-head"), gap: cssPx("--epg-gap") });
+
+interface Viewport {
+  left: number;
+  top: number;
+  w: number;
+  h: number;
+}
+
+const measure = (el: HTMLElement): Viewport => ({ left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight });
 
 export function EpgGrid() {
   const channels = useStore(s => s.channels);
@@ -32,24 +39,28 @@ export function EpgGrid() {
   const playing = useStore(s => s.playing);
   const reorder = useStore(s => s.reorder);
   useStore(s => s.epgVersion);
+  const generation = useStore(s => s.epgGeneration);
   useStore(s => s.reminders);
   useStore(s => s.range);
 
   const ref = useRef<HTMLDivElement>(null);
-  const [vp, setVp] = useState({ left: 0, top: 0, w: 1200, h: 600 });
-  const [dims, setDims] = useState({ rowH: 58, chanW: 232 });
+  const [vp, setVp] = useState<Viewport | null>(null);
+  const [dims, setDims] = useState(readDims);
   const { W0, W1 } = windowRange();
   const X = useCallback((t: number) => ((Math.max(W0, Math.min(W1, t)) - W0) / 60) * PPM, [W0, W1]);
   const width = ((W1 - W0) / 60) * PPM;
 
   useLayoutEffect(() => {
-    setDims({ rowH: cssPx("--row", 58), chanW: cssPx("--chan", 232) });
+    setDims(d => {
+      const n = readDims();
+      return n.rowH === d.rowH && n.chanW === d.chanW && n.head === d.head && n.gap === d.gap ? d : n;
+    });
   }, [density]);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setVp(v => ({ ...v, w: el.clientWidth, h: el.clientHeight })));
+    const ro = new ResizeObserver(() => setVp(measure(el)));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -58,15 +69,16 @@ export function EpgGrid() {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.scrollTop = Math.max(0, row * dims.rowH - el.clientHeight / 3);
+    el.scrollTop = Math.max(0, row * dims.rowH - (el.clientHeight - dims.head) / 3);
     el.scrollLeft = Math.max(0, X(get().ft) - NOW_LEAD);
-    setVp({ left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight });
+    setVp(measure(el));
   }, [groupKey]);
 
-  const r0 = Math.max(0, Math.floor((vp.top - HEAD) / dims.rowH) - OVERSCAN_ROWS);
-  const r1 = Math.min(channels.length, Math.ceil((vp.top + vp.h) / dims.rowH) + OVERSCAN_ROWS);
-  const t0 = W0 + (vp.left / PPM) * 60 - TIME_MARGIN;
-  const t1 = W0 + ((vp.left + vp.w) / PPM) * 60 + TIME_MARGIN;
+  const r0 = vp ? Math.max(0, Math.floor((vp.top - dims.head) / dims.rowH) - OVERSCAN_ROWS) : 0;
+  const r1 = vp ? Math.min(channels.length, Math.ceil((vp.top + vp.h) / dims.rowH) + OVERSCAN_ROWS) : 0;
+  const left = vp?.left ?? 0;
+  const t0 = W0 + (left / PPM) * 60 - TIME_MARGIN;
+  const t1 = W0 + ((left + (vp?.w ?? 0)) / PPM) * 60 + TIME_MARGIN;
 
   const ft = get().ft;
   const ftHour = Math.floor(ft / 3600);
@@ -77,24 +89,27 @@ export function EpgGrid() {
     if (!vis.length) return;
     ensureEpg(vis, Math.max(W0, t0Hour * 3600 - 6 * 3600), Math.min(W1, t1Hour * 3600 + 7 * 3600));
     ensureEpg(vis, Math.max(W0, ftHour * 3600 - 6 * 3600), Math.min(W1, ftHour * 3600 + 7 * 3600));
-  }, [channels, r0, r1, t0Hour, t1Hour, ftHour, W0, W1]);
+  }, [channels, r0, r1, t0Hour, t1Hour, ftHour, W0, W1, generation]);
 
   const sel = selected();
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || !sel.p || !takeScrollRequest()) return;
-    const top = HEAD + row * dims.rowH;
-    if (top < el.scrollTop + HEAD) el.scrollTop = top - HEAD;
+    if (!el || !sel.p) return;
+    const to = takeScrollRequest();
+    if (!to) return;
+    const top = dims.head + row * dims.rowH;
+    if (top < el.scrollTop + dims.head) el.scrollTop = top - dims.head;
     else if (top + dims.rowH > el.scrollTop + el.clientHeight) el.scrollTop = top + dims.rowH - el.clientHeight;
+    if (to === "row") return;
     const x0 = X(sel.p[1]), x1 = X(sel.p[2]);
     const viewL = el.scrollLeft, viewW = el.clientWidth - dims.chanW;
-    if (x0 < viewL) el.scrollLeft = Math.max(0, x0 - 8);
-    else if (x1 > viewL + viewW) el.scrollLeft = Math.min(x0 - 8, x1 - viewW + 8);
+    if (x0 < viewL) el.scrollLeft = Math.max(0, x0 - dims.gap);
+    else if (x1 > viewL + viewW) el.scrollLeft = Math.min(x0 - dims.gap, x1 - viewW + dims.gap);
   });
 
   const onScroll = () => {
     const el = ref.current;
-    if (el) setVp({ left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight });
+    if (el) setVp(measure(el));
   };
 
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
@@ -107,14 +122,14 @@ export function EpgGrid() {
       from,
       count: channels.length,
       rowH: dims.rowH,
-      top: HEAD,
+      top: dims.head,
       onTarget: to => setDrag(d => (to === null ? null : d && d.to === to ? d : { from, to })),
-      onDrop: moveChannel,
+      onDrop: (from, to) => safely(moveChannel, from, to),
     });
   };
 
   const nowX = X(now);
-  const nowAway = now >= W0 && now <= W1 && (nowX < vp.left || nowX > vp.left + vp.w - dims.chanW);
+  const nowAway = !!vp && now >= W0 && now <= W1 && (nowX < vp.left || nowX > vp.left + vp.w - dims.chanW);
   const backToNow = () => {
     set({ ft: get().now, progId: null });
     const el = ref.current;
@@ -136,7 +151,7 @@ export function EpgGrid() {
 
   return (
     <div className={cx("epg", reorder && group.kind === "group" && "reorder")} ref={ref} tabIndex={-1} onScroll={onScroll}>
-      <div className="epg-inner" style={{ width: `calc(var(--chan) + ${width}px)`, height: HEAD + channels.length * dims.rowH }}>
+      <div className="epg-inner" style={{ width: `calc(var(--chan) + ${width}px)`, height: dims.head + channels.length * dims.rowH }}>
         <div className="tl">
           <div className={cx("corner", reorder && "hint")}>
             {reorder ? (
@@ -162,7 +177,7 @@ export function EpgGrid() {
             key={c.id}
             c={c}
             r={r0 + i}
-            top={HEAD + (r0 + i) * dims.rowH}
+            top={dims.head + (r0 + i) * dims.rowH}
             width={width}
             sel={r0 + i === row}
             selId={r0 + i === row ? sel.p?.[0] ?? null : null}
@@ -175,7 +190,7 @@ export function EpgGrid() {
             onGrab={grab}
           />
         ))}
-        {drag && <div className="dropline" style={{ top: HEAD + drag.to * dims.rowH - 2, left: vp.left }} />}
+        {drag && <div className="dropline" style={{ top: dims.head + drag.to * dims.rowH, left }} />}
         <div className="nowline" style={{ left: `calc(var(--chan) + ${nowX}px)` }} />
       </div>
     </div>
@@ -194,8 +209,9 @@ function Row(props: {
       <div
         className="ch"
         onClick={() => {
+          userMoved();
           set({ row: r, progId: null, ft: get().now, zone: "grid" });
-          tune(c);
+          safely(tune, c);
         }}
         onPointerDown={e => onGrab(e, r)}
         onDragStart={e => e.preventDefault()}
@@ -244,6 +260,7 @@ function Block({ c, p, r, sel, now, X }: { c: Channel; p: Prog; r: number; sel: 
   const remind = !none && p[1] > now && hasReminder(c, p);
   const style = { left: X(p[1]), width: w, ["--pct" as string]: `${pct}%` };
   const onClick = () => {
+    userMoved();
     set({ row: r, progId: p[0], ft: Math.max(p[1], get().now - 1) + (p[1] < get().now ? 0 : 1), zone: "grid" });
   };
   const onMenu = (e: React.MouseEvent) => {
@@ -252,7 +269,7 @@ function Block({ c, p, r, sel, now, X }: { c: Channel; p: Prog; r: number; sel: 
   };
   const onDouble = () => {
     onClick();
-    activate();
+    safely(activate);
   };
   if (w < 46) {
     return <div className={cx("pg", cls, "tiny", sel && "sel", remind && "remind")} title={`${p[3]} · ${fmt(p[1])}`} style={style} onClick={onClick} onDoubleClick={onDouble} onContextMenu={onMenu} />;

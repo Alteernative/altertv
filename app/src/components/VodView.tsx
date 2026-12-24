@@ -1,12 +1,12 @@
 import { useEffect, useRef } from "react";
 import type { ContinueItem, Episode, MovieDetail, Resume, SeriesDetail, Tech, VodItem } from "../api";
-import { openMenu } from "../actions";
+import { openMenu, safely } from "../actions";
 import { useStore } from "../store";
 import { cx, hms, imgSrc } from "../util";
 import {
   refreshContinue, closeDetail, epCode, openDetail, playEpisode, playMovie, resumeEpisode, selectCategory, setSeason, setSort, showMore, SORTS, toggleWatched,
 } from "../vod";
-import { Icon } from "./Icon";
+import { Icon, Img } from "./Icon";
 import { codecName } from "./Player";
 
 const resLabel = (t: Tech) => {
@@ -52,7 +52,7 @@ const canResume = (r: Resume | null) => !!r && !r.watched && r.pos >= 30;
 
 function Poster({ it }: { it: VodItem }) {
   return (
-    <button className={cx("poster", it.watched && "watched")} data-vod onClick={() => openDetail(it)}>
+    <button className={cx("poster", it.watched && "watched")} data-vod onClick={() => safely(openDetail, it)}>
       <div className="img">
         {it.rating ? (
           <span className="rt">
@@ -61,8 +61,7 @@ function Poster({ it }: { it: VodItem }) {
           </span>
         ) : null}
         {it.quality && <span className="ql">{it.quality}</span>}
-        {it.poster && <img loading="lazy" src={imgSrc(it.poster)} alt="" onError={e => e.currentTarget.remove()} />}
-        {!it.poster && <span className="ph">{it.title}</span>}
+        <Img src={it.poster} lazy fallback={<span className="ph">{it.title}</span>} />
         {it.progress != null && !it.watched && it.progress > 0.01 && (
           <div className="pbar">
             <i style={{ width: `${Math.min(100, it.progress * 100).toFixed(0)}%` }} />
@@ -78,11 +77,11 @@ function Poster({ it }: { it: VodItem }) {
 
 function ContinueCard({ c }: { c: ContinueItem }) {
   const open = () =>
-    openDetail({ sourceId: c.sourceId, kind: c.kind === "movie" ? "movie" : "series", id: c.kind === "movie" ? c.id : c.parent ?? c.id, title: c.title });
+    safely(openDetail, { sourceId: c.sourceId, kind: c.kind === "movie" ? "movie" : "series", id: c.kind === "movie" ? c.id : c.parent ?? c.id, title: c.title });
   const [main, ...rest] = c.title.split(" · ");
   return (
     <button className="cwc" data-vod onClick={open}>
-      {c.poster ? <img src={imgSrc(c.poster)} alt="" onError={e => e.currentTarget.remove()} /> : null}
+      <Img src={c.poster} fallback={null} />
       <div className="o">
         <b>{c.kind === "movie" ? c.title : main}</b>
         <small>{[...rest, leftText(c)].join(" · ")}</small>
@@ -109,7 +108,7 @@ function Categories() {
           key={`${c.sourceId}:${c.id}`}
           data-cat
           className={cx("grp", v.cat?.id === c.id && v.cat.sourceId === c.sourceId && "on")}
-          onClick={() => selectCategory(c.sourceId, c.id)}
+          onClick={() => safely(selectCategory, c.sourceId, c.id)}
           title={c.fetched ? undefined : "Opens the list from the provider (one request)"}
         >
           <span className="flag">{c.cc || "··"}</span>
@@ -124,8 +123,7 @@ function Categories() {
 export function VodView() {
   const v = useStore(s => s.vod);
   useEffect(() => {
-    const t = window.setInterval(() => refreshContinue(), 5000);
-    return () => clearInterval(t);
+    void refreshContinue();
   }, []);
   const gridRef = useRef<HTMLDivElement>(null);
   const isM = v.kind === "movie";
@@ -142,7 +140,7 @@ export function VodView() {
       <div className="vod-head">
         <h2>{isM ? "Movies" : "Series"}</h2>
         {SORTS.map(([k, label]) => (
-          <button key={k} className={cx("chip", v.sort === k && "on")} onClick={() => setSort(k)}>
+          <button key={k} className={cx("chip", v.sort === k && "on")} onClick={() => safely(setSort, k)}>
             {label}
           </button>
         ))}
@@ -150,7 +148,7 @@ export function VodView() {
           {cat ? `${v.items.length} ${isM ? "movies" : "series"}${cat.fetched ? ` · list from ${new Date(cat.fetched * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}` : ""}${v.updating ? " · updating…" : ""}` : ""}
         </span>
         {cat && (
-          <button className="btn sm" onClick={() => selectCategory(cat.sourceId, cat.id, true)} disabled={v.loading} title="Download this category again (one request)">
+          <button className="btn sm" onClick={() => safely(selectCategory, cat.sourceId, cat.id, true)} disabled={v.loading} title="Download this category again (one request)">
             <Icon id="refresh" sm /> Refresh
           </button>
         )}
@@ -242,15 +240,15 @@ function MoviePage({ d }: { d: MovieDetail }) {
       <Header kind="Movie" d={d} extra={dur(d.duration)} />
       <Badges t={d.tech} ext={d.ext} />
       <div className="btns">
-        <button className="btn pri" autoFocus onClick={() => playMovie(d)}>
+        <button className="btn pri" autoFocus onClick={() => safely(playMovie, d)}>
           <Icon id="play" sm fill /> {canResume(r) ? `Resume ${hms(r!.pos)}` : "Play"}
         </button>
         {canResume(r) && (
-          <button className="btn" onClick={() => playMovie(d, true)}>
+          <button className="btn" onClick={() => safely(playMovie, d, true)}>
             <Icon id="catchup" sm /> From start
           </button>
         )}
-        <button className="btn" onClick={() => toggleWatched(d.sourceId, "movie", d.id, !r?.watched, meta)}>
+        <button className="btn" onClick={() => safely(toggleWatched, d.sourceId, "movie", d.id, !r?.watched, meta)}>
           <Icon id={r?.watched ? "x" : "check"} sm /> {r?.watched ? "Mark unwatched" : "Mark watched"}
         </button>
       </div>
@@ -275,7 +273,7 @@ function EpisodeRow({ d, e }: { d: SeriesDetail; e: Episode }) {
     <button
       className={cx("ep", r?.watched && "watched")}
       data-ep
-      onClick={() => playEpisode(d, e)}
+      onClick={() => safely(playEpisode, d, e)}
       onContextMenu={ev =>
         openMenu(ev, [
           { label: canResume(r) ? `Resume ${hms(r!.pos)}` : "Play", run: () => playEpisode(d, e) },
@@ -285,7 +283,7 @@ function EpisodeRow({ d, e }: { d: SeriesDetail; e: Episode }) {
       }
     >
       <span className="no">{e.num}</span>
-      {e.still ? <img loading="lazy" src={imgSrc(e.still)} alt="" onError={ev => ev.currentTarget.replaceWith(Object.assign(document.createElement("span"), { className: "noimg" }))} /> : <span className="noimg" />}
+      <Img src={e.still} lazy fallback={<span className="noimg" />} />
       <span>
         <span className="d">{[dur(e.duration), tech, e.aired].filter(Boolean).join(" · ")}</span>
         <b>{e.title}</b>
@@ -311,7 +309,7 @@ function SeriesPage({ d, season }: { d: SeriesDetail; season: number }) {
       {first && <Badges t={first.tech} ext={first.ext} />}
       <div className="btns">
         {next && (
-          <button className="btn pri" autoFocus onClick={() => playEpisode(d, next)}>
+          <button className="btn pri" autoFocus onClick={() => safely(playEpisode, d, next)}>
             <Icon id="play" sm fill /> {canResume(next.resume) ? `Resume ${epCode(next)}` : `Play ${epCode(next)}`}
           </button>
         )}
@@ -353,7 +351,7 @@ export function Detail() {
       </button>
       {bd && <div className={cx("bd", !d?.backdrop && "blur")} style={{ backgroundImage: `url("${bd}")` }} />}
       <div className="wrap">
-        {d?.poster ? <img src={imgSrc(d.poster)} alt="" onError={e => (e.currentTarget.style.visibility = "hidden")} /> : <span className="poster-ph" />}
+        <Img src={d?.poster} fallback={<span className="poster-ph" />} />
         <div>
           {det.kind === "loading" && (
             <>

@@ -83,8 +83,14 @@ pub fn host_key(u: &Url) -> Option<String> {
     u.host_str().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
 }
 
-pub fn reachable(u: &Url, trusted: &[String]) -> Result<(), String> {
-    let host = host_key(u).ok_or("invalid address")?;
+#[derive(Debug, PartialEq)]
+pub enum Unreachable {
+    Refused(String),
+    Unresolved(String),
+}
+
+pub fn reachable(u: &Url, trusted: &[String]) -> Result<(), Unreachable> {
+    let host = host_key(u).ok_or_else(|| Unreachable::Refused("invalid address".into()))?;
     if trusted.iter().any(|t| t.eq_ignore_ascii_case(&host)) {
         return Ok(());
     }
@@ -93,13 +99,16 @@ pub fn reachable(u: &Url, trusted: &[String]) -> Result<(), String> {
         Some(Host::Ipv6(v)) => vec![IpAddr::V6(v)],
         Some(Host::Domain(d)) => (d, u.port_or_known_default().unwrap_or(80))
             .to_socket_addrs()
-            .map_err(|e| format!("can't resolve {d}: {e}"))?
+            .map_err(|e| Unreachable::Unresolved(format!("can't resolve {d}: {e}")))?
             .map(|a| a.ip())
             .collect(),
         None => vec![],
     };
-    if ips.is_empty() || !ips.into_iter().all(is_public) {
-        return Err(format!("{host} is on a private network and isn't one of your playlist's servers"));
+    if ips.is_empty() {
+        return Err(Unreachable::Unresolved(format!("can't resolve {host}: no address")));
+    }
+    if !ips.into_iter().all(is_public) {
+        return Err(Unreachable::Refused(format!("{host} is on a private network and isn't one of your playlist's servers")));
     }
     Ok(())
 }

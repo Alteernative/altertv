@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
+import type { UnlistenFn } from "@tauri-apps/api/event";
 import { api, on, type RecordingItem } from "../api";
-import { chooseRecordingsFolder, playRecording, toast } from "../actions";
+import { chooseRecordingsFolder, playRecording, safely, toast } from "../actions";
 import { useStore } from "../store";
-import { cx, errText, fmt, fmtDay, hms } from "../util";
+import { cx, errText, fmt, fmtDay, hms, latest } from "../util";
 import { Icon, Logo } from "./Icon";
 
 type Filter = "all" | "recording" | "coming" | "saved" | "other";
@@ -41,6 +42,26 @@ function until(t: number, now: number) {
   if (s < 90) return `in ${s} s`;
   if (s < 5400) return `in ${Math.round(s / 60)} min`;
   return `in ${Math.round(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+}
+
+function listening(registered: Promise<UnlistenFn>, what: string, ready?: () => void) {
+  let gone = false;
+  let stop: UnlistenFn | null = null;
+  registered.then(
+    f => {
+      if (gone) return f();
+      stop = f;
+      ready?.();
+    },
+    e => {
+      toast(`Couldn't follow ${what}: ${errText(e)}`);
+      if (!gone) ready?.();
+    },
+  );
+  return () => {
+    gone = true;
+    stop?.();
+  };
 }
 
 function Card({ r, now }: { r: RecordingItem; now: number }) {
@@ -90,7 +111,7 @@ function Card({ r, now }: { r: RecordingItem; now: number }) {
         )}
         {r.status === "done" && r.file && (
           <>
-            <button className="btn sm pri" onClick={() => playRecording(r)}><Icon id="play" sm fill /> Play</button>
+            <button className="btn sm pri" onClick={() => safely(playRecording, r)}><Icon id="play" sm fill /> Play</button>
             <button className="btn sm" onClick={() => act(api.showRecordingInFolder(r.id))}><Icon id="folder" sm /> Show in folder</button>
           </>
         )}
@@ -111,17 +132,33 @@ export function RecordingsView() {
   const [filter, setFilter] = useState<Filter>("all");
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
-    const load = () => api.listRecordings().then(setList, () => undefined);
-    load();
-    api.getSetting("recordings_dir").then(setDir, () => undefined);
-    const t = window.setInterval(() => {
-      load();
-      setNow(Math.floor(Date.now() / 1000));
-    }, 1000);
-    const un = on.recordingChanged(() => load());
+    let live = true;
+    const loads = latest();
+    const load = () => {
+      const current = loads.begin();
+      api.listRecordings().then(
+        l => {
+          if (live && current()) setList(l);
+        },
+        e => {
+          if (live && current()) toast(errText(e));
+        },
+      );
+    };
+    api.getSetting("recordings_dir").then(
+      d => {
+        if (live) setDir(d);
+      },
+      e => toast(`Couldn't read the recordings folder: ${errText(e)}`),
+    );
+    const t = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    const unChanged = listening(on.recordingChanged(load), "recording changes", load);
+    const unSize = listening(on.recordingSize(p => setList(l => l.map(r => (r.id === p.id ? { ...r, size: p.size } : r)))), "recording sizes");
     return () => {
+      live = false;
       clearInterval(t);
-      un.then(f => f());
+      unChanged();
+      unSize();
     };
   }, []);
   const activeRec = useStore(s => s.activeRec);

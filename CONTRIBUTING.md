@@ -46,7 +46,7 @@ Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `build`. Scop
    on `main` and that the tag, the version files and the changelog agree, then waits for approval:
    open the run and **Review deployments › release › Approve**. It then builds both platforms, signs
    the update files and creates a **draft** release with the installer, the DMG, the macOS update
-   archive and `latest.json`.
+   archive, `update.json` and `latest.json`.
 4. Check the draft, then **Publish** it. That is the moment installed copies start offering the
    update; until then nobody sees it.
 

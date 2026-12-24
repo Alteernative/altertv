@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Connections, type NewSource, type SourceInfo } from "../api";
-import { checkForUpdate, chooseRecordingsFolder, installUpdate, openSettingsAt, reloadCatalogue, resetGroups, setLook, setPreferredCountry, setSearchCountries, settingsJump, toast } from "../actions";
+import { checkForUpdate, chooseRecordingsFolder, installUpdate, loadSources, openSettingsAt, reloadCatalogue, resetGroups, safely, setLook, setPreferredCountry, setSearchCountries, toast } from "../actions";
 import { CountryPicker } from "./CountryPicker";
 import { GroupTree } from "./GroupTree";
-import { set, updatePercent, useStore } from "../store";
+import { get, set, updatePercent, useStore } from "../store";
 import { THEMES, type Density } from "../themes";
-import { cx, errText, fmt, fmtDay } from "../util";
+import { cx, errText, fmt, fmtDay, latest } from "../util";
 import { Icon } from "./Icon";
 
 const n = (v: number) => v.toLocaleString();
@@ -23,21 +23,39 @@ function SourceCard({ s }: { s: SourceInfo }) {
   const busy = s.importing || !!progress;
   const [editing, setEditing] = useState(false);
   const [cons, setCons] = useState<Connections | null | "error">(null);
+  const [consReq] = useState(latest);
   const xtream = s.kind === "xtream";
   const checkCons = useCallback(
     (fresh: boolean) => {
-      if (xtream) api.accountConnections(s.id, fresh).then(setCons, () => setCons("error"));
+      if (!xtream) return;
+      const current = consReq.begin();
+      api.accountConnections(s.id, fresh).then(
+        c => {
+          if (current()) setCons(c);
+        },
+        e => {
+          if (!current()) return;
+          setCons("error");
+          if (fresh) toast(`Couldn't check the connections: ${errText(e)}`);
+          else console.error("the connections in use could not be checked", e);
+        },
+      );
     },
-    [s.id, xtream],
+    [s.id, xtream, consReq],
   );
   useEffect(() => checkCons(false), [checkCons]);
   if (editing) return <AddSource kind={s.kind} editId={s.id} onDone={() => setEditing(false)} />;
-  const refresh = (epg: boolean) =>
-    api.refreshSource(s.id, epg).then(() => set(st => ({ sources: st.sources.map(x => (x.id === s.id ? { ...x, importing: true } : x)) })), e => toast(errText(e)));
+  const refresh = (epg: boolean) => {
+    api.refreshSource(s.id, epg).catch(e => toast(errText(e)));
+  };
   const remove = async () => {
-    if (!confirm(`Remove "${s.name}" and its channels, favourites and guide?`)) return;
-    await api.deleteSource(s.id).catch(e => toast(errText(e)));
-    await reloadCatalogue();
+    if (!confirm(`Remove "${s.name}" and its channels, favourites and guide? Its scheduled recordings are cancelled; finished recordings are kept.`)) return;
+    try {
+      await api.deleteSource(s.id);
+      await reloadCatalogue();
+    } catch (e) {
+      toast(errText(e));
+    }
   };
   const info = s.info;
   return (
@@ -68,7 +86,7 @@ function SourceCard({ s }: { s: SourceInfo }) {
         <div><b>{s.lastEpg ? `${fmtDay(s.lastEpg)} ${fmt(s.lastEpg)}` : "never"}</b>Guide updated</div>
         {s.kind === "xtream" && <div><b>{s.lastVod ? `${fmtDay(s.lastVod)} ${fmt(s.lastVod)}` : "never"}</b>Movies &amp; series updated</div>}
         {xtream && cons && cons !== "error" && (
-          <div
+          <button
             className={cx("cons", cons.max > 0 && cons.active >= cons.max && !cons.thisDevice && !cons.recentOwn && "full")}
             title="According to your provider; it can take a minute to update. Click to check again."
             onClick={() => checkCons(true)}
@@ -81,7 +99,7 @@ function SourceCard({ s }: { s: SourceInfo }) {
                   ? "Connections in use (maybe your last stream)"
                   : "Connections in use (another device)"
                 : "Connections in use"}
-          </div>
+          </button>
         )}
       </div>
       {busy && (
@@ -127,7 +145,7 @@ function AddSource({ kind, editId, onDone }: { kind: "xtream" | "m3u"; editId?: 
         await api.addSource({ ...f, name: f.name || (kind === "xtream" ? "Xtream" : "Playlist") });
         toast("Playlist added · importing");
       }
-      set({ sources: await api.listSources() });
+      await loadSources();
       onDone();
     } catch (e) {
       setErr(errText(e));
@@ -184,7 +202,12 @@ function SearchCard() {
 function useSetting(key: string, def: string): [string, (v: string) => void] {
   const [v, setV] = useState(def);
   useEffect(() => {
-    api.getSetting(key).then(x => x != null && setV(x));
+    api.getSetting(key).then(
+      x => {
+        if (x != null) setV(x);
+      },
+      e => toast(`Couldn't read a setting: ${errText(e)}`),
+    );
   }, [key]);
   return [v, (x: string) => { setV(x); api.setSetting(key, x).catch(e => toast(errText(e))); }];
 }
@@ -192,7 +215,7 @@ function useSetting(key: string, def: string): [string, (v: string) => void] {
 function RecordingsFolder() {
   const [dir, setDir] = useState<string | null>(null);
   useEffect(() => {
-    api.getSetting("recordings_dir").then(setDir, () => undefined);
+    api.getSetting("recordings_dir").then(setDir, e => toast(`Couldn't read the recordings folder: ${errText(e)}`));
   }, []);
   const change = async () => {
     try {
@@ -259,7 +282,7 @@ function GroupsManager() {
                   className="btn sm danger"
                   onClick={() => {
                     setConfirming(null);
-                    resetGroups(src.id);
+                    safely(resetGroups, src.id);
                   }}
                 >
                   Reset
@@ -277,10 +300,16 @@ function GroupsManager() {
 function TrackMemory() {
   const [n, setN] = useState<number | null>(null);
   useEffect(() => {
-    api.countTrackPrefs().then(setN, () => setN(null));
+    api.countTrackPrefs().then(setN, e => toast(`Couldn't count the remembered tracks: ${errText(e)}`));
   }, []);
   const forget = async () => {
-    const removed = await api.resetTrackPrefs().catch(() => 0);
+    let removed: number;
+    try {
+      removed = await api.resetTrackPrefs();
+    } catch (e) {
+      toast(`Couldn't forget the remembered tracks: ${errText(e)}`);
+      return;
+    }
     setN(0);
     toast(removed ? `Forgot audio and subtitle choices for ${removed} ${removed === 1 ? "title" : "titles"}` : "Nothing to forget");
   };
@@ -326,6 +355,7 @@ function UpdatesCard() {
   const status =
     upd.state === "checking" ? "Checking for updates…"
       : upd.state === "current" ? `Up to date · checked at ${fmt(upd.checkedAt ?? 0)}`
+        : upd.state === "blocked" && upd.info ? `Version ${upd.info.version} is out but needs ${upd.info.needs} or newer`
         : upd.state === "available" && upd.info ? `Version ${upd.info.version} is available`
           : upd.state === "downloading" ? `Downloading ${upd.info?.version ?? "the update"}…${pct !== null ? ` ${pct}%` : ""}`
             : upd.state === "installing" ? "Installing… AlterTV will restart by itself"
@@ -378,6 +408,8 @@ const SECTIONS: [string, string][] = [
   ["set-keys", "Keyboard shortcuts"],
 ];
 
+const BY_HAND = ["wheel", "pointerdown", "keydown"];
+
 export function Settings() {
   const sources = useStore(s => s.sources);
   const theme = useStore(s => s.theme);
@@ -389,35 +421,50 @@ export function Settings() {
   const [audioOrder, setAudioOrder] = useSetting("audio_order", "french");
   const [closeMode, setCloseMode] = useSetting("close_to_tray", "1");
   const [at, setAt] = useState<string>(SECTIONS[0][0]);
-  const setRef = useCallback((el: HTMLDivElement | null) => {
+  const target = useStore(s => s.settingsAt);
+  const shown = target?.id ?? at;
+  const setRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = setRef.current;
     if (!el) return;
+    const jump = parseFloat(getComputedStyle(el).getPropertyValue("--set-jump"));
     const onScroll = () => {
-      const top = el.getBoundingClientRect().top + 90;
+      if (Math.ceil(el.scrollTop) + el.clientHeight >= el.scrollHeight) return setAt(SECTIONS[SECTIONS.length - 1][0]);
+      const line = Math.round(el.getBoundingClientRect().top + jump);
       let cur = SECTIONS[0][0];
       for (const [id] of SECTIONS) {
         const h = document.getElementById(id);
-        if (h && h.getBoundingClientRect().top <= top) cur = id;
+        if (h && Math.round(h.getBoundingClientRect().top) <= line) cur = id;
       }
-      // The last sections can't scroll up to the top: at the bottom, the one just opened (link, Edit in Search)
-      // stays current, otherwise the last one.
-      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) cur = settingsJump() ?? SECTIONS[SECTIONS.length - 1][0];
       setAt(cur);
+    };
+    const forget = () => {
+      const opened = get().settingsAt;
+      if (!opened) return;
+      setAt(opened.id);
+      set({ settingsAt: null });
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     // Scrolling by hand forgets the section that was opened.
-    for (const ev of ["wheel", "pointerdown", "keydown"]) el.addEventListener(ev, () => settingsJump(true), { passive: true });
+    for (const ev of BY_HAND) el.addEventListener(ev, forget, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      for (const ev of BY_HAND) el.removeEventListener(ev, forget);
+    };
   }, []);
   useEffect(() => {
-    const t = window.setInterval(() => api.listSources().then(s => set({ sources: s })), 2000);
-    api.listSources().then(s => set({ sources: s }));
-    return () => clearInterval(t);
+    if (!target) return;
+    document.getElementById(target.id)?.scrollIntoView({ behavior: target.smooth ? "smooth" : "auto", block: "start" });
+  }, [target]);
+  useEffect(() => {
+    loadSources().catch(e => toast(errText(e)));
   }, []);
   return (
     <section className="view on">
       <div className="set" ref={setRef}>
         <nav className="set-toc" aria-label="Settings sections">
           {SECTIONS.map(([id, label]) => (
-            <button key={id} className={cx(at === id && "on")} onClick={() => openSettingsAt(id, true)}>
+            <button key={id} className={cx(shown === id && "on")} onClick={() => openSettingsAt(id, true)}>
               {label}
             </button>
           ))}
@@ -476,7 +523,7 @@ export function Settings() {
           </div>
           <div className="opt">
             <div>Single connection<small>The current stream is always closed before another opens</small></div>
-            <Seg value="on" options={[["on", "Always on"]]} onPick={() => undefined} />
+            <small>Always on</small>
           </div>
         </div>
         <h3 id="set-search">Search</h3>

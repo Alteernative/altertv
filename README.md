@@ -201,7 +201,7 @@ testing and the code layout are described in [`app/README.md`](app/README.md).
 Your playlist login stays on your computer, in the app's local database (not
 encrypted yet; see [`SECURITY.md`](SECURITY.md)). The app connects only to your
 provider, to the logo and poster hosts your playlist lists, and to GitHub to
-check for updates (it reads `latest.json` from this repository's releases and
+check for updates (it reads `update.json` from this repository's releases and
 sends nothing about you or your playlist); logos and posters are cached on
 disk. There are no accounts and no telemetry.
 

@@ -1,4 +1,6 @@
 mod catalog;
+mod catchup;
+mod guide;
 mod recording;
 mod db;
 mod images;
@@ -14,6 +16,7 @@ mod updates;
 mod guard;
 mod net;
 mod tracks;
+mod ts;
 mod account;
 #[cfg(test)]
 mod cached_import_test;
@@ -57,16 +60,32 @@ impl DevConfig {
 pub(crate) struct AppState {
     pub(crate) db: Arc<Db>,
     player: OnceLock<Arc<Player>>,
-    pub(crate) active_rec: Mutex<Option<i64>>,
+    pub(crate) active_rec: Mutex<Option<recording::Active>>,
+    pub(crate) scheduled_start: Mutex<()>,
     pub(crate) now_playing: Mutex<Option<recording::Playing>>,
     pub(crate) stream_source: Mutex<[Option<i64>; 2]>,
-    pub(crate) rec_paused: Mutex<bool>,
     dev: DevConfig,
     importing: Mutex<HashSet<i64>>,
     http: OnceLock<Arc<HttpFetch>>,
     vod_fetch: Mutex<()>,
     vod_want: Mutex<Option<(i64, &'static str, i64)>>,
     clock_offset: i64,
+}
+
+impl AppState {
+    pub(crate) fn claim(&self, app: &AppHandle, id: i64) -> bool {
+        let claimed = self.importing.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+        if claimed {
+            let _ = app.emit("sources-changed", id);
+        }
+        claimed
+    }
+
+    pub(crate) fn release(&self, app: &AppHandle, id: i64) {
+        if self.importing.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
+            let _ = app.emit("sources-changed", id);
+        }
+    }
 }
 
 fn clock_offset(spec: Option<&str>, real_now: i64, guide: Option<(i64, i64)>) -> i64 {
@@ -230,7 +249,7 @@ fn list_sources(s: State<AppState>) -> Res<Vec<SourceInfo>> {
             "SELECT id, kind, name, url, last_refresh, last_epg, info,
                (SELECT count(*) FROM groups g WHERE g.source_id=s.id),
                (SELECT count(*) FROM channels c WHERE c.source_id=s.id),
-               (SELECT count(*) FROM programmes p WHERE p.source_id=s.id),
+               (SELECT count(*) FROM programmes p WHERE p.source_id=s.id AND p.gen=s.epg_gen),
                (SELECT count(*) FROM channels c WHERE c.source_id=s.id AND c.archive_days>0),
                (SELECT CASE WHEN count(*)=2 THEN min(CAST(v AS INTEGER)) END FROM settings
                   WHERE k IN ('vod_sync_ok_'||s.id||'_movie', 'vod_sync_ok_'||s.id||'_series'))
@@ -287,7 +306,7 @@ fn add_source(app: AppHandle, s: State<AppState>, src: NewSource) -> Res<i64> {
         return Err("URL is required".into());
     }
     check_source(&src)?;
-    let id = s.db.with(|c| {
+    let id = s.db.write(|c| {
         c.execute(
             "INSERT INTO sources(kind, name, url, username, password, epg_url) VALUES(?,?,?,?,?,?)",
             params![src.kind, src.name, src.url.trim(), src.username, src.password, src.epg_url.filter(|u| !u.trim().is_empty())],
@@ -324,7 +343,7 @@ fn update_source(app: AppHandle, s: State<AppState>, id: i64, src: NewSource) ->
         return Err("URL is required".into());
     }
     check_source(&src)?;
-    s.db.with(|c| {
+    s.db.write(|c| {
         c.execute(
             "UPDATE sources SET name=?, url=?, username=?, password=coalesce(?, password), epg_url=? WHERE id=?",
             params![
@@ -340,32 +359,61 @@ fn update_source(app: AppHandle, s: State<AppState>, id: i64, src: NewSource) ->
     start_refresh(&app, &s, id, true)
 }
 
+fn purge_guides(app: &AppHandle, only: Option<i64>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(st) = app.try_state::<AppState>() else { return };
+        let c = match db::open(&st.db.path) {
+            Ok(c) => c,
+            Err(e) => return eprintln!("[guide] cleanup skipped: {e}"),
+        };
+        let ids = match only {
+            Some(id) => vec![id],
+            None => match guide::sources_with_programmes(&c) {
+                Ok(v) => v,
+                Err(e) => return eprintln!("[guide] cleanup skipped: {e}"),
+            },
+        };
+        for id in ids {
+            if !st.claim(&app, id) {
+                continue;
+            }
+            if let Err(e) = guide::purge(&c, id) {
+                eprintln!("[guide] could not remove old programmes of source {id}: {e}");
+            }
+            st.release(&app, id);
+        }
+    });
+}
+
 #[tauri::command(async)]
-fn delete_source(s: State<AppState>, id: i64) -> Res<()> {
-    s.db.with(|c| {
-        c.execute_batch("BEGIN")?;
-        for t in ["programmes", "channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress", "group_prefs", "channel_prefs", "channel_hidden", "track_prefs"] {
-            c.execute(&format!("DELETE FROM {t} WHERE source_id=?"), [id])?;
+fn delete_source(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
+    if !s.claim(&app, id) {
+        return Err("this playlist is refreshing; remove it when the refresh has finished".into());
+    }
+    let r = (|| {
+        let _vod = s.vod_fetch.lock().map_err(|_| "lock")?;
+        let recording = s.active_rec.lock().map_err(|_| "lock")?.as_ref().is_some_and(|a| a.source_id == id);
+        if recording {
+            return Err("a recording from this playlist is running; stop it first".to_string());
         }
-        c.execute("DELETE FROM sources WHERE id=?", [id])?;
-        for f in ["channels_fts", "groups_fts", "prog_fts"] {
-            c.execute(&format!("INSERT INTO {f}({f}) VALUES('rebuild')"), [])?;
-        }
-        c.execute_batch("COMMIT")
-    })
+        s.db.write(|c| catalog::delete_source(c, id))
+    })();
+    s.release(&app, id);
+    if r.is_ok() {
+        purge_guides(&app, Some(id));
+    }
+    r
 }
 
 fn start_refresh(app: &AppHandle, s: &AppState, id: i64, with_epg: bool) -> Res<()> {
-    {
-        let mut g = s.importing.lock().map_err(|_| "lock")?;
-        if !g.insert(id) {
-            return Err("this source is already refreshing".into());
-        }
+    if !s.claim(app, id) {
+        return Err("this source is already refreshing".into());
     }
     let fetch = match s.fetcher() {
         Ok(f) => f,
         Err(e) => {
-            s.importing.lock().map_err(|_| "lock")?.remove(&id);
+            s.release(app, id);
             return Err(e);
         }
     };
@@ -378,9 +426,7 @@ fn start_refresh(app: &AppHandle, s: &AppState, id: i64, with_epg: bool) -> Res<
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| import::refresh(&path, id, with_epg, fetch.as_ref(), &emit)))
             .unwrap_or_else(|_| Err("the import stopped unexpectedly".into()));
         if let Some(st) = app.try_state::<AppState>() {
-            if let Ok(mut g) = st.importing.lock() {
-                g.remove(&id);
-            }
+            st.release(&app, id);
         }
         let payload = match r {
             Ok(sum) => serde_json::json!({ "sourceId": id, "ok": true, "summary": sum }),
@@ -397,33 +443,33 @@ fn refresh_source(app: AppHandle, s: State<AppState>, id: i64, epg: bool) -> Res
 }
 
 #[tauri::command(async)]
-fn get_groups(s: State<AppState>, now: i64) -> Res<catalog::Groups> {
-    s.db.with(|c| catalog::groups(c, now))
+fn get_groups(s: State<AppState>) -> Res<catalog::Groups> {
+    s.db.with(catalog::groups)
 }
 
 #[tauri::command(async)]
 fn set_groups_hidden(s: State<AppState>, source_id: i64, ext_ids: Vec<String>, hidden: bool) -> Res<usize> {
-    s.db.with(|c| catalog::set_groups_hidden(c, source_id, &ext_ids, hidden))
+    s.db.write(|c| catalog::set_groups_hidden(c, source_id, &ext_ids, hidden))
 }
 
 #[tauri::command(async)]
 fn rename_group(s: State<AppState>, source_id: i64, ext_id: String, name: Option<String>) -> Res<()> {
-    s.db.with(|c| catalog::rename_group(c, source_id, &ext_id, name.as_deref()))
+    s.db.write(|c| catalog::rename_group(c, source_id, &ext_id, name.as_deref()))
 }
 
 #[tauri::command(async)]
 fn set_group_order(s: State<AppState>, source_id: i64, ext_ids: Vec<String>) -> Res<()> {
-    s.db.with(|c| catalog::set_group_order(c, source_id, &ext_ids))
+    s.db.write(|c| catalog::set_group_order(c, source_id, &ext_ids))
 }
 
 #[tauri::command(async)]
 fn set_channel_order(s: State<AppState>, source_id: i64, group_ext: String, ext_keys: Vec<String>) -> Res<()> {
-    s.db.with(|c| catalog::set_channel_order(c, source_id, &group_ext, &ext_keys))
+    s.db.write(|c| catalog::set_channel_order(c, source_id, &group_ext, &ext_keys))
 }
 
 #[tauri::command(async)]
 fn reset_channel_order(s: State<AppState>, source_id: i64, group_ext: String) -> Res<usize> {
-    s.db.with(|c| catalog::reset_channel_order(c, source_id, &group_ext))
+    s.db.write(|c| catalog::reset_channel_order(c, source_id, &group_ext))
 }
 
 #[tauri::command(async)]
@@ -438,17 +484,17 @@ fn group_tree_search(s: State<AppState>, source_id: i64, query: String) -> Res<V
 
 #[tauri::command(async)]
 fn set_channels_hidden(s: State<AppState>, source_id: i64, group_ext: String, ext_keys: Vec<String>, hidden: bool) -> Res<()> {
-    s.db.with(|c| catalog::set_channels_hidden(c, source_id, &group_ext, &ext_keys, hidden))
+    s.db.write(|c| catalog::set_channels_hidden(c, source_id, &group_ext, &ext_keys, hidden))
 }
 
 #[tauri::command(async)]
 fn show_group_channels(s: State<AppState>, source_id: i64, group_ext: String) -> Res<usize> {
-    s.db.with(|c| catalog::show_group_channels(c, source_id, &group_ext))
+    s.db.write(|c| catalog::show_group_channels(c, source_id, &group_ext))
 }
 
 #[tauri::command(async)]
 fn reset_groups(s: State<AppState>, source_id: i64) -> Res<usize> {
-    s.db.with(|c| catalog::reset_groups(c, source_id))
+    s.db.write(|c| catalog::reset_groups(c, source_id))
 }
 
 #[tauri::command(async)]
@@ -490,7 +536,7 @@ fn search(s: State<AppState>, q: String, cc: String, now: i64) -> Res<search::Re
 
 #[tauri::command(async)]
 fn toggle_favourite(s: State<AppState>, source_id: i64, key: String) -> Res<bool> {
-    s.db.with(|c| catalog::toggle_favourite(c, source_id, &key))
+    s.db.write(|c| catalog::toggle_favourite(c, source_id, &key))
 }
 
 #[tauri::command(async)]
@@ -500,13 +546,12 @@ fn list_reminders(s: State<AppState>, now: i64) -> Res<Vec<Reminder>> {
 
 #[tauri::command(async)]
 fn schedule_recording(s: State<AppState>, channel_id: i64, title: String, start: i64, stop: i64) -> Res<i64> {
-    let c = s.db.conn.lock().map_err(|_| "lock")?;
-    recording::schedule(&c, channel_id, &title, start, stop)
+    s.db.write(|c| Ok(recording::schedule(c, channel_id, &title, start, stop)))?
 }
 
 #[tauri::command(async)]
 fn list_recordings(s: State<AppState>) -> Res<Vec<recording::Rec>> {
-    s.db.with(recording::list)
+    Ok(recording::with_sizes(s.db.with(recording::list)?))
 }
 
 #[tauri::command(async)]
@@ -520,16 +565,15 @@ fn stop_recording(app: AppHandle, s: State<AppState>) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn play_recording(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
-    let path = recording::file_of(&s, id)?;
-    recording::release_for_playback(&app, &s);
-    recording::set_playing(&s, None);
-    s.player()?.load_local(std::path::Path::new(&path))
+fn play_recording(app: AppHandle, s: State<AppState>, id: i64, request: u64) -> Res<()> {
+    let path = recording::file_of(&app, &s, id)?;
+    recording::release_for_playback(&app, &s)?;
+    s.player()?.load_local(std::path::Path::new(&path), Some(request))
 }
 
 #[tauri::command(async)]
 fn show_recording_in_folder(s: State<AppState>, id: i64) -> Res<()> {
-    let path = recording::file_of(&s, id)?;
+    let path = recording::shown_file_of(&s, id)?;
     #[cfg(windows)]
     let mut cmd = {
         let mut c = std::process::Command::new("explorer");
@@ -566,19 +610,19 @@ fn cancel_recording(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn delete_recording(s: State<AppState>, id: i64, remove_file: bool) -> Res<()> {
-    recording::delete(&s, id, remove_file)
+fn delete_recording(app: AppHandle, s: State<AppState>, id: i64, remove_file: bool) -> Res<()> {
+    recording::delete(&app, &s, id, remove_file)
 }
 
 #[tauri::command(async)]
 fn clear_reminders(s: State<AppState>, source_id: Option<i64>, key: Option<String>) -> Res<usize> {
     let ch = source_id.zip(key);
-    s.db.with(|c| catalog::clear_reminders(c, ch.as_ref().map(|(id, k)| (*id, k.as_str()))))
+    s.db.write(|c| catalog::clear_reminders(c, ch.as_ref().map(|(id, k)| (*id, k.as_str()))))
 }
 
 #[tauri::command(async)]
 fn toggle_reminder(s: State<AppState>, reminder: Reminder) -> Res<bool> {
-    s.db.with(|c| catalog::toggle_reminder(c, &reminder))
+    s.db.write(|c| catalog::toggle_reminder(c, &reminder))
 }
 
 #[tauri::command(async)]
@@ -671,7 +715,7 @@ fn get_track_pref(s: State<AppState>, source_id: i64, key: tracks::TrackKey) -> 
 
 #[tauri::command(async)]
 fn save_track_pref(s: State<AppState>, source_id: i64, key: tracks::TrackKey, which: String, lang: Option<String>, hint: Option<String>) -> Res<()> {
-    s.db.with(|c| Ok(tracks::save(c, source_id, &key, &which, lang.as_deref(), hint.as_deref())))?
+    s.db.write(|c| Ok(tracks::save(c, source_id, &key, &which, lang.as_deref(), hint.as_deref())))?
 }
 
 #[tauri::command(async)]
@@ -681,46 +725,56 @@ fn count_track_prefs(s: State<AppState>) -> Res<i64> {
 
 #[tauri::command(async)]
 fn reset_track_prefs(s: State<AppState>) -> Res<usize> {
-    s.db.with(tracks::reset)
+    s.db.write(tracks::reset)
+}
+
+pub(crate) fn channel_address(s: &AppState, src: &import::SourceRow, id: i64, show: Option<(i64, i64)>, format: &str) -> Res<String> {
+    let row = |r: &rusqlite::Row| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?));
+    let (url, stream, template, correction) =
+        s.db.with(|c| c.query_row("SELECT url, stream_id, catchup_url, catchup_correction FROM channels WHERE id=?", [id], row))?;
+    let xtream = stream.filter(|_| src.kind == "xtream");
+    let address = match (xtream, show) {
+        (Some(sid), None) => urls::xtream_live(&src.addr, sid, format),
+        (Some(sid), Some((start, stop))) => urls::xtream_catchup(&src.addr, sid, start, stop),
+        (None, None) => url.ok_or("channel has no stream URL")?,
+        (None, Some((start, stop))) => {
+            let template = template.ok_or("catchup is not available on this channel")?;
+            catchup::address(&template, correction, &catchup::Show { start, stop, now: now() }, &chrono::Local)?
+        }
+    };
+    s.playable(address)
+}
+
+pub(crate) fn show_end(src: &import::SourceRow, start: i64, stop: i64) -> Option<f64> {
+    (src.kind != "xtream").then_some((stop - start) as f64)
 }
 
 #[tauri::command(async)]
-fn play_channel(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
-    recording::release_for_playback(&app, &s);
+fn play_channel(app: AppHandle, s: State<AppState>, id: i64, request: u64) -> Res<()> {
+    recording::release_for_playback(&app, &s)?;
     apply_audio_order(&s);
     let ch = s.db.with(|c| catalog::channel(c, id))?.ok_or("channel not found")?;
     let src = source_addr(&s, ch.source_id)?;
     let fmt = s.db.setting("live_format").unwrap_or_else(|| "ts".into());
-    let url = s.db.with(|c| c.query_row("SELECT url, stream_id FROM channels WHERE id=?", [id], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))))?;
-    let url = match (src.kind.as_str(), url) {
-        ("xtream", (_, Some(sid))) => urls::xtream_live(&src.addr, sid, &fmt),
-        (_, (Some(u), _)) => u,
-        _ => return Err("channel has no stream URL".into()),
-    };
-    let url = s.playable(url)?;
-    s.player()?.load_live(&url)?;
-    recording::set_playing(&s, Some(recording::Playing { source_id: ch.source_id, channel_id: id, catchup: false }));
+    let url = channel_address(&s, &src, id, None, &fmt)?;
+    let gen = s.player()?.load_live(&url, Some(request))?;
+    recording::set_playing(&s, recording::Playing { gen, source_id: ch.source_id, key: ch.key.clone(), catchup: false });
     set_stream_source(&s, ch.source_id);
-    s.db.with(|c| catalog::touch_recent(c, ch.source_id, &ch.key))
+    s.db.write(|c| catalog::touch_recent(c, ch.source_id, &ch.key))
 }
 
 #[tauri::command(async)]
-fn play_catchup(app: AppHandle, s: State<AppState>, id: i64, start: i64, stop: i64, offset: Option<f64>) -> Res<()> {
-    recording::release_for_playback(&app, &s);
+fn play_catchup(app: AppHandle, s: State<AppState>, id: i64, start: i64, stop: i64, offset: Option<f64>, request: u64) -> Res<()> {
+    recording::release_for_playback(&app, &s)?;
     apply_audio_order(&s);
     let ch = s.db.with(|c| catalog::channel(c, id))?.ok_or("channel not found")?;
     if ch.archive_days <= 0 {
         return Err("catchup is not available on this channel".into());
     }
     let src = source_addr(&s, ch.source_id)?;
-    let sid: Option<i64> = s.db.with(|c| c.query_row("SELECT stream_id FROM channels WHERE id=?", [id], |r| r.get(0)))?;
-    let url = match (src.kind.as_str(), sid) {
-        ("xtream", Some(sid)) => urls::xtream_catchup(&src.addr, sid, start, stop),
-        _ => return Err("catchup for M3U playlists is not supported yet".into()),
-    };
-    let url = s.playable(url)?;
-    s.player()?.load(&url, offset)?;
-    recording::set_playing(&s, Some(recording::Playing { source_id: ch.source_id, channel_id: id, catchup: true }));
+    let url = channel_address(&s, &src, id, Some((start, stop)), "ts")?;
+    let gen = s.player()?.load(&url, offset, show_end(&src, start, stop), Some(request))?;
+    recording::set_playing(&s, recording::Playing { gen, source_id: ch.source_id, key: ch.key.clone(), catchup: true });
     set_stream_source(&s, ch.source_id);
     Ok(())
 }
@@ -742,7 +796,7 @@ fn vod_categories(s: State<AppState>, kind: String) -> Res<Vec<vod::Category>> {
         if !s.db.with(|c| vod::categories(c, k))?.iter().any(|x| x.source_id == id) {
             let src = source_addr(&s, id)?;
             let cats = s.fetcher().and_then(|f| vod::fetch_categories(f.as_ref(), &src.addr, k)).map_err(|e| split_offline(e).0)?;
-            s.db.with(|c| vod::write_categories(c, id, k, &cats))?;
+            s.db.write(|c| vod::write_categories(c, id, k, &cats))?;
         }
     }
     s.db.with(|c| vod::categories(c, k))
@@ -809,7 +863,7 @@ fn info_json(s: &AppState, source_id: i64, k: vod::Kind, id: i64, refresh: bool)
     let src = source_addr(s, source_id)?;
     match s.fetcher().and_then(|f| vod::fetch_info(f.as_ref(), &src.addr, k, id)) {
         Ok(v) => {
-            s.db.with(|c| vod::store_info(c, source_id, k, id, &v))?;
+            s.db.write(|c| vod::store_info(c, source_id, k, id, &v))?;
             Ok(v)
         }
         Err(e) => match cached {
@@ -843,8 +897,8 @@ fn series_info(s: State<AppState>, source_id: i64, id: i64, refresh: bool) -> Re
 
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
-fn play_vod(app: AppHandle, s: State<AppState>, source_id: i64, kind: String, id: i64, ext: String, start: Option<f64>, tracks: Option<tracks::TrackKey>) -> Res<()> {
-    recording::release_for_playback(&app, &s);
+fn play_vod(app: AppHandle, s: State<AppState>, source_id: i64, kind: String, id: i64, ext: String, start: Option<f64>, tracks: Option<tracks::TrackKey>, request: u64) -> Res<()> {
+    recording::release_for_playback(&app, &s)?;
     let pref = match &tracks {
         Some(k) => s.db.with(|c| Ok(tracks::get(c, source_id, k)))?.unwrap_or(None),
         None => None,
@@ -860,19 +914,18 @@ fn play_vod(app: AppHandle, s: State<AppState>, source_id: i64, kind: String, id
         k => return Err(format!("unknown kind {k}")),
     };
     let url = s.playable_as(url, true)?;
-    recording::set_playing(&s, None);
     set_stream_source(&s, source_id);
-    s.player()?.load(&url, start.filter(|t| *t > 1.0))
+    s.player()?.load(&url, start.filter(|t| *t > 1.0), None, Some(request)).map(|_| ())
 }
 
 #[tauri::command(async)]
 fn save_progress(s: State<AppState>, p: vod::ProgressIn) -> Res<()> {
-    s.db.with(|c| vod::save_progress(c, &p))
+    s.db.write(|c| vod::save_progress(c, &p))
 }
 
 #[tauri::command(async)]
 fn set_watched(s: State<AppState>, source_id: i64, kind: String, id: i64, watched: bool) -> Res<()> {
-    s.db.with(|c| vod::set_watched(c, source_id, &kind, id, watched))
+    s.db.write(|c| vod::set_watched(c, source_id, &kind, id, watched))
 }
 
 #[tauri::command(async)]
@@ -888,9 +941,9 @@ fn search_vod(s: State<AppState>, q: String) -> Res<Vec<vod::Item>> {
 
 #[tauri::command(async)]
 fn player_stop(app: AppHandle, s: State<AppState>) -> Res<()> {
-    recording::release_for_playback(&app, &s);
-    recording::set_playing(&s, None);
-    s.player()?.stop()
+    let released = recording::release_for_playback(&app, &s);
+    s.player()?.stop()?;
+    released
 }
 
 #[tauri::command(async)]
@@ -937,11 +990,7 @@ fn set_tray_recording(app: AppHandle, on: bool) -> Res<()> {
 
 #[tauri::command]
 fn set_pip(s: State<AppState>, on: bool) -> Res<bool> {
-    if !cfg!(target_os = "macos") {
-        return Err("picture in picture is only available on macOS".into());
-    }
-    let p = s.player()?;
-    p.set_pip(on);
+    s.player()?.set_pip(on)?;
     Ok(on)
 }
 
@@ -963,8 +1012,10 @@ fn window_fullscreen(window: &tauri::WebviewWindow, on: bool) -> tauri::Result<(
 pub(crate) fn show_main(app: &AppHandle) {
     if let Some(p) = app.try_state::<AppState>().and_then(|s| s.player.get().cloned()) {
         if p.pip_active() {
-            p.set_pip(false);
-            let _ = app.emit("pip-changed", false);
+            if let Err(e) = p.set_pip(false) {
+                eprintln!("[player] leaving picture in picture: {e}");
+            }
+            let _ = app.emit("pip-changed", p.pip_active());
         }
     }
     if let Some(w) = app.get_webview_window("main") {
@@ -1004,16 +1055,21 @@ pub(crate) fn hide_to_tray(app: &AppHandle) {
         let _ = window_fullscreen(&w, false);
         let _ = w.hide();
     }
-    if let Some(s) = app.try_state::<AppState>() {
-        let recording_now = s.active_rec.lock().map(|a| a.is_some()).unwrap_or(false);
-        if !recording_now {
-            if let Ok(p) = s.player() {
-                let _ = p.stop();
+    let Some(shown) = app.try_state::<AppState>().and_then(|s| s.player().ok().map(|p| p.current())) else { return };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let s = app.state::<AppState>();
+        let _starting = s.scheduled_start.lock().unwrap_or_else(|p| p.into_inner());
+        let Ok(player) = s.player() else { return };
+        let recording_now = s.active_rec.lock().unwrap_or_else(|p| p.into_inner()).is_some();
+        let kept = recording_now || player.current() != shown;
+        let _ = app.emit("app-hidden", kept);
+        if !kept {
+            if let Err(e) = player.stop_if_current(shown) {
+                eprintln!("[player] the stream could not be stopped when hiding: {e}");
             }
-            recording::set_playing(&s, None);
         }
-    }
-    let _ = app.emit("app-hidden", ());
+    });
 }
 
 fn bootstrap_dev_source(db: &Db, dir: &std::path::Path) -> Res<()> {
@@ -1031,7 +1087,7 @@ fn bootstrap_dev_source(db: &Db, dir: &std::path::Path) -> Res<()> {
         si["url"].as_str().unwrap_or(""),
         si["port"].as_str().unwrap_or("80")
     );
-    db.with(|c| {
+    db.write(|c| {
         c.execute(
             "INSERT INTO sources(kind, name, url, username, password) VALUES('xtream', 'Max IPTV (cached)', ?, ?, ?)",
             params![url, ui["username"].as_str(), ui["password"].as_str()],
@@ -1048,12 +1104,7 @@ pub fn run() {
             std::thread::spawn(move || responder.respond(images::serve(&app, request.uri(), USER_AGENT)));
         })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.maximize();
-                let _ = w.set_focus();
-            }
+            show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard").on_navigation(|_, url| guard::app_page(url)).build())
@@ -1066,7 +1117,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let WindowEvent::Resized(_) = event {
                 if let Some(p) = window.app_handle().try_state::<AppState>().and_then(|s| s.player.get().cloned()) {
-                    p.keep_video_below();
+                    p.follow_parent();
                 }
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -1089,18 +1140,17 @@ pub fn run() {
                 .unwrap_or(app.path().app_data_dir()?.join("iptv.db"));
             let db = Arc::new(Db::init(&db_path)?);
             remember_secrets(&db);
-            db.with(|c| c.execute("UPDATE sources SET info=json_remove(info, '$.username', '$.password') WHERE json_valid(info) AND (json_extract(info, '$.password') IS NOT NULL OR json_extract(info, '$.username') IS NOT NULL)", []))?;
+            db.write(|c| c.execute("UPDATE sources SET info=json_remove(info, '$.username', '$.password') WHERE json_valid(info) AND (json_extract(info, '$.password') IS NOT NULL OR json_extract(info, '$.username') IS NOT NULL)", []))?;
             println!("[app] database {}", db_path.display());
             let guide: Option<(i64, i64)> = db
-                .with(|c| c.query_row("SELECT min(start), max(stop) FROM programmes", [], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))))
+                .with(|c| c.query_row("SELECT min(p.start), max(p.stop) FROM programmes p JOIN sources s ON s.id=p.source_id AND s.epg_gen=p.gen", [], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))))
                 .ok()
                 .and_then(|(a, b)| a.zip(b));
             let offset = if dev.data_dir.is_some() { clock_offset(dev.clock.as_deref(), now(), guide) } else { 0 };
             if offset != 0 {
                 println!("[app] dev clock shifted by {offset} s");
             }
-            db.with(|c| c.execute("DELETE FROM reminders WHERE stop <= ?", [now() + offset]))?;
-            db.with(|c| c.execute("UPDATE recordings SET status='done', error='the app closed during this recording' WHERE status IN ('recording','paused')", []))?;
+            db.write(|c| c.execute("DELETE FROM reminders WHERE stop <= ?", [now() + offset]))?;
             if let Some(d) = &dev.data_dir {
                 bootstrap_dev_source(&db, d)?;
                 println!("[app] dev data: {}", d.display());
@@ -1119,8 +1169,8 @@ pub fn run() {
                 stream_source: Mutex::new([None, None]),
                 clock_offset: offset,
                 active_rec: Mutex::new(None),
+                scheduled_start: Mutex::new(()),
                 now_playing: Mutex::new(None),
-                rec_paused: Mutex::new(false),
             };
             let win = app.get_webview_window("main").ok_or("main window missing")?;
             #[cfg(windows)]
@@ -1148,6 +1198,8 @@ pub fn run() {
                 }
             }
             app.manage(state);
+            purge_guides(app.handle(), None);
+            recording::recover(app.handle());
             recording::spawn(app.handle().clone());
             vod_sync::spawn(app.handle().clone());
             let show = MenuItem::with_id(app, "show", "Show AlterTV", true, None::<&str>)?;

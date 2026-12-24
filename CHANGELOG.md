@@ -4,6 +4,80 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Added
+- M3U playlists: catch-up works when the playlist announces it (`catchup`, `catchup-source`, `catchup-days`). Refresh
+  the playlist once to see it. Channels whose catch-up cannot play no longer show the badge.
+- Settings › Groups & channels works with the keyboard: arrows browse, Space ticks, Alt + ↑ ↓ moves the row.
+
+### Changed
+- The preview's buttons are larger and grouped at the top; during catch-up, "Live" sits next to the title instead of
+  covering the volume button.
+- Settings › Groups & channels: the handle to move a row is larger and always visible.
+- Updates: AlterTV now checks that your macOS is recent enough before offering a new version, and says which one is
+  needed. This version still installs on macOS 11 or newer, but its video libraries are built for macOS 26, so video
+  may not play on an older macOS. The next versions will need macOS 15 or newer. Older copies of AlterTV update to
+  this version first.
+
+### Fixed
+- Refreshing the guide no longer blocks the app: saving a favourite, a watch position or a setting during a guide
+  refresh used to fail with "database is locked". The new guide is written in small steps and switched in at once.
+- Removing a playlist can no longer leave the database in a state where later changes are lost. It is refused while
+  the playlist refreshes or one of its recordings runs; its scheduled recordings are cancelled, finished ones kept.
+- An empty or broken answer from the provider no longer wipes what was saved: an expired or rejected login fails
+  the refresh, and an empty channel list, guide or category list (live, movies or series), or a page that is not
+  a playlist, keeps the saved data. The refresh message says what was kept.
+- Logins containing & # % ? / or spaces work (they are encoded in every provider address).
+- Channels without a known category appear in an "Uncategorised" group instead of nowhere.
+- M3U playlists: scheduled recordings start instead of always failing.
+- Hiding to the tray no longer freezes the window while the stream closes, and opening AlterTV again while it runs
+  brings back the same window as the tray icon does.
+- macOS: the video is attached to the window mpv reports instead of being searched for by its title.
+- Search: hidden channels and hidden groups stay out of the results, group counts match the sidebar, renamed
+  groups are found by their new name, catch-up only lists shows still within each channel's catch-up window, and
+  results are no longer cut short before being ranked or filtered by country.
+- Channel logos that failed during a short network drop load again instead of staying blank until restart.
+- Database upgrades run as numbered migrations and stop with a clear message on failure instead of being ignored.
+- Recordings:
+  - a short network drop no longer ends a live recording: it carries on into a new part when the stream
+    reconnects, and the parts are joined at the end;
+  - a catch-up recording counts as done only when the whole show came through, and says how far it got
+    otherwise; a stream that never played is marked as failed instead of saved;
+  - when a recording ends and closes its stream, the player says so instead of still showing the channel as live;
+  - a recording that was paused or lost its connection has the right length and can be searched from start to end;
+  - a scheduled recording that was missed says what held it back: another recording, no recordings folder, or the
+    app not running;
+  - pressing a channel number or arrow just before a scheduled recording starts no longer stops that recording,
+    and neither does pressing Enter on the show being recorded;
+  - joining the parts of a paused or reconnected recording is safe if the app or the PC stops halfway, and it is
+    finished at the next start; quitting during a recording no longer leaves parts that cannot be played;
+  - scheduled recordings keep recording the right channel after a playlist refresh;
+  - older recordings stay listed and usable however many there are, and a slow recordings drive no longer slows
+    the app;
+  - stopping or cancelling a recording only says so when it worked, and errors are shown instead of dropped;
+  - a scheduled recording that starts while a movie or episode plays no longer overwrites its resume position;
+  - the size of a running recording grows as it records, and a recording whose parts could not be joined says
+    why, can still be shown in its folder, and is joined again when you play it.
+- Picture in picture only reports that it is on once it is, and leaving it always brings the window back.
+- Windows: the video stays behind the app's controls even when its window is slow to appear (the app no longer
+  searches for it and gives up after 2 seconds).
+- Moving through groups or channels quickly no longer lets a slow, older answer replace the newer one (channel
+  list, guide, programme details, movie and series pages and categories).
+- After a list reloads (for example Recently watched after tuning), the same channel stays selected instead of
+  whichever channel took its place.
+- Start-up keeps the last channel selected with the guide on the current time, and a damaged saved channel no
+  longer stops the app from starting.
+- Esc, closing the player or hiding to the tray cancels a pending number-key or arrow zap.
+- Actions that fail now say so instead of doing nothing, whether they come from a button, a menu or a key. If a
+  stream could not be stopped, the player says so instead of looking stopped.
+- Posters and logos that fail to load show their placeholder without breaking the page.
+- In a small window, the programme details no longer run over the preview; long text is shortened instead.
+- The guide lands on the right row the first time at every density; the player's top bar no longer draws a line
+  across the video; Stream info's uptime counts from when the stream started.
+- Recordings, playlists and reminder counts update from the app's own events instead of checking every few
+  seconds; playlist cards show when a refresh or a catalogue update starts and ends.
+- A requested connections check is no longer dropped while another one runs; the sidebar follows its real slide
+  (including with animations off); the recording countdown no longer shows "0 s" for a moment.
+
 ## [0.6.8] - 2026-12-23
 
 ### Added

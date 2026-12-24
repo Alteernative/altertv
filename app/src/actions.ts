@@ -1,10 +1,12 @@
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog, type RecordingItem } from "./api";
+import { api, on, type Channel, type Group, type GroupRef, type Groups, type PlayerStats, type Prog, type RecordingItem, type RecordingStarted } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
-import { get, sameGroup, set, subscribe, type MenuItem, type PlayerUI, type View } from "./store";
+import { isShown, newRequest, playback, showRequest, shownRequest, stopWith, untilStopped } from "./playback";
+import { get, sameGroup, set, subscribe, upcomingReminders, type MenuItem, type PlayerUI, type Show, type State, type View } from "./store";
 import { DEFAULT_COUNTRIES } from "./countries";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
-import { errText, fmt, nowS, setClockOffset } from "./util";
+import { errText, fmt, latest, nowS, setClockOffset } from "./util";
+import { requestScrollToSelection, type ScrollRequest } from "./scroll";
 import { forcePlace } from "./video";
 import { afterVodClose, afterVodSync, beforeVodClose, onVodEnded, onVodStats, openVodView } from "./vod";
 
@@ -17,6 +19,10 @@ export function toast(text: string) {
   clearTimeout(toastTimer);
   set({ toast: { text, id: Date.now() } });
   toastTimer = window.setTimeout(() => set({ toast: null }), 2600);
+}
+
+export function safely<A extends unknown[]>(run: (...args: A) => unknown, ...args: A) {
+  new Promise(resolve => resolve(run(...args))).catch(e => toast(errText(e)));
 }
 
 export function windowRange() {
@@ -41,53 +47,121 @@ export function selected(): { c: Channel | undefined; p: Prog | undefined } {
   return { c, p };
 }
 
-export async function loadGroups() {
-  const groups = await api.groups(nowS());
-  set({ groups });
-  return groups;
+const sourcesReq = latest();
+const groupsReq = latest();
+const rangeReq = latest();
+const recState = latest();
+const recStarts = latest();
+const navigation = latest();
+const reloads = latest();
+const userMoves = latest();
+
+export function userMoved() {
+  userMoves.begin();
 }
 
-export async function loadChannels(group: GroupRef, opts: { keepRow?: boolean; ft?: number } = {}) {
+export const OPENING: Pick<State, "playState" | "playError" | "playDetail" | "stats" | "playStart"> = {
+  playState: "opening",
+  playError: null,
+  playDetail: null,
+  stats: null,
+  playStart: null,
+};
+
+export async function loadSources() {
+  const current = sourcesReq.begin();
+  const sources = await api.listSources();
+  if (!current()) return;
+  const busy = (id: string) => sources.some(x => x.id === Number(id) && x.importing);
+  set(s => ({ sources, importing: Object.fromEntries(Object.entries(s.importing).filter(([id]) => busy(id))) }));
+}
+
+interface ChannelsOpts {
+  keepRow?: boolean;
+  ft?: number;
+  select?: { sourceId: number; key: string };
+  progId?: number | null;
+  scroll?: ScrollRequest;
+  still?: () => boolean;
+}
+
+export async function loadChannels(group: GroupRef, opts: ChannelsOpts = {}): Promise<boolean> {
+  const reload = !!opts.keepRow && sameGroup(get().group, group);
+  const nav = reload ? navigation.watch() : navigation.begin();
+  const fresh = reload ? reloads.begin() : () => true;
   const channels = await api.channels(group);
   const s = get();
-  const same = sameGroup(s.group, group);
-  let ft = opts.ft ?? (same && opts.keepRow ? s.ft : s.now);
+  if (!nav() || !fresh() || (opts.still && !opts.still()) || (reload && !sameGroup(s.group, group))) return false;
+  const keep = !!opts.keepRow && sameGroup(s.group, group);
+  const was = opts.select ?? (keep ? s.channels[s.row] : undefined);
+  const at = was ? channels.findIndex(c => c.sourceId === was.sourceId && c.key === was.key) : -1;
+  let ft = opts.ft ?? (keep ? s.ft : s.now);
   if (group.kind === "reminders" && !opts.ft && channels.length) {
-    const r = s.reminders.find(x => x.key === channels[0].key && x.sourceId === channels[0].sourceId);
+    const r = upcomingReminders(s).find(x => x.key === channels[0].key && x.sourceId === channels[0].sourceId);
     if (r) ft = r.start + 1;
   }
+  if (opts.scroll) requestScrollToSelection(opts.scroll);
   set({
     group,
     channels,
-    row: opts.keepRow && same ? Math.min(s.row, Math.max(0, channels.length - 1)) : 0,
+    row: at >= 0 ? at : keep ? Math.min(s.row, Math.max(0, channels.length - 1)) : 0,
     ft,
-    progId: opts.keepRow && same ? s.progId : null,
+    progId: at < 0 ? null : opts.progId === undefined ? s.progId : opts.progId,
   });
+  return true;
 }
 
 export const visibleGroups = (): Group[] => (get().groups?.groups ?? []).filter(g => !g.hidden);
 
-async function groupsChanged() {
-  const groups = await loadGroups();
+type Reload = (g: GroupRef, groups: Groups) => boolean;
+
+let wantStart = false;
+let wantReload: Reload[] = [];
+
+export async function loadLibrary(need: { start?: boolean; reload?: Reload } = {}): Promise<Groups | null> {
+  if (need.start) wantStart = true;
+  if (need.reload) wantReload.push(need.reload);
+  const current = groupsReq.begin();
+  const nav = navigation.watch();
+  const [groups, reminders] = await Promise.all([api.groups(), api.reminders(nowS())]);
+  if (!current()) return null;
+  const start = wantStart;
+  const reload = wantReload;
+  wantStart = false;
+  wantReload = [];
+  set({ groups, reminders });
   const g = get().group;
-  if (g.kind === "group" && !groups.groups.some(x => x.id === g.id && !x.hidden)) {
-    const first = groups.groups.find(x => !x.hidden);
-    await loadChannels(groups.library.favourites > 0 || !first ? { kind: "favourites" } : { kind: "group", id: first.id });
+  const shown = groups.groups.filter(x => !x.hidden);
+  const valid = g.kind !== "group" || shown.some(x => x.id === g.id);
+  if (start) {
+    const country = await api.getSetting("preferred_country");
+    const home = shown.find(x => x.cc === (country ?? "FR") && x.count > 0) ?? shown[0];
+    const first: GroupRef = valid && (g.kind === "group" || groups.library.favourites > 0)
+      ? g
+      : groups.library.favourites > 0
+        ? { kind: "favourites" }
+        : home
+          ? { kind: "group", id: home.id }
+          : { kind: "favourites" };
+    if (nav()) await loadChannels(first, { keepRow: valid });
+  } else if (!valid) {
+    if (nav()) await loadChannels(groups.library.favourites > 0 || !shown[0] ? { kind: "favourites" } : { kind: "group", id: shown[0].id });
+  } else if (reload.some(f => f(g, groups))) {
+    await loadChannels(g, { keepRow: true });
   }
+  return groups;
 }
 
 export async function hideGroups(gs: Group[], hidden: boolean) {
   const bySource = new Map<number, string[]>();
   for (const g of gs) bySource.set(g.sourceId, [...(bySource.get(g.sourceId) ?? []), g.extId]);
   for (const [sid, ids] of bySource) await api.setGroupsHidden(sid, ids, hidden);
-  await groupsChanged();
+  await loadLibrary();
   toast(gs.length === 1 ? `${hidden ? "Hidden" : "Shown"}: ${gs[0].dn}` : `${hidden ? "Hidden" : "Shown"}: ${gs.length} groups`);
 }
 
 export async function treeChanged(groupIds: number[]) {
-  await groupsChanged();
-  const g = get().group;
-  if (g.kind === "group" && groupIds.includes(g.id)) await loadChannels(g, { keepRow: true });
+  await loadLibrary({ reload: g => g.kind === "group" && groupIds.includes(g.id) });
 }
 
 export async function showGroups(gs: Group[]) {
@@ -99,7 +173,7 @@ export async function showGroups(gs: Group[]) {
 
 export async function setGroupOrderList(sourceId: number, ordered: Group[]) {
   await api.setGroupOrder(sourceId, ordered.map(g => g.extId));
-  await loadGroups();
+  await loadLibrary();
 }
 
 export async function moveGroupTo(g: Group, target: number) {
@@ -111,7 +185,7 @@ export async function moveGroupTo(g: Group, target: number) {
   order.splice(target, 0, g);
   const hidden = all.filter(x => x.hidden);
   await api.setGroupOrder(g.sourceId, [...order, ...hidden].map(x => x.extId));
-  await loadGroups();
+  await loadLibrary();
   return true;
 }
 
@@ -127,15 +201,13 @@ export async function renameGroup(g: Group, name: string) {
   const clean = name.trim();
   if (clean === g.dn) return;
   await api.renameGroup(g.sourceId, g.extId, clean && clean !== g.original ? clean : null);
-  await loadGroups();
+  await loadLibrary();
   toast(clean && clean !== g.original ? `Renamed to ${clean}` : `Name reset: ${g.original}`);
 }
 
 export async function resetGroups(sourceId: number) {
   await api.resetGroups(sourceId);
-  await groupsChanged();
-  const g = get().group;
-  if (g.kind === "group" && get().groups?.groups.some(x => x.id === g.id && x.sourceId === sourceId)) await loadChannels(g, { keepRow: true });
+  await loadLibrary({ reload: (g, groups) => g.kind === "group" && groups.groups.some(x => x.id === g.id && x.sourceId === sourceId) });
   toast("Groups and channel order reset");
 }
 
@@ -167,7 +239,7 @@ async function resetChannelOrder(c: Channel) {
   if (!g) return;
   const group = get().group;
   await api.resetChannelOrder(g.sourceId, g.extId);
-  await loadChannels(group, { keepRow: true });
+  if (!(await loadChannels(group, { keepRow: true }))) return;
   const r = get().channels.findIndex(x => x.id === c.id);
   if (r >= 0) set({ row: r });
   toast(`Channel order reset: ${g.dn}`);
@@ -204,59 +276,49 @@ export function groupMenu(g: Group): MenuItem[] {
   ];
 }
 
-export async function selectGroup(group: GroupRef) {
-  set({ zone: "grid" });
-  await loadChannels(group);
-}
-
 export async function refreshLibrary() {
-  const s = get();
-  const [groups, reminders] = await Promise.all([api.groups(s.now), api.reminders(s.now)]);
-  set({ groups, reminders });
-  if (s.group.kind !== "group") await loadChannels(s.group, { keepRow: true });
+  await loadLibrary({ reload: g => g.kind !== "group" });
 }
 
 export async function reloadCatalogue() {
-  clearEpg();
-  const [range, groups, reminders, sources] = await Promise.all([api.epgRange(), api.groups(nowS()), api.reminders(nowS()), api.listSources()]);
-  set({ range, groups, reminders, sources });
-  const g = get().group;
-  const valid = g.kind !== "group" || groups.groups.some(x => x.id === g.id && !x.hidden);
-  const country = (await api.getSetting("preferred_country")) ?? "FR";
-  const shown = groups.groups.filter(x => !x.hidden);
-  const home = shown.find(x => x.cc === country && x.count > 0) ?? shown[0];
-  const start: GroupRef = valid && (g.kind === "group" || groups.library.favourites > 0)
-    ? g
-    : groups.library.favourites > 0
-      ? { kind: "favourites" }
-      : home
-        ? { kind: "group", id: home.id }
-        : { kind: "favourites" };
-  await loadChannels(start, { keepRow: valid });
+  const current = rangeReq.begin();
+  const [range] = await Promise.all([api.epgRange(), loadSources()]);
+  if (current()) {
+    clearEpg();
+    set({ range });
+  }
+  await loadLibrary({ start: true });
 }
 
+export const fullscreen = (on: boolean) =>
+  api.setFullscreen(on).catch(e => console.error(`full screen could not be turned ${on ? "on" : "off"}`, e));
+
 export async function playRecording(r: RecordingItem) {
+  const current = playback.begin();
   const s = get();
+  showRequest("none");
   set({
     player: {
       mode: "movie",
       channel: null,
       vod: { kind: "movie", sourceId: -1, id: r.id, ext: "ts", title: r.title, sub: `${r.channel} · recording`, poster: null, parent: null, next: null },
-      ended: false, prog: null, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true,
+      ended: false, show: null, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true,
     },
     prevPlaying: s.playing ?? s.prevPlaying,
     playing: null,
     playingCatchup: false,
-    catchupProg: null,
-    playState: "opening",
-    playError: null,
-    stats: null,
+    catchupShow: null,
+    ...OPENING,
   });
   document.body.classList.add("player-open");
-  await api.setFullscreen(true).catch(() => undefined);
+  await fullscreen(true);
+  await untilStopped();
+  if (!current()) return;
+  const request = newRequest();
   try {
-    await api.playRecording(r.id);
+    await api.playRecording(r.id, request);
   } catch (e) {
+    if (!isShown(request)) return;
     set({ playState: "error", playError: errText(e) });
     toast(errText(e));
   }
@@ -264,30 +326,21 @@ export async function playRecording(r: RecordingItem) {
 
 export function setView(view: View) {
   if (get().reorder) set({ reorder: false });
+  if (view !== "settings" && get().settingsAt) set({ settingsAt: null });
   if (view === "movies" || view === "series") {
     openVodView(view === "movies" ? "movie" : "series");
     return;
   }
-  if (view !== "settings") settingsTarget = null;
   set({ view, zone: "grid", detail: null });
 }
 
 const SEARCH_CC_KEY = "search_countries";
 
-let settingsTarget: string | null = null;
-
 /** Settings, scrolled to one section. The section links keep that section highlighted until the user scrolls,
  *  even when it sits too low to reach the top of the page. */
 export function openSettingsAt(id: string, smooth = false) {
-  settingsTarget = id;
   if (get().view !== "settings") setView("settings");
-  requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" }));
-}
-
-export function settingsJump(clear = false) {
-  const t = settingsTarget;
-  if (clear) settingsTarget = null;
-  return t;
+  set({ settingsAt: { id, smooth } });
 }
 
 export function openUpdates() {
@@ -332,80 +385,131 @@ export function cycleTheme() {
   setTheme(THEMES[(i + 1) % THEMES.length].id);
 }
 
-export async function tune(c: Channel) {
+const tuned = (c: Channel) => {
   const s = get();
-  if (s.playing?.id === c.id && !s.playingCatchup && s.playState !== "error") return;
-  set({ playingCatchup: false, catchupProg: null, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, playState: "opening", playError: null, playDetail: null, stats: null });
+  return s.playing?.id === c.id && !s.playingCatchup && s.playState !== "error";
+};
+
+export async function tune(c: Channel) {
+  if (tuned(c)) return;
+  await tuneWith(c, playback.begin());
+}
+
+async function tuneWith(c: Channel, current: () => boolean) {
+  await untilStopped();
+  if (!current()) return;
+  const s = get();
+  const request = newRequest();
+  set({ playingCatchup: false, catchupShow: null, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, ...OPENING });
   try {
-    await api.playChannel(c.id);
-    api.setSetting("last_channel", JSON.stringify({ sourceId: c.sourceId, key: c.key })).catch(() => undefined);
-    refreshLibrary();
+    await api.playChannel(c.id, request);
   } catch (e) {
-    set({ playState: "error", playError: errText(e) });
-    toast(errText(e));
+    if (isShown(request)) {
+      set({ playState: "error", playError: errText(e) });
+      toast(errText(e));
+    }
+    return;
   }
+  if (!isShown(request)) return;
+  api.setSetting("last_channel", JSON.stringify({ sourceId: c.sourceId, key: c.key })).catch(e => console.error("the last channel could not be saved", e));
+  safely(refreshLibrary);
 }
 
-export async function stopPlayback() {
-  await api.stop().catch(() => undefined);
-  set({ playing: null, playingCatchup: false, catchupProg: null, playState: "idle", stats: null });
+export function stopPlayback(): Promise<boolean> {
+  const current = playback.begin();
+  const s = get();
+  const request = shownRequest();
+  const was = { playing: s.playing, playingCatchup: s.playingCatchup, catchupShow: s.catchupShow, stats: s.stats, playStart: s.playStart };
+  showRequest("none");
+  set({ playing: null, playingCatchup: false, catchupShow: null, playState: "idle", playError: null, playDetail: null, stats: null, playStart: null });
+  const done = api.stop().then(
+    () => true,
+    e => {
+      const why = `Couldn't stop playback: ${errText(e)}`;
+      toast(why);
+      if (current()) {
+        showRequest(request);
+        set({ ...was, playState: "error", playError: why, playDetail: null });
+      }
+      return false;
+    },
+  );
+  stopWith(done);
+  return done;
 }
 
-const freshPlayer = (mode: PlayerUI["mode"], channel: Channel, prog: Prog | null): PlayerUI => ({
-  mode, channel, vod: null, ended: false, prog, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true,
+const freshPlayer = (mode: PlayerUI["mode"], channel: Channel | null, show: Show | null): PlayerUI => ({
+  mode, channel, vod: null, ended: false, show, list: false, lf: 0, menu: false, stats: false, zap: "", ui: true,
 });
 
 export async function openLive(c: Channel) {
+  const current = playback.begin();
+  const fresh = !tuned(c);
   set({ player: freshPlayer("live", c, null) });
   document.body.classList.add("player-open");
-  await api.setFullscreen(true).catch(() => undefined);
-  await tune(c);
+  await fullscreen(true);
+  if (fresh && current()) await tuneWith(c, current);
 }
 
-export function isPlayingCatchup(c: Channel, p: Prog) {
+export const showOf = (p: Prog): Show => ({ start: p[1], stop: p[2], title: p[3] });
+
+export function isPlayingCatchup(c: Channel, show: Pick<Show, "start" | "stop">) {
   const s = get();
-  return s.playingCatchup && s.playing?.id === c.id && s.catchupProg?.[0] === p[0] && s.playState !== "error";
+  const cu = s.catchupShow;
+  return s.playingCatchup && s.playing?.sourceId === c.sourceId && s.playing.key === c.key && cu?.start === show.start && cu.stop === show.stop && s.playState !== "error";
 }
 
-async function startCatchup(c: Channel, p: Prog) {
+async function startCatchup(c: Channel, show: Show, current: () => boolean) {
+  await untilStopped();
+  if (!current()) return;
   const s = get();
-  set({ playingCatchup: true, catchupProg: p, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, playState: "opening", playError: null, playDetail: null, stats: null });
+  const request = newRequest();
+  set({ playingCatchup: true, catchupShow: show, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, ...OPENING });
   try {
-    await api.playCatchup(c.id, p[1], p[2]);
+    await api.playCatchup(c.id, show.start, show.stop, request);
   } catch (e) {
+    if (!isShown(request)) return;
     set({ playState: "error", playError: errText(e) });
     toast(errText(e));
   }
 }
 
-export async function previewCatchup(c: Channel, p: Prog) {
-  if (isPlayingCatchup(c, p)) return;
-  await startCatchup(c, p);
+export async function previewCatchup(c: Channel, show: Show) {
+  if (isPlayingCatchup(c, show)) return;
+  await startCatchup(c, show, playback.begin());
 }
 
-export async function openCatchup(c: Channel, p: Prog) {
-  const playing = isPlayingCatchup(c, p);
-  set({ player: freshPlayer("catchup", c, p) });
+export async function openCatchup(c: Channel, show: Show) {
+  const current = playback.begin();
+  const fresh = !isPlayingCatchup(c, show);
+  set({ player: freshPlayer("catchup", c, show) });
   document.body.classList.add("player-open");
-  await api.setFullscreen(true).catch(() => undefined);
-  if (!playing) await startCatchup(c, p);
+  await fullscreen(true);
+  if (fresh && current()) await startCatchup(c, show, current);
 }
 
 export async function openPreviewFull() {
   const s = get();
   if (!s.playing) return;
-  if (s.playingCatchup && s.catchupProg) return openCatchup(s.playing, s.catchupProg);
+  if (s.playingCatchup && s.catchupShow) return openCatchup(s.playing, s.catchupShow);
   return openLive(s.playing);
 }
 
 export async function closePlayer() {
+  cancelPendingZap();
+  const current = playback.begin();
   const p = get().player;
   if (p?.vod) await beforeVodClose();
+  if (!current()) return;
   const keep = p?.mode === "live" || (p?.mode === "catchup" && get().view === "live" && get().playingCatchup);
+  if (p && !keep) {
+    const stopping = stopPlayback();
+    const still = playback.watch();
+    if (!(await stopping) || !still()) return;
+  }
   set({ player: null, volFlash: 0 });
   document.body.classList.remove("player-open");
-  await api.setFullscreen(false).catch(() => undefined);
-  if (p && !keep) await stopPlayback();
+  await fullscreen(false);
   if (p?.vod) await afterVodClose();
 }
 
@@ -538,9 +642,8 @@ export function canRecord(c: Channel, p: Prog, now = get().now) {
 }
 
 export async function recordShow(c: Channel, p: Prog) {
-  const current = await api.getSetting("recordings_dir");
-  if (!current && !(await chooseRecordingsFolder())) return;
   try {
+    if (!(await api.getSetting("recordings_dir")) && !(await chooseRecordingsFolder())) return;
     await api.scheduleRecording(c.id, p[3], p[1], p[2]);
     toast(p[1] > get().now ? `Recording set: ${p[3]} · ${fmt(p[1])}` : `Recording queued: ${p[3]}`);
   } catch (e) {
@@ -549,9 +652,9 @@ export async function recordShow(c: Channel, p: Prog) {
 }
 
 export function reminderMenu(c?: Channel, p?: Prog): MenuItem[] {
-  const s = get();
-  const total = s.reminders.length;
-  const onChannel = c ? s.reminders.filter(r => r.sourceId === c.sourceId && r.key === c.key).length : 0;
+  const upcoming = upcomingReminders(get());
+  const total = upcoming.length;
+  const onChannel = c ? upcoming.filter(r => r.sourceId === c.sourceId && r.key === c.key).length : 0;
   const items: MenuItem[] = [];
   if (c && p) items.push({ label: "Record this show…", run: () => recordShow(c, p), disabled: !canRecord(c, p) });
   if (c && p && hasReminder(c, p)) items.push({ label: "Remove this reminder", run: () => toggleReminder(c, p) });
@@ -561,26 +664,76 @@ export function reminderMenu(c?: Channel, p?: Prog): MenuItem[] {
 }
 
 export const hasReminder = (c: Channel, p: Prog) =>
-  get().reminders.some(r => r.sourceId === c.sourceId && r.key === c.key && r.start === p[1]);
+  upcomingReminders(get()).some(r => r.sourceId === c.sourceId && r.key === c.key && r.start === p[1]);
 
 const ZAP_SETTLE_MS = 500;
+const ZAP_DIGITS_MS = 1200;
 let zapTimer = 0;
+let digitTimer = 0;
+let zapBuf = "";
+const digitZap = latest();
 
-export function zapSoon(c: Channel) {
+function cancelArrowZap() {
+  clearTimeout(zapTimer);
+}
+
+function cancelDigitZap() {
+  clearTimeout(digitTimer);
+  zapBuf = "";
+  digitZap.begin();
+}
+
+export function cancelPendingZap() {
+  cancelArrowZap();
+  cancelDigitZap();
+  const { player, playing } = get();
+  if (player?.mode === "live") patchPlayer({ zap: "", channel: playing ?? player.channel });
+}
+
+export function zapDigit(d: string) {
+  cancelArrowZap();
+  digitZap.begin();
+  zapBuf += d;
+  const { player, playing } = get();
+  patchPlayer({ zap: zapBuf, channel: playing ?? player?.channel ?? null });
+  clearTimeout(digitTimer);
+  digitTimer = window.setTimeout(async () => {
+    const n = zapBuf;
+    zapBuf = "";
+    patchPlayer({ zap: "" });
+    const current = digitZap.begin();
+    let c: Channel | null;
+    try {
+      c = await api.channelByNum(Number(n));
+    } catch (e) {
+      if (current()) toast(`Couldn't look up channel ${n}: ${errText(e)}`);
+      return;
+    }
+    if (!current()) return;
+    if (c) await zapTo(c);
+    else toast(`No channel ${n}`);
+  }, ZAP_DIGITS_MS);
+}
+
+function showZap(c: Channel) {
+  userMoved();
   const s = get();
   const r = s.channels.findIndex(x => x.id === c.id);
   if (r >= 0) set({ row: r, progId: null, ft: s.now });
-  if (s.player) set({ player: { ...s.player, mode: "live", channel: c, prog: null, vod: null, ended: false } });
-  clearTimeout(zapTimer);
-  zapTimer = window.setTimeout(() => tune(c), ZAP_SETTLE_MS);
+  if (s.player) set({ player: { ...s.player, mode: "live", channel: c, show: null, vod: null, ended: false, zap: "" } });
+}
+
+export function zapSoon(c: Channel) {
+  cancelArrowZap();
+  cancelDigitZap();
+  showZap(c);
+  zapTimer = window.setTimeout(() => safely(tune, c), ZAP_SETTLE_MS);
 }
 
 export async function zapTo(c: Channel) {
-  clearTimeout(zapTimer);
-  const s = get();
-  const r = s.channels.findIndex(x => x.id === c.id);
-  if (r >= 0) set({ row: r, progId: null, ft: s.now });
-  if (s.player) set({ player: { ...s.player, mode: "live", channel: c, prog: null, vod: null, ended: false } });
+  cancelArrowZap();
+  cancelDigitZap();
+  showZap(c);
   await tune(c);
 }
 
@@ -596,22 +749,55 @@ function checkReminders() {
   }
 }
 
-async function restoreLast() {
+function parseLastChannel(raw: string): { sourceId: number; key: string } | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof v !== "object" || v === null) return null;
+  const { sourceId, key } = v as Record<string, unknown>;
+  return typeof sourceId === "number" && typeof key === "string" ? { sourceId, key } : null;
+}
+
+async function restoreLast(moved: () => boolean, played: () => boolean): Promise<boolean> {
   const raw = await api.getSetting("last_channel");
-  if (!raw) return;
-  const ref = JSON.parse(raw) as { sourceId: number; key: string };
-  const c = await api.channelByKey(ref.sourceId, ref.key).catch(() => null);
-  if (!c || c.group == null) return;
-  await loadChannels({ kind: "group", id: c.group }, { ft: get().now });
-  const row = get().channels.findIndex(x => x.id === c.id);
-  if (row < 0) return;
-  set({ row, progId: null });
-  await tune(get().channels[row]);
+  const ref = raw ? parseLastChannel(raw) : null;
+  if (!ref) return false;
+  const c = await api.channelByKey(ref.sourceId, ref.key);
+  const untouched = () => moved() && played();
+  if (!c || c.group == null || !untouched()) return false;
+  if (!(await loadChannels({ kind: "group", id: c.group }, { ft: get().now, select: ref, progId: null, still: untouched }))) return false;
+  const picked = get().channels[get().row];
+  if (!picked || picked.id !== c.id) return false;
+  await tune(picked);
+  return true;
+}
+
+async function pickStartRow(untouched: () => boolean) {
+  const { channels, row, now } = get();
+  await ensureEpg(channels, now, now + 1);
+  if (!untouched() || get().channels !== channels || get().row !== row) return;
+  const first = channels.find(c => progAt(c, now));
+  if (!first) return;
+  requestScrollToSelection("row");
+  set({ row: channels.indexOf(first) });
+}
+
+function setRecording(activeRec: number | null, recPaused: boolean) {
+  recState.begin();
+  set({ activeRec, recPaused });
 }
 
 export async function syncRecordingState() {
-  const st = await api.recordingState().catch(() => null);
-  if (st) set({ activeRec: st.id, recPaused: st.paused });
+  const current = recState.begin();
+  try {
+    const st = await api.recordingState();
+    if (current()) set({ activeRec: st.id, recPaused: st.paused });
+  } catch (e) {
+    console.error("the recording state could not be read", e);
+  }
 }
 
 export async function togglePauseRecording() {
@@ -624,32 +810,30 @@ export async function togglePauseRecording() {
 export async function toggleRecord() {
   const s = get();
   if (s.activeRec != null) {
-    await api.stopRecording().catch(e => toast(errText(e)));
-    set({ activeRec: null, recPaused: false });
-    toast("Recording stopped");
+    try {
+      await api.stopRecording();
+      setRecording(null, false);
+      toast("Recording stopped");
+    } catch (e) {
+      toast(errText(e));
+      await syncRecordingState();
+    }
     return;
   }
-  const P = s.player;
-  const c = P?.channel ?? s.playing;
-  if (!c) return toast("Nothing is playing");
-  let title: string;
-  let start: number;
-  let stop: number;
-  if (P?.mode === "catchup" && P.prog) {
-    const pr = P.prog;
-    title = pr[3];
-    start = pr[1];
-    stop = pr[2];
-  } else {
-    const p = progAt(c, s.now);
-    title = p ? p[3] : c.dn;
-    start = s.now;
-    stop = 0;
-  }
-  if (!(await api.getSetting("recordings_dir")) && !(await chooseRecordingsFolder())) return;
+  if (!s.playing) return toast("Nothing is playing");
   try {
+    if (!(await api.getSetting("recordings_dir")) && !(await chooseRecordingsFolder())) return;
+    cancelPendingZap();
+    const now = get();
+    const c = now.playing;
+    if (!c) return toast("Nothing is playing");
+    const show = now.playingCatchup ? now.catchupShow : null;
+    const live = progAt(c, now.now);
+    const title = show ? show.title : live ? live[3] : c.dn;
+    const start = show ? show.start : now.now;
+    const stop = show ? show.stop : 0;
     const id = await api.recordNow(title, start, stop);
-    set({ activeRec: id, recPaused: false });
+    setRecording(id, false);
     toast(`Recording: ${title}`);
   } catch (e) {
     toast(errText(e));
@@ -658,14 +842,44 @@ export async function toggleRecord() {
 
 export async function cancelRecordingWarning(id: number) {
   set({ recWarn: null });
-  await api.cancelRecording(id).catch(e => toast(errText(e)));
-  toast("Recording cancelled");
+  try {
+    await api.cancelRecording(id);
+    toast("Recording cancelled");
+  } catch (e) {
+    toast(errText(e));
+  }
+  await syncRecordingState();
 }
 
-async function showAsRecording(sourceId: number, key: string, catchup: boolean) {
-  const c = await api.channelByKey(sourceId, key).catch(() => null);
-  if (!c) return;
-  set({ playing: c, playingCatchup: catchup, catchupProg: null, playState: "opening", playError: null, stats: null, prevPlaying: get().playing ?? get().prevPlaying });
+function showAsRecording(r: RecordingStarted) {
+  cancelPendingZap();
+  playback.begin();
+  const current = recStarts.begin();
+  showRequest(null);
+  const s = get();
+  const P = s.player;
+  const saving = P?.vod ? beforeVodClose() : null;
+  const show: Show | null = r.catchup ? { start: r.start, stop: r.stop, title: r.title } : null;
+  set({
+    recWarn: null,
+    playing: null,
+    playingCatchup: r.catchup,
+    catchupShow: show,
+    ...OPENING,
+    prevPlaying: s.playing ?? s.prevPlaying,
+    player: P ? freshPlayer(r.catchup ? "catchup" : "live", null, show) : null,
+  });
+  toast(`Recording: ${r.title} · ${r.channel}`);
+  if (saving) void saving.then(afterVodClose);
+  api.channelByKey(r.sourceId, r.key).then(
+    c => {
+      if (!current() || !isShown(null)) return;
+      if (!c) return toast(`Recording ${r.channel}: this channel is no longer in the list`);
+      const p = get().player;
+      set({ playing: c, player: p && !p.vod ? { ...p, channel: c } : p });
+    },
+    e => toast(`Recording ${r.channel}: couldn't find the channel: ${errText(e)}`),
+  );
 }
 
 const UPDATE_EVERY_MS = 12 * 3600 * 1000;
@@ -676,24 +890,38 @@ export async function checkForUpdate(manual: boolean) {
   set({ upd: { ...u, state: "checking", error: null } });
   try {
     const info = await api.checkUpdate();
-    set(s => ({ upd: { ...s.upd, state: info ? "available" : "current", info, checkedAt: nowS() } }));
-    if (info && !manual && u.info?.version !== info.version) toast(`AlterTV ${info.version} is available · Settings › Updates`);
+    set(s => ({ upd: { ...s.upd, state: info ? (info.needs ? "blocked" : "available") : "current", info, checkedAt: nowS() } }));
+    if (info && !info.needs && !manual && u.info?.version !== info.version) toast(`AlterTV ${info.version} is available · Settings › Updates`);
   } catch (e) {
-    set(s => ({ upd: manual ? { ...s.upd, state: "error", info: null, error: errText(e) } : { ...s.upd, state: s.upd.info ? "available" : "idle" } }));
+    set(s => ({ upd: manual ? { ...s.upd, state: "error", info: null, error: errText(e) } : { ...s.upd, state: s.upd.info ? (s.upd.info.needs ? "blocked" : "available") : "idle" } }));
   }
 }
 
 let consBusy = false;
+let consFreshAfter = false;
+let consAsked = false;
 
-export async function refreshConnections(fresh: boolean) {
-  if (consBusy) return;
+export async function refreshConnections(fresh: boolean, asked = false) {
+  if (asked) consAsked = true;
+  if (consBusy) {
+    if (fresh) consFreshAfter = true;
+    return;
+  }
   consBusy = true;
+  const report = consAsked;
+  consAsked = false;
   try {
     set({ cons: await api.currentConnections(fresh) });
-  } catch {
+  } catch (e) {
+    if (report) toast(`Couldn't check the connections in use: ${errText(e)}`);
+    else console.error("the connections in use could not be checked", e);
     set({ cons: null });
   } finally {
     consBusy = false;
+  }
+  if (consFreshAfter) {
+    consFreshAfter = false;
+    await refreshConnections(true);
   }
 }
 
@@ -706,9 +934,12 @@ export async function installUpdate() {
   }
 }
 
-async function explainFailure(sourceId: number) {
-  const why = await api.explainStreamFailure(sourceId).catch(() => null);
-  if (!why || get().playState !== "error") return;
+async function explainFailure(sourceId: number, request: number | null) {
+  const why = await api.explainStreamFailure(sourceId).catch(e => {
+    console.error("the stream failure could not be explained", e);
+    return null;
+  });
+  if (!why || !isShown(request) || get().playState !== "error") return;
   set({ playError: why.charAt(0).toUpperCase() + why.slice(1) });
 }
 
@@ -716,6 +947,8 @@ let started = false;
 export async function init() {
   if (started) return;
   started = true;
+  const moved = userMoves.watch();
+  const played = playback.watch();
   const info = await api.appInfo();
   setClockOffset(info.clockOffset);
   set({ info, now: nowS(), ft: nowS() });
@@ -727,6 +960,7 @@ export async function init() {
   }
   if (info.playerReady) restoreAudio().catch(() => undefined);
   on.importProgress(p => set(s => ({ importing: { ...s.importing, [p.sourceId]: p } })));
+  on.sourcesChanged(() => loadSources().catch(e => toast(errText(e))));
   on.importDone(async d => {
     set(s => {
       const im = { ...s.importing };
@@ -735,8 +969,13 @@ export async function init() {
     });
     const titles = d.summary?.titles ? `, ${d.summary.titles.toLocaleString()} movies & series` : "";
     const odd = d.summary?.unsupported ? ` · ${d.summary.unsupported.toLocaleString()} entries skipped (only http and https addresses are supported)` : "";
-    toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes${titles}${odd}` : `Refresh failed: ${d.error}`);
-    await reloadCatalogue();
+    const warn = d.summary?.warnings?.length ? ` · ${d.summary.warnings.join(" · ")}` : "";
+    toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes${titles}${odd}${warn}` : `Refresh failed: ${d.error}`);
+    try {
+      await reloadCatalogue();
+    } catch (e) {
+      toast(`Couldn't reload the channel list: ${errText(e)}`);
+    }
     if (d.summary?.titles) for (const k of ["movie", "series"] as const) void afterVodSync(k);
   });
   let trayRec = false;
@@ -752,7 +991,6 @@ export async function init() {
       delete im[d.sourceId];
       return { importing: im };
     });
-    api.listSources().then(sources => set({ sources }), () => undefined);
     if (d.ok) void afterVodSync(d.kind);
   });
   on.pipChanged(v => {
@@ -762,48 +1000,54 @@ export async function init() {
       syncAudioFromPlayer();
     }
   });
-  on.appHidden(() => {
-    if (get().activeRec != null) return;
+  on.appHidden(kept => {
+    cancelPendingZap();
+    if (kept) return;
+    playback.begin();
+    showRequest("none");
     document.body.classList.remove("player-open");
-    set({ player: null, playing: null, playingCatchup: false, catchupProg: null, playState: "idle", playError: null, stats: null, volFlash: 0 });
+    set({ player: null, playing: null, playingCatchup: false, catchupShow: null, playState: "idle", playError: null, playDetail: null, stats: null, playStart: null, volFlash: 0 });
   });
   on.recordingWarning(w => set({ recWarn: { ...w, at: Date.now() } }));
   on.recordingChanged(() => {
-    syncRecordingState();
+    void syncRecordingState();
   });
-  on.recordingStarted(r => {
-    set({ recWarn: null });
-    toast(`Recording: ${r.title} · ${r.channel}`);
-    showAsRecording(r.sourceId, r.key, r.catchup);
-  });
-  on.playerEvent(name => {
-    if (name === "playback-restart" || name === "file-loaded") set({ playState: "playing" });
+  on.recordingStarted(showAsRecording);
+  on.playerEvent(e => {
+    if (!isShown(e.request)) return;
+    if (e.name === "playback-restart" || e.name === "file-loaded") set(s => ({ playState: "playing", playStart: s.playStart ?? Date.now() }));
   });
   on.playerEnded(e => {
+    if (!isShown(e.request)) return;
     const s = get();
     if (s.player?.vod) {
-      if (e.reason === END_EOF) onVodEnded();
+      if (e.reason === END_EOF) void onVodEnded();
       else if (e.reason === END_ERROR) {
         set({ playState: "error", playError: "This title could not be opened" });
-        explainFailure(s.player.vod.sourceId);
+        void explainFailure(s.player.vod.sourceId, e.request);
       }
       return;
     }
     if (e.reason === END_ERROR && s.playState !== "idle") {
-      set({ playState: "error", playError: "Stream could not be opened", playDetail: e.detail ?? null });
-      if (s.playing) explainFailure(s.playing.sourceId);
+      set({ playState: "error", playError: "Stream could not be opened", playDetail: e.detail });
+      if (s.playing) void explainFailure(s.playing.sourceId, e.request);
     } else if (e.reason === END_EOF && s.playing) {
-      set({ playState: "error", playError: s.playingCatchup ? "This show has ended · press Live or L to go back to live" : "Stream ended", playDetail: e.detail ?? null });
+      set({ playState: "error", playError: s.playingCatchup ? "This show has ended · press Live or L to go back to live" : "Stream ended", playDetail: e.detail });
     }
   });
+  on.recordingStreamClosed(request => {
+    if (isShown(request) && get().playing) set({ playState: "error", playError: "The recording has ended and its stream was closed", playDetail: null, stats: null });
+  });
   on.playerReconnecting(e => {
+    if (!isShown(e.request)) return;
     set({
       playState: "reconnecting",
       playError: `Connection lost · reconnecting in ${e.wait} s (try ${e.attempt} of ${e.max})`,
-      playDetail: e.detail ?? null,
+      playDetail: e.detail,
     });
   });
   on.playerStats(st => {
+    if (!isShown(st.request)) return;
     const pt = netPoint(st);
     set(s => ({ stats: st, net: [...(s.stats ? s.net : []), pt].slice(-NET_KEEP) }));
     onVodStats(st);
@@ -812,19 +1056,17 @@ export async function init() {
     set({ now: nowS() });
     checkReminders();
   }, 15000);
-  window.setInterval(() => {
-    api.groups(nowS()).then(groups => set({ groups }), () => undefined);
-    api.reminders(nowS()).then(reminders => set({ reminders }), () => undefined);
-  }, 5000);
   await reloadCatalogue();
-  loadSearchCountries().catch(() => undefined);
-  await restoreLast();
+  loadSearchCountries().catch(e => console.error("the Search countries could not be read", e));
+  const restored = await restoreLast(moved, played).catch(e => {
+    toast(`Couldn't open the last channel: ${errText(e)}`);
+    return false;
+  });
   const sources = get().sources;
   for (const src of sources) {
     if (!src.lastRefresh && !src.importing) api.refreshSource(src.id, true).catch(e => toast(errText(e)));
   }
-  const first = get().channels.find(c => progAt(c, get().now)) ?? get().channels[0];
-  if (first) set({ row: get().channels.indexOf(first) });
+  if (!restored) await pickStartRow(() => moved() && played());
 }
 
 export { ensureEpg };

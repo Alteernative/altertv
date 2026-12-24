@@ -1,7 +1,7 @@
 import { DEFAULT_COUNTRIES } from "./countries";
 import { useSyncExternalStore } from "react";
 import type {
-  AppInfo, Channel, Connections, ContinueItem, Episode, GroupRef, Groups, ImportProgress, MovieDetail, PlayerStats, Prog, Reminder, SeriesDetail,
+  AppInfo, Channel, Connections, ContinueItem, Episode, GroupRef, Groups, ImportProgress, MovieDetail, PlayerStats, Reminder, SeriesDetail,
   SourceInfo, UpdateInfo, VodCategory, VodItem, VodKind,
 } from "./api";
 import { applyLook, readDensity, readTheme, type Density, type ThemeId } from "./themes";
@@ -12,6 +12,12 @@ export interface NetPoint {
   down: number;
   bitrate: number;
   buf: number;
+}
+
+export interface Show {
+  start: number;
+  stop: number;
+  title: string;
 }
 
 export type View = "live" | "movies" | "series" | "recordings" | "settings";
@@ -49,7 +55,7 @@ export type Detail =
   | null;
 
 export interface UpdateUI {
-  state: "idle" | "checking" | "current" | "available" | "downloading" | "installing" | "error";
+  state: "idle" | "checking" | "current" | "available" | "blocked" | "downloading" | "installing" | "error";
   info: UpdateInfo | null;
   got: number;
   total: number | null;
@@ -70,7 +76,7 @@ export interface PlayerUI {
   channel: Channel | null;
   vod: VodPlay | null;
   ended: boolean;
-  prog: Prog | null;
+  show: Show | null;
   list: boolean;
   lf: number;
   menu: boolean;
@@ -81,7 +87,7 @@ export interface PlayerUI {
 
 export interface MenuItem {
   label: string;
-  run: () => void;
+  run: () => void | Promise<void>;
   danger?: boolean;
   disabled?: boolean;
 }
@@ -103,11 +109,12 @@ export interface State {
   gfocus: number;
   playing: Channel | null;
   playingCatchup: boolean;
-  catchupProg: Prog | null;
+  catchupShow: Show | null;
   prevPlaying: Channel | null;
   playState: "idle" | "opening" | "playing" | "reconnecting" | "error";
   playError: string | null;
   playDetail: string | null;
+  playStart: number | null;
   player: PlayerUI | null;
   pip: boolean;
   search: boolean;
@@ -119,6 +126,7 @@ export interface State {
   reminders: Reminder[];
   range: { from: number; to: number };
   epgVersion: number;
+  epgGeneration: number;
   toast: { text: string; id: number } | null;
   stats: PlayerStats | null;
   net: NetPoint[];
@@ -136,6 +144,7 @@ export interface State {
   renaming: number | null;
   reorder: boolean;
   upd: UpdateUI;
+  settingsAt: { id: string; smooth: boolean } | null;
 }
 
 let state: State = {
@@ -155,11 +164,12 @@ let state: State = {
   gfocus: 0,
   playing: null,
   playingCatchup: false,
-  catchupProg: null,
+  catchupShow: null,
   prevPlaying: null,
   playState: "idle",
   playError: null,
   playDetail: null,
+  playStart: null,
   player: null,
   pip: false,
   search: false,
@@ -169,6 +179,7 @@ let state: State = {
   reminders: [],
   range: { from: 0, to: 0 },
   epgVersion: 0,
+  epgGeneration: 0,
   toast: null,
   stats: null,
   net: [],
@@ -186,6 +197,7 @@ let state: State = {
   renaming: null,
   reorder: false,
   upd: { state: "idle", info: null, got: 0, total: null, error: null, checkedAt: null },
+  settingsAt: null,
 };
 
 applyLook(state.theme, state.density);
@@ -210,6 +222,8 @@ export const subscribe = (f: () => void) => {
 export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore(subscribe, () => sel(state));
 }
+
+export const upcomingReminders = (s: State) => s.reminders.filter(r => r.start > s.now);
 
 export const sameGroup = (a: GroupRef, b: GroupRef) =>
   a.kind === b.kind && (a.kind !== "group" || (b.kind === "group" && a.id === b.id));

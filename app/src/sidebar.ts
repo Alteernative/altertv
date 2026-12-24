@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { trackPlace } from "./video";
+import { forcePlace, startTracking, stopTracking } from "./video";
 
 const KEY = "iptv-sidebar";
-const SLIDE_MS = 200;
 
 let open = read();
 const listeners = new Set<() => void>();
@@ -16,11 +15,33 @@ function apply() {
   document.documentElement.classList.toggle("rail-collapsed", !open);
 }
 
+let slides = 0;
+
+function followSlide() {
+  const rail = document.querySelector<HTMLElement>(".rail");
+  const slide = rail
+    ?.getAnimations()
+    .find(a => a instanceof CSSTransition && a.transitionProperty === "width" && a.playState === "running");
+  if (!slide) {
+    forcePlace();
+    return;
+  }
+  const mine = ++slides;
+  startTracking();
+  const done = () => {
+    if (mine === slides) stopTracking();
+  };
+  slide.finished.then(done, e => {
+    if (!(e instanceof DOMException && e.name === "AbortError")) console.error("the sidebar slide failed", e);
+    done();
+  });
+}
+
 export function toggleSidebar() {
   open = !open;
   localStorage.setItem(KEY, open ? "open" : "closed");
   apply();
-  trackPlace(SLIDE_MS);
+  followSlide();
   listeners.forEach(f => f());
 }
 

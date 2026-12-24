@@ -1,9 +1,11 @@
 name: Release
 
 # Builds a release for a version tag (v1.2.3): the Windows installer, the macOS
-# DMG, the signed update files and latest.json, and puts them in a draft GitHub
-# Release. Publishing the draft rolls the update out: every installed copy reads
-# releases/latest/download/latest.json and offers the new version.
+# DMG, the signed update files and their manifests, and puts them in a draft GitHub
+# Release. Publishing the draft rolls the update out: every installed copy since
+# 0.6.9 reads releases/latest/download/update.json, which names the oldest macOS
+# the version runs on. latest.json always announces 0.6.9, so that older copies,
+# which cannot check that, reach newer versions through it.
 #
 # Run by hand (Actions > Release > Run workflow) for a dry run: everything is
 # built and signed, nothing is published, and the files are kept as an artifact.
@@ -72,6 +74,7 @@ jobs:
           if [ "$REF_TYPE" = "tag" ] && [ "$REF_NAME" != "v$V" ]; then
             echo "::error::Tag $REF_NAME does not match the app version v$V"; exit 1
           fi
+          python3 .github/scripts/update-manifests.py check "$V"
           grep -q "^## \[$V\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $V"; exit 1; }
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
@@ -122,6 +125,10 @@ jobs:
 
       - name: Build the app
         run: npx tauri build --bundles app -- --locked
+
+      - name: Run the Rust tests
+        working-directory: app/src-tauri
+        run: cargo test --lib --locked
 
       - name: Sign the app ad hoc and package a DMG
         env:
@@ -185,6 +192,10 @@ jobs:
 
       - name: Build the installer
         run: npx tauri build -- --locked
+
+      - name: Run the Rust tests
+        working-directory: app/src-tauri
+        run: cargo test --lib --locked
 
       - name: Collect the files
         env:
@@ -259,36 +270,12 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Write the release notes and latest.json
+      - name: Write the release notes, update.json and latest.json
         env:
           V: ${{ needs.version.outputs.version }}
-          REPO: ${{ github.repository }}
         run: |
-          python3 - <<'EOF'
-          import datetime, json, os, re
-          v, repo = os.environ["V"], os.environ["REPO"]
-          log = open("CHANGELOG.md", encoding="utf-8").read().replace("\r\n", "\n")
-          m = re.search(r"^## \[" + re.escape(v) + r"\][^\n]*\n(.*?)(?=^## \[|\Z)", log, re.S | re.M)
-          notes = m.group(1).strip()
-          open("dist/notes.md", "w", encoding="utf-8").write(notes + "\n")
-          base = f"https://github.com/{repo}/releases/download/v{v}/"
-          files = {
-              "windows-x86_64": f"AlterTV_{v}_x64-setup.exe",
-              "darwin-aarch64": f"AlterTV-{v}-macos-arm64.app.tar.gz",
-          }
-          latest = {
-              "version": v,
-              "notes": notes,
-              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-              "platforms": {
-                  target: {"signature": open(f"dist/{name}.sig", encoding="utf-8").read().strip(), "url": base + name}
-                  for target, name in files.items()
-              },
-          }
-          json.dump(latest, open("dist/latest.json", "w", encoding="utf-8"), indent=2)
-          EOF
+          python3 .github/scripts/update-manifests.py write "$V"
           ls -la dist
-          cat dist/latest.json | head -c 600
 
       - name: Create the draft release
         if: github.ref_type == 'tag'
@@ -301,7 +288,7 @@ jobs:
             "dist/AlterTV_${V}_x64-setup.exe" \
             "dist/AlterTV-$V-macos-arm64.dmg" \
             "dist/AlterTV-$V-macos-arm64.app.tar.gz" \
-            dist/latest.json
+            dist/update.json dist/latest.json
 
       - name: Keep the files of a dry run
         if: github.ref_type != 'tag'

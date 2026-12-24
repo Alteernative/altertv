@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Group, type GroupRef } from "../api";
-import { groupMenu, hasReminder, isPlayingCatchup, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, selectGroup, selected, stopPlayback, togglePauseRecording, toggleRecord, tune } from "../actions";
+import { groupMenu, hasReminder, isPlayingCatchup, loadChannels, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, safely, selected, showOf, stopPlayback, togglePauseRecording, toggleRecord, tune, userMoved } from "../actions";
 import { startRowDrag } from "../drag";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
-import { sameGroup, set, useStore } from "../store";
-import { cx, fmt, fmtDay } from "../util";
+import { sameGroup, set, upcomingReminders, useStore } from "../store";
+import { cx, errText, fmt, fmtDay } from "../util";
 import { EpgGrid } from "./EpgGrid";
 import { Volume } from "./Player";
 import { Icon, Logo } from "./Icon";
@@ -24,13 +24,22 @@ function useDescription(id: number | undefined) {
       return;
     }
     setText(null);
+    let live = true;
     const t = window.setTimeout(() => {
-      api.programme(id).then(d => {
-        descCache.set(id, d?.descr ?? "");
-        setText(d?.descr ?? "");
-      });
+      api.programme(id).then(
+        d => {
+          descCache.set(id, d?.descr ?? "");
+          if (live) setText(d?.descr ?? "");
+        },
+        e => {
+          if (live) setText(`Couldn't load the description: ${errText(e)}`);
+        },
+      );
     }, 90);
-    return () => clearTimeout(t);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
   }, [id]);
   return text;
 }
@@ -42,11 +51,11 @@ function Preview() {
   const now = useStore(s => s.now);
   const stats = useStore(s => s.stats);
   useStore(s => s.epgVersion);
-  const catchup = useStore(s => (s.playingCatchup ? s.catchupProg : null));
-  const p = playing ? (catchup ?? progAt(playing, now)) : undefined;
+  const catchup = useStore(s => (s.playingCatchup ? s.catchupShow : null));
+  const title = playing ? (catchup ? catchup.title : progAt(playing, now)?.[3]) : undefined;
   const paused = stats?.props.pause === "yes";
   const pos = Number(stats?.props["time-pos"]) || 0;
-  const dur = Number(stats?.props.duration) || (catchup ? catchup[2] - catchup[1] : 0);
+  const dur = Number(stats?.props.duration) || (catchup ? catchup.stop - catchup.start : 0);
   const pct = catchup && dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
   return (
     <div className="preview-wrap">
@@ -55,7 +64,7 @@ function Preview() {
         id="video-hole"
         className={cx("preview", !playing && "empty")}
         title="Double-click for full screen"
-        onDoubleClick={() => openPreviewFull()}
+        onDoubleClick={() => safely(openPreviewFull)}
       >
         {!playing ? (
           <div>
@@ -71,30 +80,34 @@ function Preview() {
             {playState === "opening" && <div className="state">Opening stream…</div>}
             {playState === "reconnecting" && <div className="state">{playError}</div>}
             {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
-            <button className="max" tabIndex={-1} onClick={() => openPreviewFull()} aria-label="Full screen (Enter)" title="Full screen (Enter)">
-              <Icon id="max" sm />
-            </button>
-            <button className="ppause" tabIndex={-1} onClick={() => api.command("cycle", "pause").catch(() => undefined)} aria-label={paused ? "Play" : "Pause"} title={paused ? "Play" : "Pause"}>
-              <Icon id={paused ? "play" : "pause"} sm />
-            </button>
-            <div className="pvol">
-              <Volume compact />
+            <div className="pbar" onDoubleClick={e => e.stopPropagation()}>
+              <div className="pbtns">
+                <button className="icon-btn" tabIndex={-1} onClick={() => safely(api.command, "cycle", "pause")} aria-label={paused ? "Play" : "Pause"} title={paused ? "Play" : "Pause"}>
+                  <Icon id={paused ? "play" : "pause"} sm />
+                </button>
+                <Volume compact />
+              </div>
+              <div className="pbtns">
+                <button className="icon-btn" tabIndex={-1} onClick={() => safely(openPreviewFull)} aria-label="Full screen (Enter)" title="Full screen (Enter)">
+                  <Icon id="max" sm />
+                </button>
+                <button className="icon-btn" tabIndex={-1} onClick={() => safely(stopPlayback)} aria-label="Stop (Esc)" title="Stop (Esc)">
+                  <Icon id="x" sm />
+                </button>
+              </div>
             </div>
-            <button className="stop" tabIndex={-1} onClick={() => stopPlayback()} aria-label="Stop (Esc)" title="Stop (Esc)">
-              <Icon id="x" sm />
-            </button>
-            {catchup && (
-              <button className="golive-pv" tabIndex={-1} onClick={() => tune(playing)} aria-label="Back to live (L)" title="Back to live (L)">
-                Live
-              </button>
-            )}
             {catchup && <div className="cu-prog" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>}
             <div className="ov">
-              {catchup ? <span className="badge cu">↺ Catch-up</span> : <span className="badge live">Live</span>}
+              {catchup ? <span className="badge cu">↺ Catch-up</span> : playState !== "error" && <span className="badge live">Live</span>}
               <b>
                 {playing.num} {playing.dn}
               </b>
-              <span className="muted">{p ? p[3] : ""}</span>
+              <span className="muted">{title ?? ""}</span>
+              {catchup && (
+                <button className="golive-pv" tabIndex={-1} onClick={() => safely(tune, playing)} onDoubleClick={e => e.stopPropagation()} aria-label="Back to live (L)" title="Back to live (L)">
+                  Live
+                </button>
+              )}
             </div>
           </>
         )}
@@ -122,7 +135,7 @@ function Info() {
   const group = groups?.groups.find(g => g.id === c.group);
   const action = {
     live: playing?.id === c.id ? "Full screen" : "Watch",
-    catch: p && isPlayingCatchup(c, p) ? "Full screen" : "Watch from start",
+    catch: p && isPlayingCatchup(c, showOf(p)) ? "Full screen" : "Watch from start",
     soon: p && hasReminder(c, p) ? "Remove reminder" : "Set reminder",
     past: "Watch live",
     none: "Watch",
@@ -170,7 +183,7 @@ function Info() {
           <i style={{ width: `${(st.pct * 100).toFixed(1)}%` }} />
         </div>
       )}
-      <p>
+      <div className="desc"><p>
         {p && p[0] === NO_PROG
           ? c.epg
             ? "No guide data for this channel in the current window."
@@ -178,21 +191,21 @@ function Info() {
           : desc === null
             ? "\u00a0"
             : desc || "No description."}
-      </p>
+      </p></div>
       <div className="next">
         {nx && (
-          <span>
+          <span className="nxt">
             Next <b>{nx[3]}</b> · {fmt(nx[1])}
           </span>
         )}
         {activeRec != null && (
           <span className="recctl">
             <span className={cx("badge rec", recPaused && "paused")}>{recPaused ? "Paused" : "REC"}</span>
-            <button className="recbtn-ctl" onClick={() => togglePauseRecording()} title={recPaused ? "Resume recording. The feed keeps playing" : "Pause the recording only. The feed keeps playing"}>
+            <button className="recbtn-ctl" onClick={() => safely(togglePauseRecording)} title={recPaused ? "Resume recording. The feed keeps playing" : "Pause the recording only. The feed keeps playing"}>
               <Icon id={recPaused ? "play" : "pause"} sm />
               <span>{recPaused ? "Resume rec" : "Pause rec"}</span>
             </button>
-            <button className="recbtn-ctl" onClick={() => toggleRecord()} title="Stop the recording only. The feed keeps playing">
+            <button className="recbtn-ctl" onClick={() => safely(toggleRecord)} title="Stop the recording only. The feed keeps playing">
               <Icon id="stop" sm />
               <span>Stop rec</span>
             </button>
@@ -213,6 +226,7 @@ function GroupsList() {
   const gfocus = useStore(s => s.gfocus);
   const renaming = useStore(s => s.renaming);
   const reorder = useStore(s => s.reorder);
+  const reminders = useStore(s => upcomingReminders(s).length);
   const ref = useRef<HTMLElement>(null);
   const [drag, setDrag] = useState<{ from: number; to: number; top: number; rowH: number } | null>(null);
   useEffect(() => {
@@ -223,7 +237,7 @@ function GroupsList() {
   const lib = [
     { dn: "Favourites", ic: "star", count: groups.library.favourites },
     { dn: "Recently watched", ic: "history", count: groups.library.recent },
-    { dn: "Reminders", ic: "bell", count: groups.library.reminders },
+    { dn: "Reminders", ic: "bell", count: reminders },
   ];
   const shown = groups.groups.filter(g => !g.hidden);
   const grab = (e: ReactPointerEvent, from: number) => {
@@ -247,7 +261,7 @@ function GroupsList() {
         const mine = shown.filter(x => x.sourceId === g.sourceId);
         const first = shown.indexOf(mine[0]);
         const at = (t > f ? t - 1 : t) - first;
-        moveGroupTo(g, Math.max(0, Math.min(mine.length - 1, at)));
+        safely(moveGroupTo, g, Math.max(0, Math.min(mine.length - 1, at)));
       },
     });
   };
@@ -263,10 +277,10 @@ function GroupsList() {
           aria-label={`Rename ${g.original}`}
           onKeyDown={e => {
             e.stopPropagation();
-            if (e.key === "Enter") renameGroup(g, e.currentTarget.value);
+            if (e.key === "Enter") safely(renameGroup, g, e.currentTarget.value);
             else if (e.key === "Escape") set({ renaming: null });
           }}
-          onBlur={e => renaming === g.id && renameGroup(g, e.currentTarget.value)}
+          onBlur={e => renaming === g.id && safely(renameGroup, g, e.currentTarget.value)}
         />
         <span className="n">{count}</span>
       </div>
@@ -278,8 +292,9 @@ function GroupsList() {
       onPointerDown={j !== undefined ? e => grab(e, j) : undefined}
       onDragStart={e => e.preventDefault()}
       onClick={() => {
-        set({ gfocus: i });
-        selectGroup(ref);
+        set({ gfocus: i, zone: "grid" });
+        userMoved();
+        safely(loadChannels, ref);
       }}
       onContextMenu={ref.kind === "reminders" ? e => openMenu(e, reminderMenu()) : g ? e => openMenu(e, groupMenu(g)) : undefined}
       title={g && g.dn !== g.original ? `${g.dn} (${g.original})` : undefined}

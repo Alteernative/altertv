@@ -30,11 +30,18 @@ struct RawClientMessage {
     args: *const *const c_char,
 }
 
+#[repr(C)]
+struct RawProperty {
+    name: *const c_char,
+    format: c_int,
+    data: *mut c_void,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     None,
     Shutdown,
-    Log(String),
+    Log { level: i32, prefix: String, text: String },
     StartFile,
     EndFile { reason: i32, error: i32 },
     FileLoaded,
@@ -43,6 +50,7 @@ pub enum Event {
     Seek,
     PlaybackRestart,
     ClientMessage(Vec<String>),
+    PropertyChange(String),
     Other(i32),
 }
 
@@ -73,6 +81,8 @@ const EV_VIDEO_RECONFIG: c_int = 17;
 const EV_AUDIO_RECONFIG: c_int = 18;
 const EV_SEEK: c_int = 20;
 const EV_PLAYBACK_RESTART: c_int = 21;
+const EV_PROPERTY_CHANGE: c_int = 22;
+const FORMAT_NONE: c_int = 0;
 
 type Handle = *mut c_void;
 
@@ -86,6 +96,7 @@ struct Api {
     wait_event: unsafe extern "C" fn(Handle, f64) -> *mut RawEvent,
     wakeup: unsafe extern "C" fn(Handle),
     request_log_messages: unsafe extern "C" fn(Handle, *const c_char) -> c_int,
+    observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
     error_string: unsafe extern "C" fn(c_int) -> *const c_char,
     initialize: unsafe extern "C" fn(Handle) -> c_int,
     terminate_destroy: unsafe extern "C" fn(Handle),
@@ -100,8 +111,8 @@ pub struct Mpv {
     h: RwLock<Option<Ptr>>,
 }
 
-fn cs(s: &str) -> CString {
-    CString::new(s).unwrap_or_default()
+fn cs(s: &str) -> Result<CString, String> {
+    CString::new(s).map_err(|_| format!("{:?} contains a NUL byte", s.chars().take(40).collect::<String>()))
 }
 
 impl Mpv {
@@ -124,6 +135,7 @@ impl Mpv {
                 wait_event: sym!(b"mpv_wait_event\0"),
                 wakeup: sym!(b"mpv_wakeup\0"),
                 request_log_messages: sym!(b"mpv_request_log_messages\0"),
+                observe_property: sym!(b"mpv_observe_property\0"),
                 error_string: sym!(b"mpv_error_string\0"),
                 initialize: sym!(b"mpv_initialize\0"),
                 terminate_destroy: sym!(b"mpv_terminate_destroy\0"),
@@ -154,19 +166,27 @@ impl Mpv {
     }
 
     pub fn set_option(&self, k: &str, v: &str) -> Result<(), String> {
-        let rc = self.with(|h| unsafe { (self.api.set_option_string)(h, cs(k).as_ptr(), cs(v).as_ptr()) })?;
+        let (ck, cv) = (cs(k)?, cs(v)?);
+        let rc = self.with(|h| unsafe { (self.api.set_option_string)(h, ck.as_ptr(), cv.as_ptr()) })?;
         self.check(rc, &format!("option {k}={v}"))
     }
 
     pub fn init(&self, log_level: &str) -> Result<(), String> {
         let rc = self.with(|h| unsafe { (self.api.initialize)(h) })?;
         self.check(rc, "mpv_initialize")?;
-        self.with(|h| unsafe { (self.api.request_log_messages)(h, cs(log_level).as_ptr()) })?;
+        let level = cs(log_level)?;
+        self.with(|h| unsafe { (self.api.request_log_messages)(h, level.as_ptr()) })?;
         Ok(())
     }
 
+    pub fn observe(&self, name: &str) -> Result<(), String> {
+        let cn = cs(name)?;
+        let rc = self.with(|h| unsafe { (self.api.observe_property)(h, 0, cn.as_ptr(), FORMAT_NONE) })?;
+        self.check(rc, &format!("observe {name}"))
+    }
+
     pub fn command(&self, args: &[&str]) -> Result<(), String> {
-        let owned: Vec<CString> = args.iter().map(|a| cs(a)).collect();
+        let owned: Vec<CString> = args.iter().map(|a| cs(a)).collect::<Result<_, _>>()?;
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         let rc = self.with(|h| unsafe { (self.api.command)(h, ptrs.as_ptr()) })?;
@@ -174,13 +194,15 @@ impl Mpv {
     }
 
     pub fn set(&self, k: &str, v: &str) -> Result<(), String> {
-        let rc = self.with(|h| unsafe { (self.api.set_property_string)(h, cs(k).as_ptr(), cs(v).as_ptr()) })?;
+        let (ck, cv) = (cs(k)?, cs(v)?);
+        let rc = self.with(|h| unsafe { (self.api.set_property_string)(h, ck.as_ptr(), cv.as_ptr()) })?;
         self.check(rc, &format!("set {k}"))
     }
 
     pub fn get(&self, k: &str) -> Option<String> {
+        let ck = cs(k).ok()?;
         self.with(|h| unsafe {
-            let p = (self.api.get_property_string)(h, cs(k).as_ptr());
+            let p = (self.api.get_property_string)(h, ck.as_ptr());
             if p.is_null() {
                 return None;
             }
@@ -200,11 +222,11 @@ impl Mpv {
                 EV_SHUTDOWN => Event::Shutdown,
                 EV_LOG_MESSAGE if !ev.data.is_null() => {
                     let m = &*(ev.data as *const RawLogMessage);
-                    Event::Log(crate::redact::redact(&format!(
-                        "[{}] {}",
-                        CStr::from_ptr(m.prefix).to_string_lossy(),
-                        CStr::from_ptr(m.text).to_string_lossy().trim_end()
-                    )))
+                    Event::Log {
+                        level: m.log_level,
+                        prefix: CStr::from_ptr(m.prefix).to_string_lossy().into_owned(),
+                        text: crate::redact::redact(CStr::from_ptr(m.text).to_string_lossy().trim_end()),
+                    }
                 }
                 EV_START_FILE => Event::StartFile,
                 EV_END_FILE => {
@@ -228,6 +250,10 @@ impl Mpv {
                 EV_AUDIO_RECONFIG => Event::AudioReconfig,
                 EV_SEEK => Event::Seek,
                 EV_PLAYBACK_RESTART => Event::PlaybackRestart,
+                EV_PROPERTY_CHANGE if !ev.data.is_null() => {
+                    let p = &*(ev.data as *const RawProperty);
+                    Event::PropertyChange(CStr::from_ptr(p.name).to_string_lossy().into_owned())
+                }
                 other => Event::Other(other),
             }
         })
