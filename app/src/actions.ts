@@ -393,8 +393,9 @@ export async function tune(c: Channel) {
 }
 
 export async function stopPlayback() {
-  playback.begin();
+  const current = playback.begin();
   await api.stop().catch(() => undefined);
+  if (!current()) return;
   set({ playing: null, playingCatchup: false, catchupProg: null, playState: "idle", stats: null, playStart: null });
 }
 
@@ -449,13 +450,15 @@ export async function openPreviewFull() {
 
 export async function closePlayer() {
   cancelPendingZap();
+  const current = playback.watch();
   const p = get().player;
   if (p?.vod) await beforeVodClose();
+  if (!current()) return;
   const keep = p?.mode === "live" || (p?.mode === "catchup" && get().view === "live" && get().playingCatchup);
   set({ player: null, volFlash: 0 });
   document.body.classList.remove("player-open");
   await api.setFullscreen(false).catch(() => undefined);
-  if (p && !keep) await stopPlayback();
+  if (p && !keep && current()) await stopPlayback();
   if (p?.vod) await afterVodClose();
 }
 
