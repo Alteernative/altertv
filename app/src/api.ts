@@ -469,6 +469,7 @@ export interface PlayerReconnecting {
 }
 
 export const on = {
+  recordingStreamClosed: (f: (request: number | null) => void): Promise<UnlistenFn> => listen<number | null>("recording-stream-closed", e => f(e.payload)),
   appHidden: (f: (kept: boolean) => void): Promise<UnlistenFn> => listen<boolean>("app-hidden", e => f(e.payload)),
   updateProgress: (f: (p: { downloaded: number; total: number | null }) => void): Promise<UnlistenFn> =>
     listen<{ downloaded: number; total: number | null }>("update-progress", e => f(e.payload)),

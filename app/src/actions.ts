@@ -1035,6 +1035,9 @@ export async function init() {
       set({ playState: "error", playError: s.playingCatchup ? "This show has ended · press Live or L to go back to live" : "Stream ended", playDetail: e.detail });
     }
   });
+  on.recordingStreamClosed(request => {
+    if (isShown(request) && get().playing) set({ playState: "error", playError: "The recording has ended and its stream was closed", playDetail: null, stats: null });
+  });
   on.playerReconnecting(e => {
     if (!isShown(e.request)) return;
     set({

@@ -30,6 +30,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
     reconnects, and the parts are joined at the end;
   - a catch-up recording counts as done only when the whole show came through, and says how far it got
     otherwise; a stream that never played is marked as failed instead of saved;
+  - when a recording ends and closes its stream, the player says so instead of still showing the channel as live;
   - pressing a channel number or arrow just before a scheduled recording starts no longer stops that recording,
     and neither does pressing Enter on the show being recorded;
   - joining the parts of a paused or reconnected recording is safe if the app or the PC stops halfway, and it is

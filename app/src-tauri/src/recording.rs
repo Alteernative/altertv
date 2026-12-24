@@ -685,11 +685,21 @@ pub fn release_for_playback(app: &AppHandle, s: &AppState) -> Res<()> {
     finish(app, s, None, "done", Some(REPLACED))
 }
 
+fn close_stream(app: &AppHandle, s: &AppState, gen: u64) -> Res<()> {
+    let player = s.player()?;
+    let request = player.request();
+    if player.stop_if_current(gen)? {
+        let _ = app.emit("recording-stream-closed", request);
+    }
+    Ok(())
+}
+
 pub fn cancel(app: &AppHandle, s: &AppState, id: i64) -> Res<()> {
     let active = s.active_rec.lock().map_err(|_| "lock")?.as_ref().filter(|a| a.id == id).map(|a| a.gen);
     if let Some(gen) = active {
+        let _starting = s.scheduled_start.lock().map_err(|_| "lock")?;
         let finished = finish(app, s, Some(id), "done", Some("stopped by you"));
-        let stopped = s.player()?.stop_if_current(gen);
+        let stopped = close_stream(app, s, gen);
         return finished.and(stopped);
     }
     let r = s.db.with(|c| get(c, id))?.ok_or("not found")?;
@@ -854,7 +864,7 @@ fn check_active(app: &AppHandle, s: &AppState, a: &Active, t: i64) {
     };
     log_failure(a.id, finish(app, s, Some(a.id), end.status, end.error.as_deref()));
     if !a.catchup && t >= a.stop {
-        log_failure(a.id, player.stop_if_current(a.gen));
+        log_failure(a.id, close_stream(app, s, a.gen));
     }
     if let Some(what) = end.lost {
         explain_later(app, a.id, a.source_id, what);

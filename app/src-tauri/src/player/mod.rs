@@ -288,6 +288,10 @@ impl Player {
         self.stream.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub fn request(&self) -> Option<u64> {
+        self.stream().request
+    }
+
     pub fn session(&self) -> Session {
         self.stream().session.clone()
     }
@@ -444,11 +448,11 @@ impl Player {
         self.close_after_stop()
     }
 
-    pub fn stop_if_current(&self, gen: u64) -> Result<(), String> {
+    pub fn stop_if_current(&self, gen: u64) -> Result<bool, String> {
         if self.gen.compare_exchange(gen, gen + 1, Ordering::SeqCst, Ordering::SeqCst).is_err() {
-            return Ok(());
+            return Ok(false);
         }
-        self.close_after_stop()
+        self.close_after_stop().map(|()| true)
     }
 
     fn close_after_stop(&self) -> Result<(), String> {
