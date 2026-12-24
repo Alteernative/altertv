@@ -1,0 +1,49 @@
+name: macOS build
+description: >-
+  Builds AlterTV.app with the pinned toolchain and libmpv, checks it, signs it ad hoc and
+  packages it as app/release-out/AlterTV-<version>-macos-arm64.dmg.
+
+outputs:
+  version:
+    description: The app version from app/package.json
+    value: ${{ steps.dmg.outputs.version }}
+  dmg:
+    description: Path of the DMG, relative to the workspace
+    value: ${{ steps.dmg.outputs.dmg }}
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/toolchain
+
+    - id: libmpv
+      uses: ./.github/actions/macos-libmpv
+
+    - shell: bash
+      working-directory: app
+      run: npm ci
+
+    - name: Build the app
+      shell: bash
+      working-directory: app
+      env:
+        MACOSX_DEPLOYMENT_TARGET: ${{ steps.libmpv.outputs.minimum-system-version }}
+      run: npx tauri build --bundles app -- --locked
+
+    - uses: ./.github/actions/macos-check-app
+      with:
+        app: app/src-tauri/target/release/bundle/macos/AlterTV.app
+
+    - id: dmg
+      name: Sign the app ad hoc and package a DMG
+      shell: bash
+      working-directory: app
+      run: |
+        APP=src-tauri/target/release/bundle/macos/AlterTV.app
+        codesign --force --deep -s - "$APP"
+        codesign --verify --deep --strict --verbose=2 "$APP"
+        V=$(node -p "require('./package.json').version")
+        mkdir -p release-out
+        hdiutil create -volname AlterTV -srcfolder "$APP" -ov -format UDZO "release-out/AlterTV-$V-macos-arm64.dmg"
+        echo "version=$V" >> "$GITHUB_OUTPUT"
+        echo "dmg=app/release-out/AlterTV-$V-macos-arm64.dmg" >> "$GITHUB_OUTPUT"

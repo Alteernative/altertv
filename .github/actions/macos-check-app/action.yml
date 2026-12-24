@@ -1,7 +1,8 @@
 name: macOS app check
 description: >-
   Checks that no Mach-O file in the built app needs a newer macOS than its
-  LSMinimumSystemVersion, and that the bundled libmpv, Vulkan loader and MoltenVK load.
+  LSMinimumSystemVersion, that the bundled Vulkan loader finds the bundled MoltenVK and
+  a GPU, and that the bundled libmpv plays a generated clip in a window with gpu-next.
 
 inputs:
   app:
@@ -20,7 +21,7 @@ runs:
         echo "LSMinimumSystemVersion $MIN"
         bash "$GITHUB_ACTION_PATH/../macos-libmpv/check-minos.sh" "$MIN" "$APP"
 
-    - name: Load the bundled libmpv
+    - name: Play a clip through the bundled libmpv
       shell: bash
       env:
         APP: ${{ inputs.app }}
