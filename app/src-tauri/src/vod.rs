@@ -195,6 +195,7 @@ fn insert_item(st: &mut rusqlite::Statement, source_id: i64, kind: Kind, cat: i6
 }
 
 pub fn write_items(c: &mut Connection, source_id: i64, kind: Kind, cat: i64, items: &[NewItem]) -> rusqlite::Result<()> {
+    let _turn = crate::db::write_turn();
     let tx = c.transaction()?;
     tx.execute("DELETE FROM vod WHERE source_id=? AND kind=? AND cat=?", params![source_id, kind.as_str(), cat])?;
     {
@@ -271,6 +272,7 @@ pub fn fetch_all(fetch: &dyn Fetch, src: &SourceAddr, kind: Kind) -> Result<Vec<
 }
 
 pub fn write_all(c: &mut Connection, source_id: i64, kind: Kind, items: &[(i64, NewItem)]) -> rusqlite::Result<usize> {
+    let _turn = crate::db::write_turn();
     let tx = c.transaction()?;
     tx.execute("DELETE FROM vod WHERE source_id=? AND kind=?", params![source_id, kind.as_str()])?;
     let mut counts: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();

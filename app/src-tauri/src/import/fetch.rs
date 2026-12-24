@@ -30,8 +30,28 @@ pub struct SourceAddr {
     pub epg_url: Option<String>,
 }
 
+#[derive(Debug)]
+pub enum FetchError {
+    Status(u16, String),
+    Other(String),
+}
+
+impl From<String> for FetchError {
+    fn from(e: String) -> Self {
+        FetchError::Other(e)
+    }
+}
+
+impl From<FetchError> for String {
+    fn from(e: FetchError) -> Self {
+        match e {
+            FetchError::Status(_, e) | FetchError::Other(e) => e,
+        }
+    }
+}
+
 pub trait Fetch: Send + Sync {
-    fn open(&self, src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, String>;
+    fn open(&self, src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, FetchError>;
 }
 
 pub struct FileFetch {
@@ -39,7 +59,7 @@ pub struct FileFetch {
 }
 
 impl Fetch for FileFetch {
-    fn open(&self, _src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, String> {
+    fn open(&self, _src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, FetchError> {
         let name = match what {
             Resource::Account => "auth.json".to_string(),
             Resource::LiveCategories => "get_live_categories.json".into(),
@@ -67,7 +87,7 @@ impl Fetch for FileFetch {
             match legacy {
                 Some(l) => p = self.dir.join(l),
                 None if matches!(what, Resource::VodStreams(_) | Resource::SeriesList(_) | Resource::VodInfo(_) | Resource::SeriesInfo(_)) => {
-                    return Err(format!("{OFFLINE}{name} is not in the offline data"));
+                    return Err(format!("{OFFLINE}{name} is not in the offline data").into());
                 }
                 None => {}
             }
@@ -147,7 +167,7 @@ impl HttpFetch {
 }
 
 impl Fetch for HttpFetch {
-    fn open(&self, src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, String> {
+    fn open(&self, src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, FetchError> {
         let quick = matches!(what, Resource::Account);
         if !quick {
             self.pace(self.gap_for(what));
@@ -161,7 +181,13 @@ impl Fetch for HttpFetch {
             response: Duration::from_secs(if quick { 8 } else { 120 }),
             body: Duration::from_secs(if quick { 8 } else { 30 * 60 }),
         };
-        let resp = crate::net::get(&url, &opts).map_err(|e| crate::redact::redact(&format!("{what:?}: {e}")))?;
+        let resp = crate::net::fetch(&url, &opts).map_err(|e| {
+            let text = crate::redact::redact(&format!("{what:?}: {e}"));
+            match e {
+                crate::net::GetError::Status(s) => FetchError::Status(s, text),
+                _ => FetchError::Other(text),
+            }
+        })?;
         Ok(Box::new(resp.into_body().into_with_config().limit(max_bytes(what)).reader()))
     }
 

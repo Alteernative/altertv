@@ -3,7 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use chrono::TimeZone;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -12,23 +12,36 @@ pub const MAX_LIVE_SECS: i64 = 6 * 3600;
 
 #[derive(Clone, Debug)]
 pub struct Playing {
+    pub gen: u64,
     pub source_id: i64,
     pub key: String,
     pub catchup: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Active {
     pub id: i64,
     pub gen: u64,
+    pub source_id: i64,
+    pub catchup: bool,
+    pub start: i64,
+    pub stop: i64,
+    pub file: PathBuf,
+    pub parts: i64,
+    pub paused: bool,
 }
 
-pub fn set_playing(s: &AppState, p: Option<Playing>) {
+pub fn set_playing(s: &AppState, p: Playing) {
     if let Ok(mut g) = s.now_playing.lock() {
-        *g = p;
+        if g.as_ref().is_none_or(|old| old.gen < p.gen) {
+            *g = Some(p);
+        }
     }
 }
+
 pub const DIR_KEY: &str = "recordings_dir";
+const NO_FOLDER: &str = "choose a recordings folder in Settings first";
+const REPLACED: &str = "stopped: the connection was used for something else";
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -45,7 +58,7 @@ pub struct Rec {
     pub file: Option<String>,
     pub error: Option<String>,
     #[serde(skip)]
-    pub join_error: Option<String>,
+    pub leftovers: Option<String>,
     pub catchup: bool,
     pub ended: Option<i64>,
     pub size: Option<u64>,
@@ -75,11 +88,6 @@ fn joined_path(base: &Path) -> PathBuf {
     let s = base.to_string_lossy().to_string();
     let stem = s.strip_suffix(".ts").unwrap_or(&s);
     PathBuf::from(format!("{stem}{JOINED}"))
-}
-
-fn original_of(joined: &Path) -> Option<PathBuf> {
-    let s = joined.to_string_lossy().to_string();
-    s.strip_suffix(JOINED).map(|stem| PathBuf::from(format!("{stem}.ts")))
 }
 
 fn parts_on_disk(base: &Path) -> Vec<PathBuf> {
@@ -119,18 +127,34 @@ fn copy_parts(base: &Path, parts: i64, to: &Path) -> Result<Vec<i64>, String> {
     Ok(missing)
 }
 
-fn remove_files(files: &[PathBuf]) -> Result<(), String> {
-    let mut failed = vec![];
-    for f in files {
-        if let Err(e) = remove_released(f) {
-            failed.push(e);
-        }
+fn remove_file(p: &Path) -> Result<(), String> {
+    match std::fs::remove_file(p) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{} could not be deleted: {e}", p.display())),
+        _ => Ok(()),
     }
+}
+
+fn remove_files(files: &[PathBuf]) -> Result<(), String> {
+    let failed: Vec<String> = files.iter().filter_map(|f| remove_file(f).err()).collect();
     if failed.is_empty() {
         Ok(())
     } else {
         Err(failed.join("; "))
     }
+}
+
+#[cfg(windows)]
+fn check_closed(p: &Path) -> Result<(), String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    match std::fs::OpenOptions::new().read(true).share_mode(0).open(p) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{} is in use: {e}", p.display())),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(windows))]
+fn check_closed(_p: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 static JOINING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
@@ -173,17 +197,17 @@ pub fn join_parts(db: &crate::db::Db, id: i64) -> Result<(), String> {
         return Ok(());
     }
     for n in 1..=parts {
-        wait_released(&file_part(&base, n))?;
+        check_closed(&file_part(&base, n))?;
     }
     let has_data = |n: i64| std::fs::metadata(file_part(&base, n)).is_ok_and(|m| m.len() > 0);
     let Some(last) = (1..=parts).rev().find(|&n| has_data(n)) else {
         return Err(format!("none of the {parts} parts of {} is on disk", base.display()));
     };
     for n in last + 1..=parts {
-        remove_released(&file_part(&base, n))?;
+        remove_file(&file_part(&base, n))?;
     }
     if last == 1 {
-        db.with(|c| c.execute("UPDATE recordings SET parts=1, join_error=NULL WHERE id=?", [id]))?;
+        db.write(|c| c.execute("UPDATE recordings SET parts=1, join_error=NULL WHERE id=?", [id]))?;
         return Ok(());
     }
     let parts = last;
@@ -203,30 +227,32 @@ pub fn join_parts(db: &crate::db::Db, id: i64) -> Result<(), String> {
         let list: Vec<String> = missing.iter().map(i64::to_string).collect();
         format!("part {} of {parts} was missing when the parts were joined", list.join(", "))
     });
-    db.with(|c| {
-        let tx = c.unchecked_transaction()?;
-        tx.execute(
+    db.write(|c| {
+        c.execute(
             "UPDATE recordings SET file=?, parts=1, leftovers=?, join_error=? WHERE id=?",
             params![joined.to_string_lossy(), file, note, id],
-        )?;
-        tx.commit()
+        )
     })?;
     remove_leftovers(db, id, &base)
 }
 
 fn remove_leftovers(db: &crate::db::Db, id: i64, base: &Path) -> Result<(), String> {
     remove_files(&parts_on_disk(base))?;
-    db.with(|c| c.execute("UPDATE recordings SET leftovers=NULL WHERE id=?", [id]))?;
+    db.write(|c| c.execute("UPDATE recordings SET leftovers=NULL WHERE id=?", [id]))?;
     Ok(())
 }
 
-fn join_now(app: &AppHandle, s: &AppState, id: i64) {
-    if let Err(e) = join_parts(&s.db, id) {
+fn join_and_note(db: &crate::db::Db, id: i64) {
+    if let Err(e) = join_parts(db, id) {
         let msg = format!("the parts could not be joined ({e}); they are kept in the recordings folder");
-        if let Err(db) = s.db.with(|c| c.execute("UPDATE recordings SET join_error=? WHERE id=?", params![msg, id])) {
-            eprintln!("[rec] recording {id}: {msg}; saving that failed: {db}");
+        if let Err(save) = db.write(|c| c.execute("UPDATE recordings SET join_error=? WHERE id=?", params![msg, id])) {
+            eprintln!("[rec] recording {id}: {msg}; saving that failed: {save}");
         }
     }
+}
+
+fn join_now(app: &AppHandle, s: &AppState, id: i64) {
+    join_and_note(&s.db, id);
     let _ = app.emit("recording-changed", id);
 }
 
@@ -239,21 +265,31 @@ fn join_in_background(app: &AppHandle, id: i64) {
     });
 }
 
+fn unfinished(c: &Connection) -> rusqlite::Result<Vec<(i64, Option<String>)>> {
+    c.execute(
+        "UPDATE recordings SET status='done', error=coalesce(error, 'the app closed during this recording'), ended=coalesce(ended, unixepoch())
+         WHERE status IN ('recording','paused')",
+        [],
+    )?;
+    let mut st = c.prepare("SELECT id, leftovers FROM recordings WHERE parts>1 OR leftovers IS NOT NULL")?;
+    let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
+    v
+}
+
+fn tidy(db: &crate::db::Db, id: i64, leftovers: Option<&str>) {
+    match leftovers {
+        Some(base) => {
+            if let Err(e) = remove_leftovers(db, id, Path::new(base)) {
+                eprintln!("[rec] recording {id}: leftover parts could not be removed: {e}");
+            }
+        }
+        None => join_and_note(db, id),
+    }
+}
+
 pub fn recover(app: &AppHandle) {
     let Some(s) = app.try_state::<AppState>() else { return };
-    let r = s.db.with(|c| {
-        let tx = c.unchecked_transaction()?;
-        tx.execute(
-            "UPDATE recordings SET status='done', error=coalesce(error, 'the app closed during this recording'), ended=coalesce(ended, unixepoch())
-             WHERE status IN ('recording','paused')",
-            [],
-        )?;
-        tx.commit()?;
-        let mut st = c.prepare("SELECT id, leftovers FROM recordings WHERE parts>1 OR leftovers IS NOT NULL")?;
-        let v = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(v)
-    });
-    let rows = match r {
+    let rows = match s.db.write(unfinished) {
         Ok(v) => v,
         Err(e) => return eprintln!("[rec] could not check unfinished recordings: {e}"),
     };
@@ -264,71 +300,22 @@ pub fn recover(app: &AppHandle) {
     std::thread::spawn(move || {
         let Some(s) = app.try_state::<AppState>() else { return };
         for (id, leftovers) in rows {
-            match leftovers {
-                Some(base) => {
-                    if let Err(e) = remove_leftovers(&s.db, id, Path::new(&base)) {
-                        eprintln!("[rec] recording {id}: leftover parts could not be removed: {e}");
-                    }
-                }
-                None => join_now(&app, &s, id),
-            }
+            tidy(&s.db, id, leftovers.as_deref());
+            let _ = app.emit("recording-changed", id);
         }
     });
 }
 
-const RELEASE_WAIT: Duration = Duration::from_secs(10);
-const RELEASE_POLL: Duration = Duration::from_millis(200);
-
-fn wait_released(p: &Path) -> Result<(), String> {
-    let deadline = Instant::now() + RELEASE_WAIT;
-    let mut last = None;
-    while Instant::now() < deadline {
-        let size = std::fs::metadata(p).map(|m| m.len()).ok();
-        if size.is_none() {
-            return Ok(());
-        }
-        if size == last && not_open_elsewhere(p) {
-            return Ok(());
-        }
-        last = size;
-        std::thread::sleep(RELEASE_POLL);
-    }
-    Err(format!("{} is still being written", p.display()))
-}
-
-#[cfg(windows)]
-fn not_open_elsewhere(p: &Path) -> bool {
-    use std::os::windows::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new().read(true).share_mode(0).open(p).is_ok()
-}
-
-#[cfg(not(windows))]
-fn not_open_elsewhere(_p: &Path) -> bool {
-    true
-}
-
-fn remove_released(p: &Path) -> Result<(), String> {
-    let deadline = Instant::now() + RELEASE_WAIT;
-    loop {
-        match std::fs::remove_file(p) {
-            Ok(()) => return Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) if Instant::now() >= deadline => return Err(format!("{}: {e}", p.display())),
-            Err(_) => std::thread::sleep(RELEASE_POLL),
-        }
-    }
-}
-
-const COLS: &str = "id, source_id, ext_key, channel_name, title, start, stop, status, file, error, catchup, ended, parts, join_error";
+const COLS: &str = "id, source_id, ext_key, channel_name, title, start, stop, status, file, error, catchup, ended, parts, join_error, leftovers";
 
 fn rec_from_row(r: &rusqlite::Row) -> rusqlite::Result<Rec> {
     let file: Option<String> = r.get(8)?;
     let folder = file.as_ref().and_then(|f| PathBuf::from(f).parent().map(|p| p.display().to_string()));
     let own: Option<String> = r.get(9)?;
-    let join_error: Option<String> = r.get(13)?;
-    let error = match (own, &join_error) {
+    let join: Option<String> = r.get(13)?;
+    let error = match (own, join) {
         (Some(a), Some(b)) => Some(format!("{a}; {b}")),
-        (a, b) => a.or_else(|| b.clone()),
+        (a, b) => a.or(b),
     };
     Ok(Rec {
         id: r.get(0)?,
@@ -341,7 +328,7 @@ fn rec_from_row(r: &rusqlite::Row) -> rusqlite::Result<Rec> {
         status: r.get(7)?,
         file,
         error,
-        join_error,
+        leftovers: r.get(14)?,
         catchup: r.get::<_, i64>(10)? != 0,
         ended: r.get(11)?,
         size: None,
@@ -356,13 +343,13 @@ pub fn list(c: &Connection) -> rusqlite::Result<Vec<Rec>> {
     v
 }
 
-fn size_of(r: &Rec) -> Option<u64> {
-    r.file.as_ref().map(|f| (1..=r.parts).filter_map(|n| std::fs::metadata(file_part(Path::new(f), n)).ok()).map(|m| m.len()).sum())
+fn size_of(file: &Path, parts: i64) -> u64 {
+    (1..=parts).filter_map(|n| std::fs::metadata(file_part(file, n)).ok()).map(|m| m.len()).sum()
 }
 
 pub fn with_sizes(mut recs: Vec<Rec>) -> Vec<Rec> {
     for r in &mut recs {
-        r.size = size_of(r);
+        r.size = r.file.as_ref().map(|f| size_of(Path::new(f), r.parts));
     }
     recs
 }
@@ -428,7 +415,7 @@ fn file_for(dir: &Path, channel: &str, title: &str, start: i64) -> PathBuf {
 
 pub fn schedule(c: &Connection, channel_id: i64, title: &str, start: i64, stop: i64) -> Res<i64> {
     if dir(c).map_err(|e| e.to_string())?.is_none() {
-        return Err("NO_DIR".into());
+        return Err(NO_FOLDER.into());
     }
     let ch = catalog::channel(c, channel_id).map_err(|e| e.to_string())?.ok_or("channel not found")?;
     if stop <= start {
@@ -467,46 +454,49 @@ struct Warning {
     seconds: i64,
 }
 
-fn explain_later(app: &AppHandle, id: i64, source_id: i64) {
+fn explain_later(app: &AppHandle, id: i64, source_id: i64, what: &'static str) {
     let app = app.clone();
     std::thread::spawn(move || {
         let s = app.state::<AppState>();
         let Some(e) = crate::account::explain_failure(&s, source_id) else { return };
-        let msg = format!("stopped early: {e}");
-        if s.db.with(|c| c.execute("UPDATE recordings SET error=? WHERE id=?", rusqlite::params![msg, id])).is_ok() {
-            let _ = app.emit("recording-changed", id);
+        let msg = format!("{what}: {e}");
+        match s.db.write(|c| c.execute("UPDATE recordings SET error=? WHERE id=?", params![msg, id])) {
+            Ok(_) => {
+                let _ = app.emit("recording-changed", id);
+            }
+            Err(e) => eprintln!("[rec] recording {id}: could not save \"{msg}\": {e}"),
         }
     });
 }
 
-fn save_status(app: &AppHandle, s: &AppState, id: i64, status: &str, error: Option<&str>) {
-    if let Err(e) = s.db.with(|c| set_status(c, id, status, error, None)) {
-        eprintln!("[rec] recording {id}: could not save status {status}: {e}");
-    }
+fn save_status(app: &AppHandle, s: &AppState, id: i64, status: &str, error: Option<&str>) -> Res<()> {
+    let r = s.db.write(|c| set_status(c, id, status, error, None));
     let _ = app.emit("recording-changed", id);
+    r.map_err(|e| format!("the recording's status could not be saved: {e}"))
 }
 
-fn release_active(app: &AppHandle, s: &AppState, status: &str, error: Option<&str>) {
-    let active = match s.active_rec.lock() {
-        Ok(mut a) => a.take(),
-        Err(_) => return,
+fn log_failure(id: i64, r: Res<()>) {
+    if let Err(e) = r {
+        eprintln!("[rec] recording {id}: {e}");
+    }
+}
+
+fn finish(app: &AppHandle, s: &AppState, only: Option<i64>, status: &str, error: Option<&str>) -> Res<()> {
+    let mut slot = s.active_rec.lock().map_err(|_| "lock")?;
+    if slot.as_ref().is_none_or(|a| only.is_some_and(|id| a.id != id)) {
+        return Ok(());
+    }
+    let Some(active) = slot.take() else { return Ok(()) };
+    let saved = save_status(app, s, active.id, status, error);
+    let player = s.player()?;
+    player.on_reopen(active.gen, None);
+    let joining = app.clone();
+    let closed = if active.parts > 1 {
+        player.finish_recording(Box::new(move || join_in_background(&joining, active.id)))
+    } else {
+        player.stop_recording()
     };
-    let Some(active) = active else { return };
-    if let Ok(mut p) = s.rec_paused.lock() {
-        *p = false;
-    }
-    let mut error = error.map(str::to_string);
-    if let Ok(p) = s.player() {
-        p.on_reopen(active.gen, None);
-        if let Err(e) = p.set("stream-record", "") {
-            error = Some(format!("{}the recording could not be closed cleanly: {e}", error.map(|x| format!("{x}; ")).unwrap_or_default()));
-        }
-    }
-    save_status(app, s, active.id, status, error.as_deref());
-    let parts = s.db.with(|c| get(c, active.id)).ok().flatten().map(|r| r.parts).unwrap_or(1);
-    if parts > 1 {
-        join_in_background(app, active.id);
-    }
+    saved.and(closed.map_err(|e| format!("the recording could not be closed: {e}")))
 }
 
 fn part_after(base: &Path, parts: i64) -> i64 {
@@ -518,96 +508,93 @@ fn part_after(base: &Path, parts: i64) -> i64 {
     }
 }
 
-fn next_part(s: &AppState, id: i64) -> Result<(), String> {
-    let r = s.db.with(|c| get(c, id))?.ok_or("recording not found")?;
-    let file = r.file.ok_or("the recording has no file")?;
-    let next = part_after(Path::new(&file), r.parts);
-    if next != r.parts {
-        s.db.with(|c| c.execute("UPDATE recordings SET parts=? WHERE id=?", params![next, id]))?;
-    }
-    let player = s.player()?;
-    if let Err(e) = player.set("stream-record", &file_part(Path::new(&file), next).to_string_lossy()) {
-        return Err(match player.set("stream-record", "") {
-            Ok(()) => e,
-            Err(stop) => format!("{e}; and the recording could not be stopped: {stop}"),
-        });
-    }
-    Ok(())
+fn advance(s: &AppState, a: &mut Active) -> Res<()> {
+    let next = part_after(&a.file, a.parts);
+    s.db.write(|c| c.execute("UPDATE recordings SET parts=?, status='recording' WHERE id=?", params![next, a.id]))?;
+    a.parts = next;
+    s.player()?.record_to(a.gen, &file_part(&a.file, next))
 }
 
-fn continue_after_reconnect(app: &AppHandle, gen: u64, id: i64) {
-    let state = app.state::<AppState>();
-    let Ok(player) = state.player() else { return };
-    let app = app.clone();
-    player.on_reopen(
-        gen,
-        Some(std::sync::Arc::new(move || {
-            let s = app.state::<AppState>();
-            if s.rec_paused.lock().map(|p| *p).unwrap_or(false) {
-                return;
-            }
-            match next_part(&s, id) {
-                Ok(()) => {
-                    let _ = app.emit("recording-changed", id);
-                }
-                Err(e) => release_active(&app, &s, "done", Some(&format!("stopped early: the recording could not continue after a reconnection ({e})"))),
-            }
-        })),
-    );
+fn on_reconnect(app: &AppHandle, id: i64) {
+    let s = app.state::<AppState>();
+    let moved = match s.active_rec.lock() {
+        Ok(mut slot) => match slot.as_mut().filter(|a| a.id == id && !a.paused) {
+            Some(a) => advance(&s, a),
+            None => return,
+        },
+        Err(_) => return,
+    };
+    match moved {
+        Ok(()) => {
+            let _ = app.emit("recording-changed", id);
+        }
+        Err(e) => {
+            let why = format!("stopped early: the recording could not continue after a reconnection ({e})");
+            log_failure(id, finish(app, &s, Some(id), "done", Some(&why)));
+        }
+    }
 }
 
 pub fn pause_active(app: &AppHandle, s: &AppState) -> Res<()> {
-    let a = s.active_rec.lock().map_err(|_| "lock")?.ok_or("nothing is being recorded")?;
-    if *s.rec_paused.lock().map_err(|_| "lock")? {
+    let mut slot = s.active_rec.lock().map_err(|_| "lock")?;
+    let a = slot.as_mut().ok_or("nothing is being recorded")?;
+    if a.paused {
         return Err("already paused".into());
     }
-    s.player()?.set("stream-record", "")?;
-    s.db.with(|c| set_status(c, a.id, "paused", None, None))?;
-    *s.rec_paused.lock().map_err(|_| "lock")? = true;
+    s.db.write(|c| set_status(c, a.id, "paused", None, None))?;
+    if let Err(e) = s.player()?.stop_recording() {
+        return Err(match s.db.write(|c| set_status(c, a.id, "recording", None, None)) {
+            Ok(()) => e,
+            Err(save) => format!("{e}; and the status could not be restored: {save}"),
+        });
+    }
+    a.paused = true;
     let _ = app.emit("recording-changed", a.id);
     Ok(())
 }
 
 pub fn resume_active(app: &AppHandle, s: &AppState) -> Res<()> {
-    let a = s.active_rec.lock().map_err(|_| "lock")?.ok_or("nothing is being recorded")?;
-    if !*s.rec_paused.lock().map_err(|_| "lock")? {
+    let mut slot = s.active_rec.lock().map_err(|_| "lock")?;
+    let a = slot.as_mut().ok_or("nothing is being recorded")?;
+    if !a.paused {
         return Err("not paused".into());
     }
-    next_part(s, a.id)?;
-    s.db.with(|c| set_status(c, a.id, "recording", None, None))?;
-    *s.rec_paused.lock().map_err(|_| "lock")? = false;
+    if let Err(e) = advance(s, a) {
+        return Err(match s.db.write(|c| set_status(c, a.id, "paused", None, None)) {
+            Ok(()) => e,
+            Err(save) => format!("{e}; and the status could not be restored: {save}"),
+        });
+    }
+    a.paused = false;
     let _ = app.emit("recording-changed", a.id);
     Ok(())
 }
 
 pub fn state(s: &AppState) -> RecState {
-    RecState {
-        id: s.active_rec.lock().ok().and_then(|a| a.map(|a| a.id)),
-        paused: s.rec_paused.lock().map(|p| *p).unwrap_or(false),
-    }
+    let active = s.active_rec.lock().ok().and_then(|a| a.as_ref().map(|a| (a.id, a.paused)));
+    RecState { id: active.map(|a| a.0), paused: active.is_some_and(|a| a.1) }
 }
 
 pub fn stop_active(app: &AppHandle, s: &AppState) -> Res<()> {
-    let active = s.active_rec.lock().map_err(|_| "lock")?.is_some();
-    if !active {
+    if state(s).id.is_none() {
         return Err("nothing is being recorded".into());
     }
-    release_active(app, s, "done", None);
-    Ok(())
+    finish(app, s, None, "done", None)
 }
 
-fn start_recording(app: &AppHandle, s: &AppState, id: i64, gen: u64, path: &Path, live: bool) -> Result<(), String> {
-    let player = s.player()?;
-    player.set("stream-record", &path.to_string_lossy())?;
-    if let Err(e) = s.db.with(|c| set_status(c, id, "recording", None, Some(&path.to_string_lossy()))) {
-        return Err(match player.set("stream-record", "") {
-            Ok(()) => e,
-            Err(stop) => format!("{e}; and the recording could not be stopped: {stop}"),
-        });
+fn start_recording(app: &AppHandle, s: &AppState, active: Active) -> Res<()> {
+    let mut slot = s.active_rec.lock().map_err(|_| "lock")?;
+    if slot.is_some() {
+        return Err("already recording".into());
     }
-    *s.active_rec.lock().map_err(|_| "lock")? = Some(Active { id, gen });
+    let player = s.player()?;
+    let (id, gen, live) = (active.id, active.gen, !active.catchup);
+    s.db.write(|c| set_status(c, id, "recording", None, Some(&active.file.to_string_lossy())))?;
+    player.record_to(gen, &active.file)?;
+    *slot = Some(active);
     if live {
-        continue_after_reconnect(app, gen, id);
+        let app = app.clone();
+        player.on_reopen(gen, Some(std::sync::Arc::new(move || on_reconnect(&app, id))));
     }
     Ok(())
 }
@@ -622,57 +609,58 @@ pub fn record_now(app: &AppHandle, s: &AppState, title: &str, start: i64, stop: 
         return Err("already recording".into());
     }
     let gen = player.session().gen;
+    if playing.gen != gen {
+        return Err("nothing is playing".into());
+    }
     let t = now();
     let (start, stop) = if playing.catchup { (start, stop) } else { (t, t + MAX_LIVE_SECS) };
-    let (c_dir, channel_name, id) = s.db.with(|c| {
-        let c_dir = dir(c)?;
-        let ch = catalog::channel_by_key(c, playing.source_id, &playing.key)?;
-        let Some((c_dir, ch)) = c_dir.zip(ch) else { return Ok(None) };
+    let c_dir = s.db.with(dir)?.ok_or(NO_FOLDER)?;
+    let ch = s.db.with(|c| catalog::channel_by_key(c, playing.source_id, &playing.key))?.ok_or("channel not found")?;
+    let id = s.db.write(|c| {
         c.execute(
             "INSERT INTO recordings(source_id, channel_id, ext_key, channel_name, title, start, stop, status, catchup)
              VALUES(?,?,?,?,?,?,?,'recording',?)",
             params![playing.source_id, ch.id, ch.key, ch.dn, title, start, stop, playing.catchup as i64],
         )?;
-        Ok(Some((c_dir, ch.dn, c.last_insert_rowid())))
-    })?
-    .ok_or("NO_DIR")?;
-    let path = file_for(&c_dir, &channel_name, title, start);
-    if let Err(e) = start_recording(app, s, id, gen, &path, !playing.catchup) {
-        if let Err(db) = s.db.with(|c| set_status(c, id, "failed", Some(&e), None)) {
-            eprintln!("[rec] recording {id}: could not save the failure: {db}");
-        }
+        Ok(c.last_insert_rowid())
+    })?;
+    let file = file_for(&c_dir, &ch.dn, title, start);
+    let active = Active { id, gen, source_id: playing.source_id, catchup: playing.catchup, start, stop, file, parts: 1, paused: false };
+    if let Err(e) = start_recording(app, s, active) {
+        log_failure(id, save_status(app, s, id, "failed", Some(&e)));
         return Err(e);
     }
     let _ = app.emit("recording-changed", id);
     Ok(id)
 }
 
-pub fn release_for_playback(app: &AppHandle, s: &AppState) {
-    release_active(app, s, "done", Some("stopped: the connection was used for something else"));
+pub fn release_for_playback(app: &AppHandle, s: &AppState) -> Res<()> {
+    finish(app, s, None, "done", Some(REPLACED))
 }
 
 pub fn cancel(app: &AppHandle, s: &AppState, id: i64) -> Res<()> {
-    let active = s.active_rec.lock().map_err(|_| "lock")?.is_some_and(|a| a.id == id);
-    if active {
-        release_active(app, s, "done", Some("stopped by you"));
-        return s.player()?.stop();
+    let active = s.active_rec.lock().map_err(|_| "lock")?.as_ref().filter(|a| a.id == id).map(|a| a.gen);
+    if let Some(gen) = active {
+        let finished = finish(app, s, Some(id), "done", Some("stopped by you"));
+        let stopped = s.player()?.stop_if_current(gen);
+        return finished.and(stopped);
     }
     let r = s.db.with(|c| get(c, id))?.ok_or("not found")?;
     if r.status == "scheduled" || r.status == "queued" {
-        s.db.with(|c| set_status(c, id, "cancelled", None, None))?;
+        save_status(app, s, id, "cancelled", None)?;
     }
-    let _ = app.emit("recording-changed", id);
     Ok(())
 }
 
-pub fn file_of(s: &AppState, id: i64) -> Res<String> {
+pub fn file_of(app: &AppHandle, s: &AppState, id: i64) -> Res<String> {
     let r = s.db.with(|c| get(c, id))?.ok_or("not found")?;
     let f = r.file.ok_or("this recording has no file")?;
     if r.parts > 1 {
         if Joining::running(Path::new(&f)) {
             return Err("this recording is still being joined; try again in a moment".into());
         }
-        return Err(r.join_error.unwrap_or_else(|| "the parts of this recording are not joined yet".into()));
+        join_in_background(app, id);
+        return Err("the parts of this recording are being joined now; try again in a moment".into());
     }
     if !PathBuf::from(&f).is_file() {
         return Err("the file is no longer on disk".into());
@@ -691,71 +679,74 @@ pub fn shown_file_of(s: &AppState, id: i64) -> Res<String> {
         .ok_or_else(|| "the file is no longer on disk".into())
 }
 
-pub fn delete(s: &AppState, id: i64, remove_file: bool) -> Res<()> {
-    let r = s.db.with(|c| get(c, id))?.ok_or("not found")?;
-    if r.status == "recording" || r.status == "paused" {
-        return Err("stop the recording before deleting it".into());
-    }
-    if remove_file {
-        if let Some(f) = &r.file {
-            let base = PathBuf::from(f);
-            let mut files = parts_on_disk(&base);
-            if let Some(original) = original_of(&base) {
-                files.extend(parts_on_disk(&original));
-            }
-            files.into_iter().try_for_each(|p| match std::fs::remove_file(&p) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{} could not be deleted: {e}", p.display())),
-                _ => Ok(()),
-            })?;
-        }
-    }
-    s.db.with(|c| c.execute("DELETE FROM recordings WHERE id=?", [id]))?;
+pub fn delete(app: &AppHandle, s: &AppState, id: i64, with_file: bool) -> Res<()> {
+    delete_recording(&s.db, id, with_file)?;
+    let _ = app.emit("recording-changed", id);
     Ok(())
 }
 
-fn channel_of(s: &AppState, r: &Rec) -> Result<(i64, i64), String> {
-    let key = r.key.as_deref().ok_or("the channel of this recording could not be identified after an update; schedule it again")?;
-    let found: Option<(i64, Option<i64>)> = s.db.with(|c| {
-        c.query_row("SELECT id, stream_id FROM channels WHERE source_id=? AND ext_key=? ORDER BY sort LIMIT 1", params![r.source_id, key], |x| {
-            Ok((x.get(0)?, x.get(1)?))
-        })
-        .optional()
+fn delete_recording(db: &crate::db::Db, id: i64, with_file: bool) -> Res<()> {
+    let r = db.with(|c| get(c, id))?.ok_or("not found")?;
+    if r.status == "recording" || r.status == "paused" {
+        return Err("stop the recording before deleting it".into());
+    }
+    let base = r.leftovers.as_ref().or(r.file.as_ref()).map(PathBuf::from);
+    let _claim = match &base {
+        Some(b) => Some(Joining::claim(b).ok_or("this recording is still being joined; try again in a moment")?),
+        None => None,
+    };
+    if with_file {
+        let r = db.with(|c| get(c, id))?.ok_or("not found")?;
+        let files: Vec<PathBuf> = r.file.iter().chain(&r.leftovers).flat_map(|f| parts_on_disk(Path::new(f))).collect();
+        remove_files(&files)?;
+    }
+    db.write(|c| c.execute("DELETE FROM recordings WHERE id=?", [id]))?;
+    Ok(())
+}
+
+fn channel_of(s: &AppState, r: &Rec) -> Result<(String, i64), String> {
+    let key = r.key.clone().ok_or("the channel of this recording could not be identified after an update; schedule it again")?;
+    let found: Option<Option<i64>> = s.db.with(|c| {
+        c.query_row("SELECT stream_id FROM channels WHERE source_id=? AND ext_key=? ORDER BY sort LIMIT 1", params![r.source_id, key], |x| x.get(0)).optional()
     })?;
-    let (id, sid) = found.ok_or("the channel of this recording is no longer in the playlist")?;
-    Ok((id, sid.ok_or("channel has no stream id")?))
+    let sid = found.ok_or("the channel of this recording is no longer in the playlist")?;
+    Ok((key, sid.ok_or("channel has no stream id")?))
 }
 
 fn start_scheduled(app: &AppHandle, s: &AppState, c_dir: &Path, r: &Rec) -> Result<(), String> {
-    let (_, sid) = channel_of(s, r)?;
-    let key = r.key.clone().unwrap_or_default();
+    let (key, sid) = channel_of(s, r)?;
     let src = source_addr(s, r.source_id)?;
-    let path = file_for(c_dir, &r.channel, &r.title, r.start);
+    let file = file_for(c_dir, &r.channel, &r.title, r.start);
     let player = s.player()?;
+    let url = s.playable(if r.catchup { urls::xtream_catchup(&src.addr, sid, r.start, r.stop) } else { urls::xtream_live(&src.addr, sid, "ts") })?;
     crate::apply_audio_order(s);
-    let gen = if r.catchup {
-        player.load(&s.playable(urls::xtream_catchup(&src.addr, sid, r.start, r.stop))?, None)?
-    } else {
-        player.load_live(&s.playable(urls::xtream_live(&src.addr, sid, "ts"))?)?
-    };
-    set_playing(s, Some(Playing { source_id: r.source_id, key: key.clone(), catchup: r.catchup }));
-    crate::set_stream_source(s, r.source_id);
-    start_recording(app, s, r.id, gen, &path, !r.catchup)?;
     let _ = app.emit(
         "recording-started",
         serde_json::json!({ "id": r.id, "sourceId": r.source_id, "key": key, "catchup": r.catchup, "title": r.title, "channel": r.channel, "start": r.start, "stop": r.stop }),
     );
+    let loaded = if r.catchup { player.load(&url, None, None) } else { player.load_live(&url, None) };
+    let gen = loaded.inspect_err(|e| {
+        let _ = app.emit("player-ended", serde_json::json!({ "request": null, "reason": 4, "error": -1, "detail": e }));
+    })?;
+    set_playing(s, Playing { gen, source_id: r.source_id, key, catchup: r.catchup });
+    crate::set_stream_source(s, r.source_id);
+    start_recording(app, s, Active { id: r.id, gen, source_id: r.source_id, catchup: r.catchup, start: r.start, stop: r.stop, file, parts: 1, paused: false })?;
+    let _ = app.emit("recording-changed", r.id);
     Ok(())
 }
 
-const CATCHUP_SLACK: f64 = 120.0;
+const STOPPED_EARLY: &str = "stopped early";
+const NOT_PLAYED: &str = "the stream could not be played";
 
 #[derive(Debug, PartialEq)]
-enum Verdict {
-    Continue,
-    Done,
-    TimeUp,
-    StoppedEarly(String),
-    Failed(String),
+struct End {
+    status: &'static str,
+    error: Option<String>,
+    lost: Option<&'static str>,
+}
+
+fn missing_allowed(wanted: f64) -> f64 {
+    (wanted * 0.05).clamp(10.0, 120.0)
 }
 
 fn span(secs: f64) -> String {
@@ -771,67 +762,63 @@ fn span(secs: f64) -> String {
     }
 }
 
-fn verdict(r: &Rec, active: Active, session: &crate::player::Session, t: i64) -> Verdict {
+fn verdict(a: &Active, session: &crate::player::Session, t: i64) -> Option<End> {
     use crate::player::Outcome::*;
     let why = |what: &str| match &session.detail {
         Some(d) => format!("{what} ({d})"),
         None => what.to_string(),
     };
-    if session.gen != active.gen {
-        return Verdict::StoppedEarly("stopped: the connection was used for something else".into());
+    if session.gen != a.gen {
+        return Some(End { status: "done", error: Some(REPLACED.into()), lost: None });
     }
-    if !r.catchup {
-        if t >= r.stop {
-            return Verdict::TimeUp;
-        }
-        return match session.outcome {
-            Idle | Opening | Playing | Reconnecting => Verdict::Continue,
-            Finished | Failed | GaveUp | Stopped => Verdict::StoppedEarly(why("stopped early: the connection was lost")),
-        };
+    let ended = matches!(session.outcome, Finished | Failed | GaveUp | Stopped);
+    let over = !a.catchup && t >= a.stop;
+    if !ended && !over {
+        return None;
     }
-    let wanted = (r.stop - r.start) as f64;
-    match (session.outcome, session.position) {
-        (Idle | Opening | Playing | Reconnecting, _) => Verdict::Continue,
-        (Finished, Some(got)) if got + CATCHUP_SLACK >= wanted => Verdict::Done,
-        (Finished | Failed | GaveUp | Stopped, Some(got)) => {
-            Verdict::StoppedEarly(why(&format!("stopped early: the stream ended after {} of {}", span(got), span(wanted))))
-        }
-        (_, None) => Verdict::Failed(why("the catch-up stream could not be played")),
+    if !session.played {
+        return Some(End { status: "failed", error: Some(why(NOT_PLAYED)), lost: Some(NOT_PLAYED) });
     }
+    if over && session.outcome == Reconnecting {
+        return Some(End { status: "done", error: Some(why("the connection was lost before the end")), lost: None });
+    }
+    if over {
+        return Some(End { status: "done", error: None, lost: None });
+    }
+    if !a.catchup {
+        return Some(End { status: "done", error: Some(why("stopped early: the connection was lost")), lost: Some(STOPPED_EARLY) });
+    }
+    let wanted = (a.stop - a.start) as f64;
+    let got = session.position.unwrap_or(0.0);
+    if session.outcome == Finished && got + missing_allowed(wanted) >= wanted {
+        return Some(End { status: "done", error: None, lost: None });
+    }
+    let error = why(&format!("stopped early: the stream ended after {} of {}", span(got), span(wanted)));
+    Some(End { status: "done", error: Some(error), lost: Some(STOPPED_EARLY) })
 }
 
-fn check_active(app: &AppHandle, s: &AppState, active: Active, t: i64) {
-    let Ok(Some(r)) = s.db.with(|c| get(c, active.id)) else { return };
+fn check_active(app: &AppHandle, s: &AppState, a: &Active, t: i64) {
     let Ok(player) = s.player() else { return };
-    match verdict(&r, active, &player.session(), t) {
-        Verdict::Continue => {
-            if let Some(size) = size_of(&r) {
-                let _ = app.emit("recording-size", Size { id: r.id, size });
-            }
-        }
-        Verdict::Done => release_active(app, s, "done", None),
-        Verdict::TimeUp => {
-            release_active(app, s, "done", None);
-            if let Err(e) = player.stop() {
-                eprintln!("[rec] the stream could not be stopped after recording {}: {e}", r.id);
-            }
-        }
-        Verdict::StoppedEarly(e) => {
-            release_active(app, s, "done", Some(&e));
-            explain_later(app, r.id, r.source_id);
-        }
-        Verdict::Failed(e) => {
-            release_active(app, s, "failed", Some(&e));
-            explain_later(app, r.id, r.source_id);
-        }
+    let Some(end) = verdict(a, &player.session(), t) else {
+        let size = size_of(&a.file, a.parts);
+        let _ = app.emit("recording-size", Size { id: a.id, size });
+        return;
+    };
+    log_failure(a.id, finish(app, s, Some(a.id), end.status, end.error.as_deref()));
+    if !a.catchup && t >= a.stop {
+        log_failure(a.id, player.stop_if_current(a.gen));
+    }
+    if let Some(what) = end.lost {
+        explain_later(app, a.id, a.source_id, what);
     }
 }
 
 fn tick(app: &AppHandle, warned: &mut HashSet<i64>) {
     let s = app.state::<AppState>();
     let t = now();
-    if let Some(a) = s.active_rec.lock().ok().and_then(|a| *a) {
-        check_active(app, &s, a, t);
+    let active = s.active_rec.lock().ok().and_then(|a| a.clone());
+    if let Some(a) = active {
+        check_active(app, &s, &a, t);
         return;
     }
     let rows = match s.db.with(pending) {
@@ -839,7 +826,7 @@ fn tick(app: &AppHandle, warned: &mut HashSet<i64>) {
         Err(e) => return eprintln!("[rec] could not read the schedule: {e}"),
     };
     for r in rows.iter().filter(|r| r.status == "scheduled" && !r.catchup && r.stop < t - 60) {
-        save_status(app, &s, r.id, "failed", Some("missed: the app was not running at the start time"));
+        log_failure(r.id, save_status(app, &s, r.id, "failed", Some("missed: the app was not running at the start time")));
     }
     for r in rows.iter().filter(|r| r.status == "scheduled") {
         if !r.catchup && r.start - t <= WARN_SECS && r.start - t > -60 && warned.insert(r.id) {
@@ -849,7 +836,8 @@ fn tick(app: &AppHandle, warned: &mut HashSet<i64>) {
     }
     let c_dir = match s.db.with(dir) {
         Ok(Some(d)) => d,
-        _ => return,
+        Ok(None) => return,
+        Err(e) => return eprintln!("[rec] could not read the recordings folder setting: {e}"),
     };
     let due = rows.iter().find(|r| r.status == "scheduled" && !r.catchup && r.start <= t && t < r.stop);
     let next = due.or_else(|| {
@@ -858,7 +846,7 @@ fn tick(app: &AppHandle, warned: &mut HashSet<i64>) {
     });
     if let Some(r) = next {
         if let Err(e) = start_scheduled(app, &s, &c_dir, r) {
-            save_status(app, &s, r.id, "failed", Some(&e));
+            log_failure(r.id, save_status(app, &s, r.id, "failed", Some(&e)));
         }
     }
 }
@@ -890,7 +878,7 @@ mod tests {
 
     fn db_with(dir: &Path, file: &Path, parts: i64) -> crate::db::Db {
         let db = crate::db::Db::init(&dir.join("t.db")).unwrap();
-        db.with(|c| {
+        db.write(|c| {
             c.execute(
                 "INSERT INTO recordings(id, source_id, channel_id, channel_name, title, start, stop, status, file, parts) VALUES(1, 1, 1, 'TF1', 'News', 0, 60, 'done', ?, ?)",
                 params![file.to_string_lossy(), parts],
@@ -968,15 +956,23 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_join_is_shown_after_the_recordings_own_error_and_replaced_on_retry() {
+    fn a_failed_join_is_shown_after_the_recordings_own_error_and_cleared_by_a_retry_that_works() {
         let dir = temp("joinerr");
         let base = dir.join("rec.ts");
+        std::fs::write(&base, b"one-").unwrap();
+        std::fs::write(file_part(&base, 2), b"two").unwrap();
+        std::fs::create_dir_all(joined_path(&base)).unwrap();
         let db = db_with(&dir, &base, 2);
-        db.with(|c| c.execute("UPDATE recordings SET error='stopped early: the connection was lost', join_error='old' WHERE id=1", [])).unwrap();
-        db.with(|c| c.execute("UPDATE recordings SET join_error='new' WHERE id=1", [])).unwrap();
-        let r = db.with(|c| get(c, 1)).unwrap().unwrap();
-        assert_eq!(r.error.as_deref(), Some("stopped early: the connection was lost; new"));
-        assert_eq!(r.join_error.as_deref(), Some("new"));
+        db.write(|c| c.execute("UPDATE recordings SET error='stopped early'", [])).unwrap();
+        for _ in 0..2 {
+            join_and_note(&db, 1);
+            let error = db.with(|c| get(c, 1)).unwrap().unwrap().error.unwrap();
+            assert!(error.starts_with("stopped early; the parts could not be joined"), "{error}");
+            assert_eq!(error.matches("could not be joined").count(), 1);
+        }
+        std::fs::remove_dir(joined_path(&base)).unwrap();
+        join_and_note(&db, 1);
+        assert_eq!(db.with(|c| get(c, 1)).unwrap().unwrap().error.as_deref(), Some("stopped early"));
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1002,7 +998,7 @@ mod tests {
         std::fs::write(file_part(&base, 2), b"two-").unwrap();
         std::fs::write(joined_path(&base), b"one-two-").unwrap();
         let db = db_with(&dir, &joined_path(&base), 1);
-        db.with(|c| c.execute("UPDATE recordings SET leftovers=? WHERE id=1", [base.to_string_lossy()])).unwrap();
+        db.write(|c| c.execute("UPDATE recordings SET leftovers=? WHERE id=1", [base.to_string_lossy()])).unwrap();
         remove_leftovers(&db, 1, &base).unwrap();
         assert!(parts_on_disk(&base).is_empty());
         assert!(joined_path(&base).is_file());
@@ -1022,58 +1018,96 @@ mod tests {
         let mut found: Vec<String> = parts_on_disk(&base).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         found.sort();
         assert_eq!(found, ["rec (part 10).ts", "rec (part 2).ts", "rec.ts"]);
-        assert_eq!(original_of(&joined_path(&base)), Some(base));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    fn rec(catchup: bool) -> Rec {
-        Rec {
-            id: 1,
-            source_id: 1,
-            key: Some("k".into()),
-            channel: "TF1".into(),
-            title: "News".into(),
-            start: 1000,
-            stop: 1000 + 3600,
-            status: "recording".into(),
-            file: None,
-            error: None,
-            join_error: None,
-            catchup,
-            ended: None,
-            size: None,
-            folder: None,
-            parts: 1,
-        }
+    fn active(catchup: bool) -> Active {
+        Active { id: 1, gen: 7, source_id: 1, catchup, start: 1000, stop: 4600, file: "rec.ts".into(), parts: 1, paused: false }
     }
 
     fn session(outcome: Outcome, position: Option<f64>) -> Session {
-        Session { gen: 7, outcome, position, detail: None }
+        Session { gen: 7, outcome, played: position.is_some(), position, detail: None }
     }
 
-    const A: Active = Active { id: 1, gen: 7 };
+    fn end(catchup: bool, s: Session, t: i64) -> Option<(&'static str, Option<String>)> {
+        verdict(&active(catchup), &s, t).map(|e| (e.status, e.error))
+    }
 
     #[test]
     fn a_live_recording_carries_on_while_the_player_reconnects() {
-        assert_eq!(verdict(&rec(false), A, &session(Outcome::Reconnecting, Some(10.0)), 2000), Verdict::Continue);
-        assert_eq!(verdict(&rec(false), A, &session(Outcome::Playing, Some(10.0)), 2000), Verdict::Continue);
-        assert!(matches!(verdict(&rec(false), A, &session(Outcome::GaveUp, Some(10.0)), 2000), Verdict::StoppedEarly(_)));
-        assert_eq!(verdict(&rec(false), A, &session(Outcome::Reconnecting, None), 4600), Verdict::TimeUp);
+        assert_eq!(end(false, session(Outcome::Opening, None), 2000), None);
+        assert_eq!(end(false, session(Outcome::Reconnecting, Some(10.0)), 2000), None);
+        assert_eq!(end(false, session(Outcome::Playing, Some(10.0)), 2000), None);
+        assert_eq!(end(false, session(Outcome::GaveUp, Some(10.0)), 2000), Some(("done", Some("stopped early: the connection was lost".into()))));
+    }
+
+    #[test]
+    fn a_live_recording_ends_on_time_and_says_if_the_connection_was_down() {
+        assert_eq!(end(false, session(Outcome::Playing, Some(10.0)), 4600), Some(("done", None)));
+        assert_eq!(end(false, session(Outcome::Reconnecting, Some(10.0)), 4600), Some(("done", Some("the connection was lost before the end".into()))));
+    }
+
+    #[test]
+    fn a_recording_that_never_played_has_failed() {
+        for (catchup, outcome, t) in [(false, Outcome::Failed, 2000), (false, Outcome::Opening, 4600), (true, Outcome::Failed, 9999), (true, Outcome::Stopped, 9999)] {
+            assert_eq!(end(catchup, session(outcome, None), t), Some(("failed", Some(NOT_PLAYED.into()))), "{outcome:?}");
+        }
     }
 
     #[test]
     fn a_catch_up_recording_is_done_only_when_the_whole_show_came_through() {
-        assert_eq!(verdict(&rec(true), A, &session(Outcome::Finished, Some(3550.0)), 9999), Verdict::Done);
-        assert!(matches!(verdict(&rec(true), A, &session(Outcome::Finished, Some(600.0)), 9999), Verdict::StoppedEarly(e) if e.contains("after 10 min of 1 h")));
-        assert!(matches!(verdict(&rec(true), A, &session(Outcome::Failed, None), 9999), Verdict::Failed(_)));
-        assert_eq!(verdict(&rec(true), A, &session(Outcome::Opening, None), 9999), Verdict::Continue);
+        assert_eq!(end(true, session(Outcome::Finished, Some(3550.0)), 9999), Some(("done", None)));
+        assert_eq!(end(true, session(Outcome::Finished, Some(600.0)), 9999), Some(("done", Some("stopped early: the stream ended after 10 min of 1 h".into()))));
+        assert_eq!(end(true, session(Outcome::Opening, None), 9999), None);
+        let short = Active { stop: 1090, ..active(true) };
+        assert!(verdict(&short, &session(Outcome::Finished, Some(40.0)), 9999).unwrap().error.is_some());
+        assert!(verdict(&short, &session(Outcome::Finished, Some(85.0)), 9999).unwrap().error.is_none());
     }
 
     #[test]
     fn another_stream_replacing_the_recorded_one_stops_the_recording() {
-        let mut s = session(Outcome::Playing, Some(5.0));
-        s.gen = 8;
-        assert!(matches!(verdict(&rec(false), A, &s, 2000), Verdict::StoppedEarly(e) if e.contains("used for something else")));
+        let s = Session { gen: 8, ..session(Outcome::Playing, Some(5.0)) };
+        assert_eq!(end(false, s, 2000), Some(("done", Some(REPLACED.into()))));
         assert_eq!([span(10.4), span(600.0), span(3600.0), span(5430.0)], ["10 s", "10 min", "1 h", "1 h 31 min"]);
+    }
+
+    #[test]
+    fn recordings_the_app_was_closed_on_are_finished_and_joined_at_start() {
+        let dir = temp("recover");
+        let base = dir.join("rec.ts");
+        std::fs::write(&base, b"one-").unwrap();
+        std::fs::write(file_part(&base, 2), b"two").unwrap();
+        let db = db_with(&dir, &base, 2);
+        db.write(|c| c.execute("UPDATE recordings SET status='recording'", [])).unwrap();
+        let rows = db.write(unfinished).unwrap();
+        assert_eq!(rows, [(1, None)]);
+        tidy(&db, 1, None);
+        let r = db.with(|c| get(c, 1)).unwrap().unwrap();
+        assert_eq!((r.status.as_str(), r.parts, r.error.as_deref()), ("done", 1, Some("the app closed during this recording")));
+        assert_eq!(std::fs::read(r.file.unwrap()).unwrap(), b"one-two");
+        assert!(db.write(unfinished).unwrap().is_empty());
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn deleting_waits_for_a_join_and_removes_the_joined_file_and_its_leftovers() {
+        let dir = temp("delete");
+        let base = dir.join("rec.ts");
+        let joined = joined_path(&base);
+        for f in [&base, &file_part(&base, 2), &joined] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let db = db_with(&dir, &joined, 1);
+        db.write(|c| c.execute("UPDATE recordings SET leftovers=?", [base.to_string_lossy()])).unwrap();
+        let running = Joining::claim(&base).unwrap();
+        assert!(delete_recording(&db, 1, true).unwrap_err().contains("still being joined"));
+        assert!(joined.exists());
+        drop(running);
+        delete_recording(&db, 1, true).unwrap();
+        assert!(!joined.exists() && parts_on_disk(&base).is_empty());
+        assert!(db.with(|c| get(c, 1)).unwrap().is_none());
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -3,7 +3,7 @@ pub mod m3u;
 pub mod xmltv;
 
 use crate::names::{clean_channel, clean_group, initials, search_norm};
-use fetch::{Fetch, Resource, SourceAddr};
+use fetch::{Fetch, FetchError, Resource, SourceAddr};
 use rusqlite::{params, Connection, Transaction};
 use serde::Serialize;
 use serde_json::Value;
@@ -148,24 +148,41 @@ fn read_json(fetch: &dyn Fetch, src: &SourceAddr, what: Resource) -> Result<Valu
     serde_json::from_reader(r).map_err(|e| format!("{what:?}: {e}"))
 }
 
+fn read_account(fetch: &dyn Fetch, src: &SourceAddr) -> Result<Result<Value, String>, String> {
+    let r = match fetch.open(src, Resource::Account) {
+        Ok(r) => r,
+        Err(FetchError::Status(401 | 403, _)) => return Err("the provider rejected the username or password".into()),
+        Err(e) => return Ok(Err(e.into())),
+    };
+    let account: Result<Value, _> = serde_json::from_reader(r);
+    Ok(match account {
+        Ok(a) => a.get("user_info").cloned().ok_or_else(|| "the answer has no account in it".to_string()),
+        Err(e) => Err(e.to_string()),
+    })
+}
+
 fn saved_groups(c: &Connection, source_id: i64) -> Result<Vec<(String, String)>, String> {
     let mut st = c.prepare("SELECT ext_id, name FROM groups WHERE source_id=? AND ext_id<>? ORDER BY sort").map_err(|e| e.to_string())?;
     let v = st.query_map(params![source_id, UNCATEGORISED_EXT], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?.collect::<rusqlite::Result<Vec<_>>>();
     v.map_err(|e| e.to_string())
 }
 
-fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64, Option<String>), String> {
+fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64, Vec<String>), String> {
     let send = |stage, done, message: String| p(Progress { source_id: s.id, stage, done, message });
-    if let Ok(acct) = read_json(fetch, &s.addr, Resource::Account) {
-        let mut info = acct.get("user_info").cloned().unwrap_or(Value::Null);
-        if let Some(problem) = account_problem(&info) {
-            return Err(problem);
+    let mut warnings = vec![];
+    match read_account(fetch, &s.addr)? {
+        Ok(mut info) => {
+            if let Some(problem) = account_problem(&info) {
+                return Err(problem);
+            }
+            if let Some(o) = info.as_object_mut() {
+                o.remove("username");
+                o.remove("password");
+            }
+            let _turn = crate::db::write_turn();
+            c.execute("UPDATE sources SET info=? WHERE id=?", params![info.to_string(), s.id]).map_err(|e| e.to_string())?;
         }
-        if let Some(o) = info.as_object_mut() {
-            o.remove("username");
-            o.remove("password");
-        }
-        c.execute("UPDATE sources SET info=? WHERE id=?", params![info.to_string(), s.id]).map_err(|e| e.to_string())?;
+        Err(e) => warnings.push(format!("account details unavailable: {e}")),
     }
     send("groups", 0, "Downloading categories".into());
     let cats = read_json(fetch, &s.addr, Resource::LiveCategories)?;
@@ -200,20 +217,20 @@ fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &
     if chans.is_empty() && has_channels(c, s.id)? {
         return Err("the provider returned no live channels; the saved channels are kept".into());
     }
-    let mut warning = None;
     if groups.is_empty() && chans.iter().any(|ch| !ch.group_ext.is_empty()) {
         let saved = saved_groups(c, s.id)?;
         if !saved.is_empty() {
             groups = saved;
-            warning = Some("the provider returned no live categories; the saved ones are kept".to_string());
+            warnings.push("the provider returned no live categories; the saved ones are kept".to_string());
         }
     }
     send("channels", chans.len() as u64, format!("Saving {} channels", chans.len()));
+    let _turn = crate::db::write_turn();
     let tx = c.transaction().map_err(|e| e.to_string())?;
     let (g, n) = write_channels(&tx, s.id, &groups, &chans).map_err(|e| e.to_string())?;
     tx.execute("UPDATE sources SET last_refresh=unixepoch() WHERE id=?", [s.id]).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
-    Ok((g, n, warning))
+    Ok((g, n, warnings))
 }
 
 fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64, u64), String> {
@@ -258,6 +275,7 @@ fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
         return Err("the playlist has no channels; the saved channels are kept".into());
     }
     send("channels", chans.len() as u64, format!("Saving {} channels ({} of {} entries were movies/series, skipped)", chans.len(), vod, total));
+    let _turn = crate::db::write_turn();
     let tx = c.transaction().map_err(|e| e.to_string())?;
     let r = write_channels(&tx, s.id, &group_order, &chans).map_err(|e| e.to_string())?;
     if s.addr.epg_url.is_none() {
@@ -268,6 +286,12 @@ fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
     tx.execute("UPDATE sources SET last_refresh=unixepoch() WHERE id=?", [s.id]).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok((r.0, r.1, header.unsupported))
+}
+
+fn clean_guide(c: &Connection, source_id: i64) {
+    if let Err(e) = crate::guide::purge(c, source_id) {
+        eprintln!("[guide] unused programmes of source {source_id} are left for the next start: {e}");
+    }
 }
 
 fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64, Option<String>), String> {
@@ -319,16 +343,18 @@ fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
     })
     .and_then(|_| crate::guide::write(c, s.id, gen, &batch).map_err(|e| e.to_string()));
     if let Err(e) = staged {
-        crate::guide::purge(c, s.id).map_err(|e| e.to_string())?;
+        clean_guide(c, s.id);
         return Err(e);
     }
     if kept == 0 {
-        crate::guide::purge(c, s.id).map_err(|e| e.to_string())?;
-        return Ok((0, skipped, Some("the guide had no programmes for these channels; the saved guide is kept".into())));
+        clean_guide(c, s.id);
+        let saved: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM programmes WHERE source_id=?)", [s.id], |r| r.get(0)).map_err(|e| e.to_string())?;
+        let note = if saved { "; the saved guide is kept" } else { "" };
+        return Ok((0, skipped, Some(format!("the guide had no programmes for these channels{note}"))));
     }
     crate::guide::publish(c, s.id, gen).map_err(|e| e.to_string())?;
     send("index", kept, "Removing the previous guide".into());
-    crate::guide::purge(c, s.id).map_err(|e| e.to_string())?;
+    clean_guide(c, s.id);
     Ok((kept, skipped, None))
 }
 
@@ -339,8 +365,8 @@ pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch:
     let mut warnings = vec![];
     let (groups, channels, unsupported) = match s.kind.as_str() {
         "xtream" => {
-            let (g, n, warning) = import_xtream_live(&mut c, &s, fetch, p)?;
-            warnings.extend(warning);
+            let (g, n, notes) = import_xtream_live(&mut c, &s, fetch, p)?;
+            warnings.extend(notes);
             (g, n, 0)
         }
         "m3u" => import_m3u(&mut c, &s, fetch, p)?,
@@ -353,7 +379,10 @@ pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch:
                 Ok(cats) if cats.is_empty() && crate::vod::has_categories(&c, s.id, kind).map_err(|e| e.to_string())? => {
                     warnings.push(format!("the provider returned no {} categories; the saved ones are kept", kind.as_str()))
                 }
-                Ok(cats) => crate::vod::write_categories(&c, s.id, kind, &cats).map_err(|e| e.to_string())?,
+                Ok(cats) => {
+                    let _turn = crate::db::write_turn();
+                    crate::vod::write_categories(&c, s.id, kind, &cats).map_err(|e| e.to_string())?
+                }
                 Err(e) => warnings.push(format!("{} categories unavailable: {e}", kind.as_str())),
             }
         }
@@ -375,7 +404,9 @@ pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch:
             }
         }
     }
+    let turn = crate::db::write_turn();
     c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").map_err(|e| e.to_string())?;
+    drop(turn);
     let sum = Summary { groups, channels, programmes, skipped_programmes, unsupported, titles, seconds: t0.elapsed().as_secs_f64(), warnings };
     p(Progress { source_id, stage: "done", done: channels, message: format!("{channels} channels, {programmes} programmes in {:.1} s", sum.seconds) });
     Ok(sum)
@@ -399,8 +430,11 @@ mod keep_tests {
     }
 
     impl Fetch for Canned {
-        fn open(&self, _src: &SourceAddr, what: Resource) -> Result<Box<dyn std::io::Read + Send>, String> {
+        fn open(&self, _src: &SourceAddr, what: Resource) -> Result<Box<dyn std::io::Read + Send>, FetchError> {
             let body = self.0.lock().unwrap().get(&format!("{what:?}")).cloned().ok_or(format!("{what:?}: 404"))?;
+            if let Ok(status) = body.parse::<u16>() {
+                return Err(FetchError::Status(status, format!("{what:?}: HTTP {status}")));
+            }
             Ok(Box::new(std::io::Cursor::new(body.into_bytes())))
         }
     }
@@ -466,7 +500,33 @@ mod keep_tests {
         assert!(refresh(&p, 1, false, &f, &|_| {}).unwrap_err().contains("rejected"));
         f.set("Account", r#"{"user_info":{"auth":1,"status":"Expired"}}"#);
         assert!(refresh(&p, 1, false, &f, &|_| {}).unwrap_err().contains("expired"));
+        for status in ["401", "403"] {
+            f.set("Account", status);
+            assert!(refresh(&p, 1, false, &f, &|_| {}).unwrap_err().contains("rejected"));
+        }
         assert_eq!(count(&p, "SELECT count(*) FROM channels"), 1);
+    }
+
+    #[test]
+    fn an_account_page_that_fails_is_a_warning_and_the_channels_still_refresh() {
+        let p = db("acct", "xtream");
+        let f = xtream();
+        for answer in ["503", "<html>busy</html>"] {
+            f.set("Account", answer);
+            let sum = refresh(&p, 1, false, &f, &|_| {}).unwrap();
+            assert!(sum.warnings.iter().any(|w| w.contains("account details unavailable")), "{:?}", sum.warnings);
+            assert_eq!(sum.channels, 1);
+        }
+    }
+
+    #[test]
+    fn an_empty_first_guide_does_not_claim_to_keep_one() {
+        let p = db("firstepg", "xtream");
+        let f = xtream();
+        f.set("Xmltv", "<tv></tv>");
+        let sum = refresh(&p, 1, true, &f, &|_| {}).unwrap();
+        assert!(sum.warnings.iter().any(|w| w.contains("no programmes")), "{:?}", sum.warnings);
+        assert!(!sum.warnings.iter().any(|w| w.contains("is kept")), "{:?}", sum.warnings);
     }
 
     #[test]

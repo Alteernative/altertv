@@ -1,6 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sources(
@@ -164,7 +164,8 @@ fn recording_joins(c: &Connection) -> rusqlite::Result<()> {
 pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
     let tx = c.unchecked_transaction()?;
     tx.execute_batch(SCHEMA)?;
-    let from = usize::try_from(tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?).unwrap_or(0);
+    let from = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
+    let from = usize::try_from(from).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, from))?;
     if from < MIGRATIONS.len() {
         for m in &MIGRATIONS[from..] {
             m(&tx)?;
@@ -180,32 +181,51 @@ pub struct Db {
 }
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
-    let mut c = Connection::open(path)?;
+    let c = Connection::open(path)?;
     c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-65536;")?;
-    c.busy_handler(Some(wait_for_lock))?;
+    c.busy_timeout(std::time::Duration::from_secs(10))?;
     Ok(c)
 }
 
-const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
-thread_local! {
-    static WAITING_SINCE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+struct Queue {
+    next: u64,
+    serving: u64,
 }
 
-fn wait_for_lock(attempt: i32) -> bool {
-    let now = std::time::Instant::now();
-    let since = WAITING_SINCE.with(|w| {
-        if attempt == 0 || w.get().is_none() {
-            w.set(Some(now));
-        }
-        w.get().unwrap_or(now)
-    });
-    if now.duration_since(since) >= LOCK_WAIT {
-        WAITING_SINCE.with(|w| w.set(None));
-        return false;
+struct Turns {
+    queue: Mutex<Queue>,
+    ready: Condvar,
+}
+
+pub struct WriteTurn<'a>(&'a Turns);
+
+impl Turns {
+    const fn new() -> Self {
+        Turns { queue: Mutex::new(Queue { next: 0, serving: 0 }), ready: Condvar::new() }
     }
-    std::thread::sleep(std::time::Duration::from_millis(1));
-    true
+
+    fn take(&self) -> WriteTurn<'_> {
+        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let mine = q.next;
+        q.next += 1;
+        while q.serving != mine {
+            q = self.ready.wait(q).unwrap_or_else(|e| e.into_inner());
+        }
+        WriteTurn(self)
+    }
+}
+
+impl Drop for WriteTurn<'_> {
+    fn drop(&mut self) {
+        self.0.queue.lock().unwrap_or_else(|e| e.into_inner()).serving += 1;
+        self.0.ready.notify_all();
+    }
+}
+
+static WRITERS: Turns = Turns::new();
+
+pub fn write_turn() -> WriteTurn<'static> {
+    WRITERS.take()
 }
 
 impl Db {
@@ -220,6 +240,19 @@ impl Db {
 
     pub fn with<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
         let c = self.conn.lock().map_err(|_| "db lock poisoned".to_string())?;
+        if cfg!(debug_assertions) {
+            c.pragma_update(None, "query_only", true).map_err(|e| e.to_string())?;
+        }
+        let r = f(&c).map_err(|e| e.to_string());
+        if cfg!(debug_assertions) {
+            c.pragma_update(None, "query_only", false).map_err(|e| e.to_string())?;
+        }
+        r
+    }
+
+    pub fn write<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
+        let _turn = write_turn();
+        let c = self.conn.lock().map_err(|_| "db lock poisoned".to_string())?;
         f(&c).map_err(|e| e.to_string())
     }
 
@@ -230,7 +263,7 @@ impl Db {
     }
 
     pub fn set_setting(&self, k: &str, v: &str) -> Result<(), String> {
-        self.with(|c| c.execute("INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", params![k, v]))
+        self.write(|c| c.execute("INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", params![k, v]))
             .map(|_| ())
     }
 }
@@ -248,6 +281,36 @@ mod tests {
         c.execute("INSERT INTO groups_fts(groups_fts) VALUES('rebuild')", []).unwrap();
         let n: i64 = c.query_row("SELECT count(*) FROM groups_fts WHERE groups_fts MATCH '\"ném\"'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1, "sqlite {v}");
+    }
+
+    #[test]
+    fn writers_take_turns_in_the_order_they_asked() {
+        let turns = Turns::new();
+        let order = Mutex::new(vec![]);
+        std::thread::scope(|scope| {
+            let first = turns.take();
+            for n in 1..5 {
+                let (turns, order) = (&turns, &order);
+                scope.spawn(move || {
+                    let _turn = turns.take();
+                    order.lock().unwrap().push(n);
+                });
+                while turns.queue.lock().unwrap().next <= n {
+                    std::thread::yield_now();
+                }
+            }
+            drop(first);
+        });
+        assert_eq!(*order.lock().unwrap(), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_write_through_the_reading_side_is_refused_in_debug_builds() {
+        let p = std::env::temp_dir().join(format!("altertv-ro-{}.db", std::process::id()));
+        let db = Db::init(&p).unwrap();
+        assert!(db.with(|c| c.execute("INSERT INTO settings VALUES('a', '1')", [])).is_err());
+        db.set_setting("a", "2").unwrap();
+        assert_eq!(db.setting("a").as_deref(), Some("2"));
     }
 
     fn columns(c: &Connection, table: &str) -> Vec<String> {

@@ -1,11 +1,14 @@
 mod mpv;
+mod stream;
 mod window;
 
 pub use mpv::Event;
 use mpv::Mpv;
+use stream::{Next, Stream, END_ERROR, END_REDIRECT, RECONNECT_WAITS};
+pub use stream::{Outcome, Session};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
@@ -14,15 +17,9 @@ const PIP_MODE_MESSAGE: &str = "altertv-pip-mode";
 #[cfg(target_os = "macos")]
 const PIP_SCRIPT: &str = "pip-controls.lua";
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
-const RECONNECT_WAITS: [u64; 3] = [5, 10, 20];
-const STABLE_SECS: u64 = 30;
-
-#[derive(Default)]
-struct Retry {
-    attempts: usize,
-    was_playing: bool,
-    connected_at: Option<Instant>,
-}
+const RECORDING_CLOSED: &str = "Stopping recording.";
+const CACHE_STATE: &str = "demuxer-cache-state";
+const SUPERSEDED: &str = "another stream was opened";
 
 #[cfg(windows)]
 const WINDOW_ID: &str = "window-id";
@@ -35,33 +32,18 @@ fn is_stream_problem(level: i32, module: &str) -> bool {
     let output = OUTPUT_MODULES.iter().any(|m| module == *m || module.strip_prefix(m).is_some_and(|rest| rest.starts_with('/')));
     !output && (level <= LOG_ERROR || (level <= LOG_WARN && INPUT_MODULES.contains(&module)))
 }
-const END_EOF: i32 = 0;
-const END_STOP: i32 = 2;
-const END_QUIT: i32 = 3;
-const END_ERROR: i32 = 4;
-const END_REDIRECT: i32 = 5;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    Idle,
-    Opening,
-    Playing,
-    Reconnecting,
-    Finished,
-    Failed,
-    GaveUp,
-    Stopped,
-}
-
-#[derive(Clone, Debug)]
-pub struct Session {
-    pub gen: u64,
-    pub outcome: Outcome,
-    pub position: Option<f64>,
-    pub detail: Option<String>,
-}
 
 pub type ReopenHook = Arc<dyn Fn() + Send + Sync>;
+pub type Closed = Box<dyn FnOnce() + Send>;
+
+enum Source<'a> {
+    Live(&'a str),
+    Once { target: &'a str, start: Option<f64> },
+}
+
+fn emit_ended(app: &AppHandle, request: Option<u64>, reason: i32, error: i32, detail: Option<String>) {
+    let _ = app.emit("player-ended", serde_json::json!({ "request": request, "reason": reason, "error": error, "detail": detail }));
+}
 
 pub struct PlayerConfig {
     pub user_agent: String,
@@ -80,16 +62,16 @@ pub struct Player {
     running: Arc<AtomicBool>,
     parent: isize,
     gen: AtomicU64,
-    live_url: Mutex<Option<String>>,
-    retry: Mutex<Retry>,
+    stream: Mutex<Stream>,
     log_tail: Mutex<Option<String>>,
     own_closed: Mutex<Option<Instant>>,
-    session: Mutex<Session>,
+    recording_closed: Mutex<Vec<Closed>>,
     reopen_hook: Mutex<Option<(u64, ReopenHook)>>,
 }
 
 #[derive(Serialize, Clone)]
 pub struct Stats {
+    pub request: Option<u64>,
     pub props: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -102,7 +84,7 @@ const STRING_PROPS: &[&str] = &[
     "frame-drop-count", "decoder-frame-drop-count", "avsync", "current-vo",
     "display-width", "display-height", "display-fps", "file-format", "volume", "mute",
 ];
-const JSON_PROPS: &[&str] = &["demuxer-cache-state", "track-list"];
+const JSON_PROPS: &[&str] = &[CACHE_STATE, "track-list"];
 
 impl Player {
     pub fn start(app: &AppHandle, parent: isize, dll: &std::path::Path, cfg: &PlayerConfig) -> Result<Arc<Self>, String> {
@@ -182,11 +164,10 @@ impl Player {
             running: Arc::new(AtomicBool::new(true)),
             parent,
             gen: AtomicU64::new(0),
-            live_url: Mutex::new(None),
-            retry: Mutex::new(Retry::default()),
+            stream: Mutex::new(Stream::idle()),
             log_tail: Mutex::new(None),
             own_closed: Mutex::new(None),
-            session: Mutex::new(Session { gen: 0, outcome: Outcome::Idle, position: None, detail: None }),
+            recording_closed: Mutex::new(Vec::new()),
             reopen_hook: Mutex::new(None),
         });
         p.spawn_event_thread(app.clone());
@@ -198,10 +179,14 @@ impl Player {
         let me = self.clone();
         std::thread::spawn(move || loop {
             let ev = me.mpv.wait_event(0.5);
+            let request = me.stream().request;
             match &ev {
                 Event::Log { level, prefix, text } => {
                     println!("[mpv] [{prefix}] {text}");
-                    if is_stream_problem(*level, prefix) {
+                    if text == RECORDING_CLOSED {
+                        me.mpv.get(CACHE_STATE);
+                        me.run_recording_closed();
+                    } else if is_stream_problem(*level, prefix) {
                         if let Ok(mut t) = me.log_tail.lock() {
                             if text.contains("HTTP error") || t.is_none() {
                                 *t = Some(text.clone());
@@ -215,39 +200,32 @@ impl Player {
                         *t = None;
                     }
                 }
-                Event::FileLoaded => {
-                    if let Ok(mut r) = me.retry.lock() {
-                        r.was_playing = true;
-                        r.connected_at = Some(Instant::now());
-                    }
-                    me.set_outcome(Outcome::Playing, None);
-                }
+                Event::FileLoaded => me.stream().loaded(Instant::now()),
                 Event::EndFile { reason, .. } if *reason == END_REDIRECT => {}
                 Event::EndFile { reason, error } => {
                     let detail = me.log_tail.lock().ok().and_then(|mut t| t.take());
-                    if let Ok(mut r) = me.retry.lock() {
-                        if let Some(t) = r.connected_at.take() {
+                    let (next, gen) = {
+                        let mut s = me.stream();
+                        if s.was_connected() {
                             if let Ok(mut c) = me.own_closed.lock() {
                                 *c = Some(Instant::now());
                             }
-                            if t.elapsed() >= Duration::from_secs(STABLE_SECS) {
-                                r.attempts = 0;
-                            }
                         }
-                    }
-                    if me.should_reconnect(*reason) {
-                        me.set_outcome(Outcome::Reconnecting, detail.clone());
-                        me.set_open(false);
-                        me.schedule_reconnect(&app, detail);
-                    } else {
-                        let outcome = match *reason {
-                            END_EOF => Outcome::Finished,
-                            END_STOP | END_QUIT => Outcome::Stopped,
-                            _ => Outcome::Failed,
-                        };
-                        me.set_outcome(outcome, detail.clone());
-                        me.set_open(false);
-                        let _ = app.emit("player-ended", serde_json::json!({ "reason": reason, "error": error, "detail": detail }));
+                        let gen = s.session.gen;
+                        (s.ended(*reason, detail, me.gen.load(Ordering::SeqCst) != gen, Instant::now()), gen)
+                    };
+                    me.set_open(false);
+                    me.run_recording_closed();
+                    match next {
+                        Next::Ended { detail } => emit_ended(&app, request, *reason, *error, detail),
+                        Next::GaveUp { detail } => emit_ended(&app, request, END_ERROR, -1, Some(detail)),
+                        Next::Retry { attempt, wait, url, detail } => {
+                            let _ = app.emit(
+                                "player-reconnecting",
+                                serde_json::json!({ "request": request, "attempt": attempt, "max": RECONNECT_WAITS.len(), "wait": wait, "detail": detail }),
+                            );
+                            me.reconnect_after(&app, Duration::from_secs(wait), url, gen);
+                        }
                     }
                 }
                 #[cfg(any(windows, target_os = "macos"))]
@@ -263,10 +241,11 @@ impl Player {
                 _ => {}
             }
             if let Some(name) = ev.name() {
-                let _ = app.emit("player-event", name);
+                let _ = app.emit("player-event", serde_json::json!({ "request": request, "name": name }));
             }
             if ev == Event::Shutdown || !me.running.load(Ordering::SeqCst) {
                 me.set_open(false);
+                me.run_recording_closed();
                 break;
             }
         });
@@ -280,9 +259,11 @@ impl Player {
                 if !me.is_open() {
                     continue;
                 }
+                let gen = me.stream().session.gen;
                 if let Some(pos) = me.mpv.get("time-pos").and_then(|v| v.parse::<f64>().ok()) {
-                    if let Ok(mut s) = me.session.lock() {
-                        s.position = Some(pos);
+                    let mut s = me.stream();
+                    if s.session.gen == gen {
+                        s.session.position = Some(pos);
                     }
                 }
                 let mut props = serde_json::Map::new();
@@ -297,28 +278,46 @@ impl Player {
                         props.insert((*k).into(), v);
                     }
                 }
-                let _ = app.emit("player-stats", Stats { props });
+                let request = me.stream().request;
+                let _ = app.emit("player-stats", Stats { request, props });
             }
         });
     }
 
-    fn set_outcome(&self, outcome: Outcome, detail: Option<String>) {
-        if let Ok(mut s) = self.session.lock() {
-            s.outcome = outcome;
-            if detail.is_some() {
-                s.detail = detail;
-            }
-        }
-    }
-
-    fn begin_session(&self, gen: u64) {
-        if let Ok(mut s) = self.session.lock() {
-            *s = Session { gen, outcome: Outcome::Opening, position: None, detail: None };
-        }
+    fn stream(&self) -> MutexGuard<'_, Stream> {
+        self.stream.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn session(&self) -> Session {
-        self.session.lock().map(|s| s.clone()).unwrap_or(Session { gen: 0, outcome: Outcome::Idle, position: None, detail: None })
+        self.stream().session.clone()
+    }
+
+    pub fn record_to(&self, gen: u64, path: &std::path::Path) -> Result<(), String> {
+        let _guard = self.load_lock.lock().map_err(|_| "lock")?;
+        if self.gen.load(Ordering::SeqCst) != gen {
+            return Err(SUPERSEDED.into());
+        }
+        self.mpv.set("stream-record", &path.to_string_lossy())
+    }
+
+    pub fn stop_recording(&self) -> Result<(), String> {
+        self.mpv.set("stream-record", "")
+    }
+
+    pub fn finish_recording(&self, then: Closed) -> Result<(), String> {
+        self.recording_closed.lock().map_err(|_| "lock")?.push(then);
+        let r = self.stop_recording();
+        if !self.is_open() {
+            self.run_recording_closed();
+        }
+        r
+    }
+
+    fn run_recording_closed(&self) {
+        let waiting = self.recording_closed.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
+        for f in waiting {
+            f();
+        }
     }
 
     pub fn on_reopen(&self, gen: u64, hook: Option<ReopenHook>) {
@@ -358,140 +357,104 @@ impl Player {
         Ok(())
     }
 
-    fn should_reconnect(&self, reason: i32) -> bool {
-        let dropped = reason == END_EOF || reason == END_ERROR;
-        let live = self.live_url.lock().map(|u| u.is_some()).unwrap_or(false);
-        let was_playing = self.retry.lock().map(|r| r.was_playing).unwrap_or(false);
-        dropped && live && was_playing
-    }
-
-    fn schedule_reconnect(self: &Arc<Self>, app: &AppHandle, detail: Option<String>) {
-        let next = {
-            let mut r = match self.retry.lock() {
-                Ok(r) => r,
-                Err(_) => return,
-            };
-            if r.attempts >= RECONNECT_WAITS.len() {
-                None
-            } else {
-                r.attempts += 1;
-                Some((r.attempts, RECONNECT_WAITS[r.attempts - 1]))
-            }
-        };
-        let Some((attempt, wait)) = next else {
-            if let Ok(mut u) = self.live_url.lock() {
-                *u = None;
-            }
-            let detail = Some(format!("gave up after {} attempts{}", RECONNECT_WAITS.len(), detail.map(|d| format!(" · {d}")).unwrap_or_default()));
-            self.set_outcome(Outcome::GaveUp, detail.clone());
-            let _ = app.emit("player-ended", serde_json::json!({ "reason": 4, "error": -1, "detail": detail }));
-            return;
-        };
-        let gen = self.gen.load(Ordering::SeqCst);
-        let Some(url) = self.live_url.lock().ok().and_then(|u| u.clone()) else { return };
-        let _ = app.emit("player-reconnecting", serde_json::json!({ "attempt": attempt, "max": RECONNECT_WAITS.len(), "wait": wait, "detail": detail }));
+    fn reconnect_after(self: &Arc<Self>, app: &AppHandle, wait: Duration, url: String, gen: u64) {
         let me = self.clone();
         let app = app.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(wait));
+            std::thread::sleep(wait);
             if me.gen.load(Ordering::SeqCst) != gen {
                 return;
             }
             me.run_reopen_hook(gen);
-            if let Err(e) = me.open_if_current(&url, gen) {
-                me.set_outcome(Outcome::Failed, Some(e.clone()));
-                let _ = app.emit("player-ended", serde_json::json!({ "reason": 4, "error": -1, "detail": e }));
+            if let Err(e) = me.reopen(&url, gen) {
+                let request = me.stream().request;
+                emit_ended(&app, request, END_ERROR, -1, Some(e));
             }
         });
     }
 
-    pub fn load(&self, url: &str, start: Option<f64>) -> Result<u64, String> {
+    pub fn load(&self, url: &str, start: Option<f64>, request: Option<u64>) -> Result<u64, String> {
         crate::guard::stream_url(url)?;
-        self.load_any(url, start)
+        self.open(Source::Once { target: url, start }, request)
     }
 
-    pub fn load_local(&self, path: &std::path::Path) -> Result<(), String> {
+    pub fn load_local(&self, path: &std::path::Path, request: Option<u64>) -> Result<(), String> {
         if !path.is_absolute() || !path.is_file() {
             return Err("the file is no longer on disk".into());
         }
-        self.load_any(&path.to_string_lossy(), None).map(|_| ())
+        self.open(Source::Once { target: &path.to_string_lossy(), start: None }, request).map(|_| ())
     }
 
-    fn load_any(&self, target: &str, start: Option<f64>) -> Result<u64, String> {
-        let gen = self.gen.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Ok(mut u) = self.live_url.lock() {
-            *u = None;
-        }
-        self.reset_retry();
-        self.open_unchecked(target, start, gen)?;
-        self.unpause();
-        Ok(gen)
-    }
-
-    fn unpause(&self) {
-        let _ = self.mpv.set("pause", "no");
-    }
-
-    pub fn load_live(&self, url: &str) -> Result<u64, String> {
-        let gen = self.gen.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Ok(mut u) = self.live_url.lock() {
-            *u = Some(url.to_string());
-        }
-        self.reset_retry();
-        self.open_if_current_with(url, None, gen)?;
-        self.unpause();
-        Ok(gen)
-    }
-
-    fn reset_retry(&self) {
-        if let Ok(mut r) = self.retry.lock() {
-            *r = Retry::default();
-        }
-    }
-
-    fn open_if_current(&self, url: &str, gen: u64) -> Result<(), String> {
-        self.open_if_current_with(url, None, gen)
-    }
-
-    fn open_if_current_with(&self, url: &str, start: Option<f64>, gen: u64) -> Result<(), String> {
+    pub fn load_live(&self, url: &str, request: Option<u64>) -> Result<u64, String> {
         crate::guard::stream_url(url)?;
-        self.open_unchecked(url, start, gen)
+        self.open(Source::Live(url), request)
     }
 
-    fn open_unchecked(&self, url: &str, start: Option<f64>, gen: u64) -> Result<(), String> {
+    fn open(&self, source: Source, request: Option<u64>) -> Result<u64, String> {
+        let gen = self.gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let _guard = self.load_lock.lock().map_err(|_| "lock")?;
+        if self.gen.load(Ordering::SeqCst) != gen {
+            return Err(SUPERSEDED.into());
+        }
+        self.close_current()?;
+        self.stop_recording()?;
+        let (target, start, live_url) = match source {
+            Source::Live(url) => (url, None, Some(url.to_string())),
+            Source::Once { target, start } => (target, start, None),
+        };
+        self.stream().open(gen, request, live_url);
+        self.loadfile(target, start)?;
+        self.mpv.set("pause", "no")?;
+        Ok(gen)
+    }
+
+    fn reopen(&self, url: &str, gen: u64) -> Result<(), String> {
         let _guard = self.load_lock.lock().map_err(|_| "lock")?;
         if self.gen.load(Ordering::SeqCst) != gen {
             return Ok(());
         }
+        self.stream().reopen();
+        self.loadfile(url, None)
+    }
+
+    fn close_current(&self) -> Result<(), String> {
         if self.is_open() {
             self.mpv.command(&["stop"])?;
             self.wait_closed()?;
         }
+        Ok(())
+    }
+
+    fn loadfile(&self, target: &str, start: Option<f64>) -> Result<(), String> {
         self.set_open(true);
-        self.begin_session(gen);
         let opts = start.map(|s| format!("start={s}"));
         let r = match &opts {
-            Some(o) => self.mpv.command(&["loadfile", url, "replace", "0", o]),
-            None => self.mpv.command(&["loadfile", url, "replace"]),
+            Some(o) => self.mpv.command(&["loadfile", target, "replace", "0", o]),
+            None => self.mpv.command(&["loadfile", target, "replace"]),
         };
         if let Err(e) = &r {
+            self.stream().fail(e.clone());
             self.set_open(false);
-            self.set_outcome(Outcome::Failed, Some(e.clone()));
         }
         r
     }
 
     pub fn stop(&self) -> Result<(), String> {
         self.gen.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut u) = self.live_url.lock() {
-            *u = None;
+        self.close_after_stop()
+    }
+
+    pub fn stop_if_current(&self, gen: u64) -> Result<(), String> {
+        if self.gen.compare_exchange(gen, gen + 1, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            return Ok(());
         }
+        self.close_after_stop()
+    }
+
+    fn close_after_stop(&self) -> Result<(), String> {
         let _guard = self.load_lock.lock().map_err(|_| "lock")?;
-        if self.is_open() {
-            self.mpv.command(&["stop"])?;
-            self.wait_closed()?;
-        }
-        Ok(())
+        self.stream().stop_waiting();
+        self.close_current()
     }
 
     pub fn command(&self, args: &[&str]) -> Result<(), String> {
@@ -528,6 +491,14 @@ impl Player {
     pub fn set_pip(&self, on: bool) -> Result<(), String> {
         let aspect = self.mpv.get("video-params/aspect").and_then(|v| v.parse().ok()).unwrap_or(16.0 / 9.0);
         window::set_pip(self.parent, on, aspect)?;
+        let r = self.show_pip_controls(on);
+        if on && r.is_err() {
+            window::set_pip(self.parent, false, aspect)?;
+        }
+        r
+    }
+
+    fn show_pip_controls(&self, on: bool) -> Result<(), String> {
         if on {
             for side in ["left", "top", "right", "bottom"] {
                 self.mpv.set(&format!("video-margin-ratio-{side}"), "0")?;
@@ -543,8 +514,10 @@ impl Player {
 
     #[cfg(windows)]
     fn keep_video_below(&self) {
-        if let Some(video) = self.mpv.get(WINDOW_ID).and_then(|v| v.parse::<isize>().ok()) {
-            window::keep_video_below(video);
+        let Some(id) = self.mpv.get(WINDOW_ID) else { return };
+        let r = id.parse::<isize>().map_err(|e| format!("unexpected window id {id}: {e}")).and_then(window::keep_video_below);
+        if let Err(e) = r {
+            eprintln!("[player] the video could not be placed behind the page: {e}");
         }
     }
 
@@ -559,6 +532,83 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    fn silent_mpv() -> Mpv {
+        let m = Mpv::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/libmpv-2.dll")).unwrap();
+        for (k, v) in [("vo", "null"), ("ao", "null"), ("idle", "yes"), ("terminal", "no")] {
+            m.set_option(k, v).unwrap();
+        }
+        m.init("warn").unwrap();
+        m
+    }
+
+    #[cfg(windows)]
+    fn wait_for(m: &Mpv, what: &str, wanted: impl Fn(&Event) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !wanted(&m.wait_event(0.2)) {
+            assert!(Instant::now() < deadline, "no {what}");
+        }
+    }
+
+    #[cfg(windows)]
+    fn fixture(name: &str) -> String {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name).to_string_lossy().into_owned()
+    }
+
+    #[cfg(windows)]
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("altertv-mpv-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(windows)]
+    fn assert_closed(p: &std::path::Path) {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).share_mode(0).open(p).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mpv_overwrites_the_record_file_so_each_stream_needs_its_own_part() {
+        let dir = temp("parts");
+        let (one, two) = (dir.join("rec.ts"), dir.join("rec (part 2).ts"));
+        let m = silent_mpv();
+        let play = |part: &std::path::Path, file: &str| {
+            m.set("stream-record", &part.to_string_lossy()).unwrap();
+            m.command(&["loadfile", &fixture(file), "replace"]).unwrap();
+            wait_for(&m, "end of the file", |e| matches!(e, Event::EndFile { .. }));
+            assert_closed(part);
+            std::fs::read(part).unwrap()
+        };
+        let first = play(&one, "a.ts");
+        let second = play(&two, "b.ts");
+        assert!(!first.is_empty() && !second.is_empty());
+        assert_eq!(std::fs::read(&one).unwrap(), first);
+        assert_ne!(play(&one, "b.ts"), first);
+        m.destroy();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mpv_says_when_it_closes_the_record_file_during_a_stream() {
+        let dir = temp("closed");
+        let file = dir.join("rec.ts");
+        let m = silent_mpv();
+        m.set("loop-file", "inf").unwrap();
+        m.set("stream-record", &file.to_string_lossy()).unwrap();
+        m.command(&["loadfile", &fixture("a.ts"), "replace"]).unwrap();
+        wait_for(&m, "record file", |_| file.is_file());
+        m.set("stream-record", "").unwrap();
+        wait_for(&m, "closing message", |e| matches!(e, Event::Log { text, .. } if text == RECORDING_CLOSED));
+        m.get(CACHE_STATE);
+        assert_closed(&file);
+        m.destroy();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn only_errors_and_input_warnings_explain_a_stream_problem() {

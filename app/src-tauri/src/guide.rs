@@ -8,6 +8,7 @@ pub fn staging_gen(c: &Connection, source_id: i64) -> rusqlite::Result<i64> {
 }
 
 pub fn write(c: &Connection, source_id: i64, gen: i64, rows: &[Programme]) -> rusqlite::Result<()> {
+    let _turn = crate::db::write_turn();
     let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
     {
         let mut prog = tx.prepare_cached("INSERT INTO programmes(source_id, gen, epg_id, start, stop, title, descr) VALUES(?,?,?,?,?,?,?)")?;
@@ -21,6 +22,7 @@ pub fn write(c: &Connection, source_id: i64, gen: i64, rows: &[Programme]) -> ru
 }
 
 pub fn publish(c: &Connection, source_id: i64, gen: i64) -> rusqlite::Result<()> {
+    let _turn = crate::db::write_turn();
     c.execute("UPDATE sources SET epg_gen=?, last_epg=unixepoch() WHERE id=?", [gen, source_id])?;
     Ok(())
 }
@@ -29,6 +31,7 @@ pub fn purge(c: &Connection, source_id: i64) -> rusqlite::Result<u64> {
     let shown: Option<i64> = c.query_row("SELECT epg_gen FROM sources WHERE id=?", [source_id], |r| r.get(0)).optional()?;
     let mut removed = 0u64;
     loop {
+        let _turn = crate::db::write_turn();
         let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
         let rows: Vec<(i64, String, String)> = {
             let mut st = tx.prepare_cached(

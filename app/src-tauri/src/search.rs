@@ -66,7 +66,7 @@ struct Found {
 }
 
 fn found_from_row(r: &rusqlite::Row) -> rusqlite::Result<Found> {
-    Ok(Found { channel: channel_from_row(r)?, preferred: r.get(15)? })
+    Ok(Found { channel: channel_from_row(r)?, preferred: r.get("preferred")? })
 }
 
 fn fts_phrase(w: &str) -> String {
@@ -122,7 +122,7 @@ fn find_channels(c: &Connection, q: &str, cc: &str, prefs: &Prefs) -> rusqlite::
             args.push(w.to_string());
         }
     }
-    let sql = format!("SELECT {CHANNEL_COLS}, {} {FROM_CHANNELS} WHERE {} AND {}", preferred("?2"), shown_in("?1"), conds.join(" AND "));
+    let sql = format!("SELECT {CHANNEL_COLS}, {} AS preferred {FROM_CHANNELS} WHERE {} AND {}", preferred("?2"), shown_in("?1"), conds.join(" AND "));
     let mut st = c.prepare(&sql)?;
     let mut v = st.query_map(params_from_iter(args.iter()), found_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     rank(&mut v, Some(q));
@@ -188,7 +188,7 @@ fn find_programmes(c: &Connection, q: &str, cc: &str, when: &str, now: i64, pref
     let capped = rows.len() as i64 >= PROG_SCAN;
     let archive = if catchup { format!(" AND {}", catchup_ok("?5", "?6")) } else { String::new() };
     let mut chq = c.prepare_cached(&format!(
-        "SELECT {CHANNEL_COLS}, {} {FROM_CHANNELS} WHERE c.source_id=?3 AND c.epg_id=?4 AND {}{archive}",
+        "SELECT {CHANNEL_COLS}, {} AS preferred {FROM_CHANNELS} WHERE c.source_id=?3 AND c.epg_id=?4 AND {}{archive}",
         preferred("?2"),
         shown_in("?1")
     ))?;
@@ -232,7 +232,7 @@ fn lev(a: &[char], b: &[char]) -> usize {
 
 fn fuzzy_channels(c: &Connection, q: &str, cc: &str, prefs: &Prefs) -> rusqlite::Result<Vec<Found>> {
     let qc: Vec<char> = q.chars().collect();
-    let mut st = c.prepare(&format!("SELECT {CHANNEL_COLS}, {} {FROM_CHANNELS} WHERE {}", preferred("?2"), shown_in("?1")))?;
+    let mut st = c.prepare(&format!("SELECT {CHANNEL_COLS}, {} AS preferred {FROM_CHANNELS} WHERE {}", preferred("?2"), shown_in("?1")))?;
     let mut scored: Vec<(usize, Found)> = st
         .query_map(rusqlite::params![cc, prefs.country], found_from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?

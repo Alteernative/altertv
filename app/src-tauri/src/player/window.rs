@@ -4,8 +4,12 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE};
 
 #[cfg(windows)]
-pub fn keep_video_below(video: isize) {
-    unsafe { SetWindowPos(video as HWND, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+pub fn keep_video_below(video: isize) -> Result<(), String> {
+    let moved = unsafe { SetWindowPos(video as HWND, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    if moved == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

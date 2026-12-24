@@ -78,6 +78,7 @@ pub fn download(c: &mut Connection, fetch: &dyn Fetch, src: &SourceRow, kind: vo
         return Err("the provider returned an empty catalogue; keeping the saved lists".into());
     }
     let n = vod::write_all(c, src.id, kind, &items).map_err(|e| e.to_string())?;
+    let _turn = db::write_turn();
     c.execute(
         "INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
         params![format!("vod_sync_ok_{}_{}", src.id, kind.as_str()), now().to_string()],

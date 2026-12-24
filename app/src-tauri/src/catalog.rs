@@ -86,7 +86,6 @@ pub const GROUP_JOIN: &str = "LEFT JOIN group_prefs p ON p.source_id=g.source_id
 pub struct Library {
     pub favourites: i64,
     pub recent: i64,
-    pub reminders: i64,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -96,7 +95,7 @@ pub struct Groups {
     pub groups: Vec<Group>,
 }
 
-pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
+pub fn groups(c: &Connection) -> rusqlite::Result<Groups> {
     let mut st = c.prepare(&format!(
         "SELECT g.id, g.source_id, g.ext_id, g.name, coalesce(p.name, g.dn), g.dn, g.cc,
            {}, coalesce(p.hidden, 0),
@@ -125,7 +124,6 @@ pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
         library: Library {
             favourites: count("SELECT count(*) FROM favourites")?,
             recent: count("SELECT count(*) FROM recent")?,
-            reminders: c.query_row("SELECT count(*) FROM reminders WHERE start > ?", [now], |r| r.get(0))?,
         },
         groups,
     })
@@ -238,7 +236,7 @@ mod channel_order_tests {
         assert_eq!(order(&c, gid), ["a", "c"]);
         let gid = import(&c, &["c", "b", "a", "d"]);
         assert_eq!(order(&c, gid), ["c", "a", "d"]);
-        let g = groups(&c, 0).unwrap().groups.into_iter().find(|g| g.id == gid).unwrap();
+        let g = groups(&c).unwrap().groups.into_iter().find(|g| g.id == gid).unwrap();
         assert_eq!((g.count, g.total), (3, 4));
         let tree = tree_channels(&c, gid).unwrap();
         assert_eq!(tree.iter().filter(|t| t.hidden).map(|t| t.key.as_str()).collect::<Vec<_>>(), ["b"]);
@@ -269,7 +267,7 @@ mod group_tests {
     }
 
     fn names(c: &Connection) -> Vec<(String, bool)> {
-        groups(c, 0).unwrap().groups.into_iter().map(|g| (g.dn, g.hidden)).collect()
+        groups(c).unwrap().groups.into_iter().map(|g| (g.dn, g.hidden)).collect()
     }
 
     #[test]
