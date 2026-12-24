@@ -219,7 +219,6 @@ fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
             group_order.push((g.clone(), g.clone()));
         }
         let num = e.attr("tvg-chno").and_then(|n| n.parse().ok()).unwrap_or(chans.len() as i64 + 1);
-        let days = e.attr("catchup-days").or(e.attr("timeshift")).and_then(|d| d.parse().ok()).unwrap_or(0);
         let name = if e.name.is_empty() { e.attr("tvg-name").unwrap_or("Channel").to_string() } else { e.name.clone() };
         let ext_key = format!("{}|{}", e.attr("tvg-id").unwrap_or(""), name);
         chans.push(NewChannel {
@@ -230,7 +229,7 @@ fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
             name,
             logo: e.attr("tvg-logo").map(String::from),
             epg_id: e.attr("tvg-id").map(String::from),
-            archive_days: days,
+            archive_days: 0,
             url: Some(e.url),
         });
         if chans.len() % 5000 == 0 {

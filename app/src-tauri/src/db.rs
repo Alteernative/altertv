@@ -69,7 +69,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS prog_fts USING fts5(title, descr, tokenize='u
 
 type Migration = fn(&Connection) -> rusqlite::Result<()>;
 
-const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations];
+const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations, no_m3u_catchup];
 
 fn has_column(c: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
     let mut st = c.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name=?"))?;
@@ -119,6 +119,11 @@ fn guide_generations(c: &Connection) -> rusqlite::Result<()> {
     add_column(c, "sources", "epg_gen", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(c, "programmes", "gen", "INTEGER NOT NULL DEFAULT 0")?;
     c.execute_batch("DROP INDEX IF EXISTS ix_prog; CREATE INDEX IF NOT EXISTS ix_prog_gen ON programmes(source_id, gen, epg_id, start);")
+}
+
+fn no_m3u_catchup(c: &Connection) -> rusqlite::Result<()> {
+    c.execute("UPDATE channels SET archive_days=0 WHERE archive_days<>0 AND source_id IN (SELECT id FROM sources WHERE kind='m3u')", [])?;
+    Ok(())
 }
 
 pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
@@ -267,6 +272,22 @@ mod tests {
         c.execute("DELETE FROM sources WHERE id=3", []).unwrap();
         c.execute("INSERT INTO sources(kind, name, url) VALUES('m3u', 'b', 'y')", []).unwrap();
         assert_eq!(c.last_insert_rowid(), 8);
+    }
+
+    #[test]
+    fn m3u_channels_lose_their_catch_up_days_and_xtream_ones_keep_them() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        c.execute_batch(
+            "INSERT INTO sources(id, kind, name, url) VALUES(1, 'm3u', 'a', 'x'), (2, 'xtream', 'b', 'y');
+             INSERT INTO channels(source_id, ext_key, num, name, dn, cc, quality, ini, archive_days, nn, sort)
+               VALUES(1, 'a', 1, 'A', 'A', '', '', '', 7, '', 0), (2, 'b', 1, 'B', 'B', '', '', '', 3, '', 0);
+             PRAGMA user_version=3;",
+        )
+        .unwrap();
+        migrate(&c).unwrap();
+        let days: Vec<i64> = c.prepare("SELECT archive_days FROM channels ORDER BY source_id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(days, [0, 3]);
     }
 
     #[test]
