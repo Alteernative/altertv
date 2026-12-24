@@ -118,9 +118,11 @@ export function RecordingsView() {
     api.getSetting("recordings_dir").then(setDir, () => undefined);
     const t = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     const un = on.recordingChanged(load);
+    const unSize = on.recordingSize(p => setList(l => l.map(r => (r.id === p.id ? { ...r, size: p.size } : r))));
     return () => {
       clearInterval(t);
       un.then(f => f());
+      unSize.then(f => f());
     };
   }, [load]);
   const activeRec = useStore(s => s.activeRec);

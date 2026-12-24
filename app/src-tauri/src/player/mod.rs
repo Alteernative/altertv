@@ -24,11 +24,18 @@ struct Retry {
     connected_at: Option<Instant>,
 }
 
+const LOG_ERROR: i32 = 20;
 const LOG_WARN: i32 = 30;
+const INPUT_MODULES: [&str; 6] = ["ffmpeg", "ffmpeg/demuxer", "lavf", "demux", "stream", "cache"];
+
+fn is_stream_problem(level: i32, module: &str) -> bool {
+    level <= LOG_ERROR || (level <= LOG_WARN && INPUT_MODULES.contains(&module))
+}
 const END_EOF: i32 = 0;
 const END_STOP: i32 = 2;
 const END_QUIT: i32 = 3;
 const END_ERROR: i32 = 4;
+const END_REDIRECT: i32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -186,14 +193,12 @@ impl Player {
         std::thread::spawn(move || loop {
             let ev = me.mpv.wait_event(0.5);
             match &ev {
-                Event::Log { level, text } => {
-                    let l = &crate::redact::redact(text);
-                    println!("[mpv] {l}");
-                    if *level <= LOG_WARN && !l.starts_with("[ytdl") {
-                        let text = l.split_once("] ").map(|x| x.1).unwrap_or(l).to_string();
+                Event::Log { level, prefix, text } => {
+                    println!("[mpv] [{prefix}] {text}");
+                    if is_stream_problem(*level, prefix) {
                         if let Ok(mut t) = me.log_tail.lock() {
                             if text.contains("HTTP error") || t.is_none() {
-                                *t = Some(text);
+                                *t = Some(text.clone());
                             }
                         }
                     }
@@ -211,8 +216,8 @@ impl Player {
                     }
                     me.set_outcome(Outcome::Playing, None);
                 }
+                Event::EndFile { reason, .. } if *reason == END_REDIRECT => {}
                 Event::EndFile { reason, error } => {
-                    me.set_open(false);
                     let detail = me.log_tail.lock().ok().and_then(|mut t| t.take());
                     if let Ok(mut r) = me.retry.lock() {
                         if let Some(t) = r.connected_at.take() {
@@ -226,15 +231,16 @@ impl Player {
                     }
                     if me.should_reconnect(*reason) {
                         me.set_outcome(Outcome::Reconnecting, detail.clone());
+                        me.set_open(false);
                         me.schedule_reconnect(&app, detail);
                     } else {
                         let outcome = match *reason {
                             END_EOF => Outcome::Finished,
-                            END_ERROR => Outcome::Failed,
                             END_STOP | END_QUIT => Outcome::Stopped,
                             _ => Outcome::Failed,
                         };
                         me.set_outcome(outcome, detail.clone());
+                        me.set_open(false);
                         let _ = app.emit("player-ended", serde_json::json!({ "reason": reason, "error": error, "detail": detail }));
                     }
                 }
@@ -344,7 +350,7 @@ impl Player {
     }
 
     fn should_reconnect(&self, reason: i32) -> bool {
-        let dropped = reason == 0 || reason == 4;
+        let dropped = reason == END_EOF || reason == END_ERROR;
         let live = self.live_url.lock().map(|u| u.is_some()).unwrap_or(false);
         let was_playing = self.retry.lock().map(|r| r.was_playing).unwrap_or(false);
         dropped && live && was_playing
@@ -530,5 +536,21 @@ impl Player {
         let _ = self.mpv.command(&["stop"]);
         let _ = self.wait_closed();
         self.mpv.destroy();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_errors_and_input_warnings_explain_a_stream_problem() {
+        assert!(is_stream_problem(LOG_WARN, "ffmpeg"));
+        assert!(is_stream_problem(LOG_WARN, "ffmpeg/demuxer"));
+        assert!(is_stream_problem(LOG_ERROR, "cplayer"));
+        assert!(!is_stream_problem(LOG_WARN, "recorder"));
+        assert!(!is_stream_problem(LOG_WARN, "cplayer"));
+        assert!(!is_stream_problem(LOG_WARN, "ffmpeg/video"));
+        assert!(!is_stream_problem(40, "ffmpeg"));
     }
 }

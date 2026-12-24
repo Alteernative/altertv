@@ -577,7 +577,7 @@ fn play_recording(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
 
 #[tauri::command(async)]
 fn show_recording_in_folder(s: State<AppState>, id: i64) -> Res<()> {
-    let path = recording::file_of(&s, id)?;
+    let path = recording::shown_file_of(&s, id)?;
     #[cfg(windows)]
     let mut cmd = {
         let mut c = std::process::Command::new("explorer");

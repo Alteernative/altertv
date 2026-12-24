@@ -34,7 +34,7 @@ struct RawClientMessage {
 pub enum Event {
     None,
     Shutdown,
-    Log { level: i32, text: String },
+    Log { level: i32, prefix: String, text: String },
     StartFile,
     EndFile { reason: i32, error: i32 },
     FileLoaded,
@@ -206,11 +206,8 @@ impl Mpv {
                     let m = &*(ev.data as *const RawLogMessage);
                     Event::Log {
                         level: m.log_level,
-                        text: crate::redact::redact(&format!(
-                            "[{}] {}",
-                            CStr::from_ptr(m.prefix).to_string_lossy(),
-                            CStr::from_ptr(m.text).to_string_lossy().trim_end()
-                        )),
+                        prefix: CStr::from_ptr(m.prefix).to_string_lossy().into_owned(),
+                        text: crate::redact::redact(CStr::from_ptr(m.text).to_string_lossy().trim_end()),
                     }
                 }
                 EV_START_FILE => Event::StartFile,

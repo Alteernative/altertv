@@ -101,13 +101,14 @@ fn parts_on_disk(base: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn copy_parts(base: &Path, parts: i64, to: &Path) -> Result<(), String> {
+fn copy_parts(base: &Path, parts: i64, to: &Path) -> Result<Vec<i64>, String> {
+    let missing: Vec<i64> = (1..=parts).filter(|&n| !file_part(base, n).is_file()).collect();
+    if missing.len() as i64 == parts {
+        return Err(format!("none of the {parts} parts of {} is on disk", base.display()));
+    }
     let mut out = std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    for n in 1..=parts {
+    for n in (1..=parts).filter(|n| !missing.contains(n)) {
         let p = file_part(base, n);
-        if !p.is_file() {
-            continue;
-        }
         let mut f = std::fs::File::open(&p).map_err(|e| format!("{}: {e}", p.display()))?;
         let len = f.metadata().map_err(|e| e.to_string())?.len();
         let copied = std::io::copy(&mut f, &mut out).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -115,7 +116,8 @@ fn copy_parts(base: &Path, parts: i64, to: &Path) -> Result<(), String> {
             return Err(format!("{}: copied {copied} of {len} bytes", p.display()));
         }
     }
-    out.sync_all().map_err(|e| format!("{}: {e}", to.display()))
+    out.sync_all().map_err(|e| format!("{}: {e}", to.display()))?;
+    Ok(missing)
 }
 
 fn remove_files(files: &[PathBuf]) -> Result<(), String> {
@@ -132,6 +134,33 @@ fn remove_files(files: &[PathBuf]) -> Result<(), String> {
     }
 }
 
+static JOINING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+struct Joining(PathBuf);
+
+impl Joining {
+    fn claim(base: &Path) -> Option<Joining> {
+        let mut g = JOINING.lock().ok()?;
+        if g.iter().any(|p| p == base) {
+            return None;
+        }
+        g.push(base.to_path_buf());
+        Some(Joining(base.to_path_buf()))
+    }
+
+    fn running(base: &Path) -> bool {
+        JOINING.lock().map(|g| g.iter().any(|p| p == base)).unwrap_or(false)
+    }
+}
+
+impl Drop for Joining {
+    fn drop(&mut self) {
+        if let Ok(mut g) = JOINING.lock() {
+            g.retain(|p| p != &self.0);
+        }
+    }
+}
+
 pub fn join_parts(db: &crate::db::Db, id: i64) -> Result<(), String> {
     let Some(r) = db.with(|c| get(c, id))? else { return Ok(()) };
     let (Some(file), parts) = (r.file, r.parts) else { return Ok(()) };
@@ -139,37 +168,63 @@ pub fn join_parts(db: &crate::db::Db, id: i64) -> Result<(), String> {
         return Ok(());
     }
     let base = PathBuf::from(&file);
+    let Some(_claim) = Joining::claim(&base) else { return Ok(()) };
+    let still = db.with(|c| get(c, id))?.is_some_and(|r| r.parts == parts && r.file.as_deref() == Some(file.as_str()));
+    if !still {
+        return Ok(());
+    }
     for n in 1..=parts {
         wait_released(&file_part(&base, n))?;
     }
     let joined = joined_path(&base);
-    if let Err(e) = copy_parts(&base, parts, &joined) {
-        if joined.exists() {
-            if let Err(rm) = std::fs::remove_file(&joined) {
-                return Err(format!("{e}; the unfinished joined file could not be removed: {rm}"));
+    let missing = match copy_parts(&base, parts, &joined) {
+        Ok(m) => m,
+        Err(e) => {
+            if joined.exists() {
+                if let Err(rm) = std::fs::remove_file(&joined) {
+                    return Err(format!("{e}; the unfinished joined file could not be removed: {rm}"));
+                }
             }
+            return Err(e);
         }
-        return Err(e);
-    }
+    };
+    let note = (!missing.is_empty()).then(|| {
+        let list: Vec<String> = missing.iter().map(i64::to_string).collect();
+        format!("part {} of {parts} was missing when the parts were joined", list.join(", "))
+    });
     db.with(|c| {
         let tx = c.unchecked_transaction()?;
-        tx.execute("UPDATE recordings SET file=?, parts=1 WHERE id=?", params![joined.to_string_lossy(), id])?;
+        tx.execute(
+            "UPDATE recordings SET file=?, parts=1, leftovers=?, error=coalesce(?, error) WHERE id=?",
+            params![joined.to_string_lossy(), file, note, id],
+        )?;
         tx.commit()
     })?;
-    remove_files(&parts_on_disk(&base))
+    remove_leftovers(db, id, &base)
+}
+
+fn remove_leftovers(db: &crate::db::Db, id: i64, base: &Path) -> Result<(), String> {
+    remove_files(&parts_on_disk(base))?;
+    db.with(|c| c.execute("UPDATE recordings SET leftovers=NULL WHERE id=?", [id]))?;
+    Ok(())
+}
+
+fn join_now(app: &AppHandle, s: &AppState, id: i64) {
+    if let Err(e) = join_parts(&s.db, id) {
+        let msg = format!("the parts could not be joined ({e}); they are kept in the recordings folder");
+        if let Err(db) = s.db.with(|c| c.execute("UPDATE recordings SET error=? WHERE id=?", params![msg, id])) {
+            eprintln!("[rec] recording {id}: {msg}; saving that failed: {db}");
+        }
+    }
+    let _ = app.emit("recording-changed", id);
 }
 
 fn join_in_background(app: &AppHandle, id: i64) {
     let app = app.clone();
     std::thread::spawn(move || {
-        let Some(s) = app.try_state::<AppState>() else { return };
-        if let Err(e) = join_parts(&s.db, id) {
-            let msg = format!("the parts could not be joined ({e}); they are kept in the recordings folder");
-            if let Err(db) = s.db.with(|c| c.execute("UPDATE recordings SET error=? WHERE id=?", params![msg, id])) {
-                eprintln!("[rec] recording {id}: {msg}; saving that failed: {db}");
-            }
+        if let Some(s) = app.try_state::<AppState>() {
+            join_now(&app, &s, id);
         }
-        let _ = app.emit("recording-changed", id);
     });
 }
 
@@ -183,25 +238,31 @@ pub fn recover(app: &AppHandle) {
             [],
         )?;
         tx.commit()?;
-        let mut st = c.prepare("SELECT id, file FROM recordings WHERE parts>1 OR file LIKE ?")?;
-        let v = st.query_map([format!("%{JOINED}")], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut st = c.prepare("SELECT id, leftovers FROM recordings WHERE parts>1 OR leftovers IS NOT NULL")?;
+        let v = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(v)
     });
     let rows = match r {
         Ok(v) => v,
         Err(e) => return eprintln!("[rec] could not check unfinished recordings: {e}"),
     };
-    for (id, file) in rows {
-        let joined = file.as_deref().map(Path::new).and_then(original_of);
-        match joined {
-            Some(original) => {
-                if let Err(e) = remove_files(&parts_on_disk(&original)) {
-                    eprintln!("[rec] recording {id}: leftover parts could not be removed: {e}");
-                }
-            }
-            None => join_in_background(app, id),
-        }
+    if rows.is_empty() {
+        return;
     }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(s) = app.try_state::<AppState>() else { return };
+        for (id, leftovers) in rows {
+            match leftovers {
+                Some(base) => {
+                    if let Err(e) = remove_leftovers(&s.db, id, Path::new(&base)) {
+                        eprintln!("[rec] recording {id}: leftover parts could not be removed: {e}");
+                    }
+                }
+                None => join_now(&app, &s, id),
+            }
+        }
+    });
 }
 
 const RELEASE_WAIT: Duration = Duration::from_secs(10);
@@ -277,11 +338,21 @@ pub fn list(c: &Connection) -> rusqlite::Result<Vec<Rec>> {
     v
 }
 
+fn size_of(r: &Rec) -> Option<u64> {
+    r.file.as_ref().map(|f| (1..=r.parts).filter_map(|n| std::fs::metadata(file_part(Path::new(f), n)).ok()).map(|m| m.len()).sum())
+}
+
 pub fn with_sizes(mut recs: Vec<Rec>) -> Vec<Rec> {
     for r in &mut recs {
-        r.size = r.file.as_ref().map(|f| (1..=r.parts).filter_map(|n| std::fs::metadata(file_part(Path::new(f), n)).ok()).map(|m| m.len()).sum());
+        r.size = size_of(r);
     }
     recs
+}
+
+#[derive(Serialize, Clone)]
+struct Size {
+    id: i64,
+    size: u64,
 }
 
 fn pending(c: &Connection) -> rusqlite::Result<Vec<Rec>> {
@@ -568,13 +639,27 @@ pub fn cancel(app: &AppHandle, s: &AppState, id: i64) -> Res<()> {
 pub fn file_of(s: &AppState, id: i64) -> Res<String> {
     let r = s.db.with(|c| get(c, id))?.ok_or("not found")?;
     let f = r.file.ok_or("this recording has no file")?;
+    if r.parts > 1 {
+        if Joining::running(Path::new(&f)) {
+            return Err("this recording is still being joined; try again in a moment".into());
+        }
+        return Err(r.error.unwrap_or_else(|| "the parts of this recording are not joined yet".into()));
+    }
     if !PathBuf::from(&f).is_file() {
         return Err("the file is no longer on disk".into());
     }
-    if r.parts > 1 {
-        return Err("this recording is still being joined; try again in a moment".into());
-    }
     Ok(f)
+}
+
+pub fn shown_file_of(s: &AppState, id: i64) -> Res<String> {
+    let r = s.db.with(|c| get(c, id))?.ok_or("not found")?;
+    let f = r.file.ok_or("this recording has no file")?;
+    let base = PathBuf::from(&f);
+    parts_on_disk(&base)
+        .into_iter()
+        .next()
+        .map(|p| p.to_string_lossy().to_string())
+        .ok_or_else(|| "the file is no longer on disk".into())
 }
 
 pub fn delete(s: &AppState, id: i64, remove_file: bool) -> Res<()> {
@@ -644,9 +729,17 @@ enum Verdict {
     Failed(String),
 }
 
-fn clock(secs: f64) -> String {
-    let m = (secs.max(0.0) / 60.0).round() as i64;
-    format!("{}:{:02}", m / 60, m % 60)
+fn span(secs: f64) -> String {
+    let s = secs.max(0.0).round() as i64;
+    if s < 60 {
+        return format!("{s} s");
+    }
+    let m = (s as f64 / 60.0).round() as i64;
+    match (m / 60, m % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m:02} min"),
+    }
 }
 
 fn verdict(r: &Rec, active: Active, session: &crate::player::Session, t: i64) -> Verdict {
@@ -672,7 +765,7 @@ fn verdict(r: &Rec, active: Active, session: &crate::player::Session, t: i64) ->
         (Idle | Opening | Playing | Reconnecting, _) => Verdict::Continue,
         (Finished, Some(got)) if got + CATCHUP_SLACK >= wanted => Verdict::Done,
         (Finished | Failed | GaveUp | Stopped, Some(got)) => {
-            Verdict::StoppedEarly(why(&format!("stopped early: the stream ended after {} of {}", clock(got), clock(wanted))))
+            Verdict::StoppedEarly(why(&format!("stopped early: the stream ended after {} of {}", span(got), span(wanted))))
         }
         (_, None) => Verdict::Failed(why("the catch-up stream could not be played")),
     }
@@ -682,7 +775,11 @@ fn check_active(app: &AppHandle, s: &AppState, active: Active, t: i64) {
     let Ok(Some(r)) = s.db.with(|c| get(c, active.id)) else { return };
     let Ok(player) = s.player() else { return };
     match verdict(&r, active, &player.session(), t) {
-        Verdict::Continue => {}
+        Verdict::Continue => {
+            if let Some(size) = size_of(&r) {
+                let _ = app.emit("recording-size", Size { id: r.id, size });
+            }
+        }
         Verdict::Done => release_active(app, s, "done", None),
         Verdict::TimeUp => {
             release_active(app, s, "done", None);
@@ -789,6 +886,9 @@ mod tests {
         assert_eq!(file, joined_path(&base));
         assert_eq!(std::fs::read(&file).unwrap(), b"one-two-four");
         assert!(parts_on_disk(&base).is_empty());
+        assert_eq!(r.error.as_deref(), Some("part 3 of 4 was missing when the parts were joined"));
+        let leftovers: Option<String> = db.with(|c| c.query_row("SELECT leftovers FROM recordings WHERE id=1", [], |r| r.get(0))).unwrap();
+        assert_eq!(leftovers, None);
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -805,6 +905,37 @@ mod tests {
         let r = db.with(|c| get(c, 1)).unwrap().unwrap();
         assert_eq!((r.parts, PathBuf::from(r.file.unwrap())), (2, base.clone()));
         assert_eq!(parts_on_disk(&base).len(), 2);
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn joining_with_no_part_on_disk_is_an_error_and_writes_nothing() {
+        let dir = temp("joinnone");
+        let base = dir.join("rec.ts");
+        let db = db_with(&dir, &base, 3);
+        assert!(join_parts(&db, 1).unwrap_err().contains("none of the 3 parts"));
+        assert!(!joined_path(&base).exists());
+        let r = db.with(|c| get(c, 1)).unwrap().unwrap();
+        assert_eq!(r.parts, 3);
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn leftover_parts_of_a_finished_join_are_removed_and_forgotten() {
+        let dir = temp("leftovers");
+        let base = dir.join("rec.ts");
+        std::fs::write(&base, b"one-").unwrap();
+        std::fs::write(file_part(&base, 2), b"two-").unwrap();
+        std::fs::write(joined_path(&base), b"one-two-").unwrap();
+        let db = db_with(&dir, &joined_path(&base), 1);
+        db.with(|c| c.execute("UPDATE recordings SET leftovers=? WHERE id=1", [base.to_string_lossy()])).unwrap();
+        remove_leftovers(&db, 1, &base).unwrap();
+        assert!(parts_on_disk(&base).is_empty());
+        assert!(joined_path(&base).is_file());
+        let leftovers: Option<String> = db.with(|c| c.query_row("SELECT leftovers FROM recordings WHERE id=1", [], |r| r.get(0))).unwrap();
+        assert_eq!(leftovers, None);
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -860,7 +991,7 @@ mod tests {
     #[test]
     fn a_catch_up_recording_is_done_only_when_the_whole_show_came_through() {
         assert_eq!(verdict(&rec(true), A, &session(Outcome::Finished, Some(3550.0)), 9999), Verdict::Done);
-        assert!(matches!(verdict(&rec(true), A, &session(Outcome::Finished, Some(600.0)), 9999), Verdict::StoppedEarly(e) if e.contains("0:10 of 1:00")));
+        assert!(matches!(verdict(&rec(true), A, &session(Outcome::Finished, Some(600.0)), 9999), Verdict::StoppedEarly(e) if e.contains("after 10 min of 1 h")));
         assert!(matches!(verdict(&rec(true), A, &session(Outcome::Failed, None), 9999), Verdict::Failed(_)));
         assert_eq!(verdict(&rec(true), A, &session(Outcome::Opening, None), 9999), Verdict::Continue);
     }
@@ -870,5 +1001,6 @@ mod tests {
         let mut s = session(Outcome::Playing, Some(5.0));
         s.gen = 8;
         assert!(matches!(verdict(&rec(false), A, &s, 2000), Verdict::StoppedEarly(e) if e.contains("used for something else")));
+        assert_eq!([span(10.4), span(600.0), span(3600.0), span(5430.0)], ["10 s", "10 min", "1 h", "1 h 31 min"]);
     }
 }

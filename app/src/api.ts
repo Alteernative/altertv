@@ -456,6 +456,8 @@ export const on = {
   recordingStarted: (f: (p: RecordingStarted) => void): Promise<UnlistenFn> =>
     listen<RecordingStarted>("recording-started", e => f(e.payload)),
   recordingChanged: (f: (id: number) => void): Promise<UnlistenFn> => listen<number>("recording-changed", e => f(e.payload)),
+  recordingSize: (f: (p: { id: number; size: number }) => void): Promise<UnlistenFn> =>
+    listen<{ id: number; size: number }>("recording-size", e => f(e.payload)),
   importProgress: (f: (p: ImportProgress) => void): Promise<UnlistenFn> => listen<ImportProgress>("import-progress", e => f(e.payload)),
   importDone: (f: (p: ImportDone) => void): Promise<UnlistenFn> => listen<ImportDone>("import-done", e => f(e.payload)),
   sourcesChanged: (f: () => void): Promise<UnlistenFn> => listen<number>("sources-changed", () => f()),

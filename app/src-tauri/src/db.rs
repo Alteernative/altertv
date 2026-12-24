@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS track_prefs(source_id INTEGER NOT NULL, kind TEXT NOT
 CREATE TABLE IF NOT EXISTS recordings(id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, channel_id INTEGER NOT NULL,
   channel_name TEXT NOT NULL, title TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, status TEXT NOT NULL,
   file TEXT, error TEXT, catchup INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL DEFAULT (unixepoch()),
-  ended INTEGER, parts INTEGER NOT NULL DEFAULT 1, ext_key TEXT);
+  ended INTEGER, parts INTEGER NOT NULL DEFAULT 1, ext_key TEXT, leftovers TEXT);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS channels_fts USING fts5(nn, tokenize='trigram remove_diacritics 1',
   content='channels', content_rowid='id');
@@ -69,7 +69,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS prog_fts USING fts5(title, descr, tokenize='u
 
 type Migration = fn(&Connection) -> rusqlite::Result<()>;
 
-const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations, no_m3u_catchup, searchable_group_names, recording_channel_keys];
+const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations, no_m3u_catchup, searchable_group_names, recording_channel_keys, joined_recording_leftovers];
 
 fn has_column(c: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
     let mut st = c.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name=?"))?;
@@ -149,6 +149,14 @@ fn recording_channel_keys(c: &Connection) -> rusqlite::Result<()> {
          UPDATE recordings SET ext_key=(SELECT min(ch.ext_key) FROM channels ch
            WHERE ch.source_id=recordings.source_id AND ch.dn=recordings.channel_name HAVING count(DISTINCT ch.ext_key)=1)
          WHERE ext_key IS NULL;",
+    )
+}
+
+fn joined_recording_leftovers(c: &Connection) -> rusqlite::Result<()> {
+    add_column(c, "recordings", "leftovers", "TEXT")?;
+    c.execute_batch(
+        "UPDATE recordings SET leftovers=substr(file, 1, length(file) - length(' (joined).ts')) || '.ts'
+         WHERE file LIKE '% (joined).ts' AND leftovers IS NULL",
     )
 }
 
@@ -314,6 +322,22 @@ mod tests {
         migrate(&c).unwrap();
         let days: Vec<i64> = c.prepare("SELECT archive_days FROM channels ORDER BY source_id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
         assert_eq!(days, [0, 3]);
+    }
+
+    #[test]
+    fn joined_recordings_from_before_the_migration_get_their_leftovers_checked() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        c.execute_batch(
+            "INSERT INTO recordings(id, source_id, channel_id, channel_name, title, start, stop, status, file) VALUES
+               (1, 1, 1, 'TF1', 'a', 0, 1, 'done', 'C:\\rec\\TF1 news (joined).ts'),
+               (2, 1, 1, 'TF1', 'b', 0, 1, 'done', 'C:\\rec\\TF1 sport.ts');
+             UPDATE recordings SET leftovers=NULL;",
+        )
+        .unwrap();
+        joined_recording_leftovers(&c).unwrap();
+        let got: Vec<Option<String>> = c.prepare("SELECT leftovers FROM recordings ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(got, vec![Some("C:\\rec\\TF1 news.ts".to_string()), None]);
     }
 
     #[test]
