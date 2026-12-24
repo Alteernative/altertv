@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Group, type GroupRef } from "../api";
-import { groupMenu, hasReminder, isPlayingCatchup, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, selectGroup, selected, stopPlayback, togglePauseRecording, toggleRecord, tune } from "../actions";
+import { groupMenu, hasReminder, isPlayingCatchup, loadChannels, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, selected, stopPlayback, toast, togglePauseRecording, toggleRecord, tune } from "../actions";
 import { startRowDrag } from "../drag";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
 import { sameGroup, set, useStore } from "../store";
-import { cx, fmt, fmtDay } from "../util";
+import { cx, errText, fmt, fmtDay } from "../util";
 import { EpgGrid } from "./EpgGrid";
 import { Volume } from "./Player";
 import { Icon, Logo } from "./Icon";
@@ -24,13 +24,22 @@ function useDescription(id: number | undefined) {
       return;
     }
     setText(null);
+    let live = true;
     const t = window.setTimeout(() => {
-      api.programme(id).then(d => {
-        descCache.set(id, d?.descr ?? "");
-        setText(d?.descr ?? "");
-      });
+      api.programme(id).then(
+        d => {
+          descCache.set(id, d?.descr ?? "");
+          if (live) setText(d?.descr ?? "");
+        },
+        e => {
+          if (live) setText(`Couldn't load the description: ${errText(e)}`);
+        },
+      );
     }, 90);
-    return () => clearTimeout(t);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
   }, [id]);
   return text;
 }
@@ -278,8 +287,8 @@ function GroupsList() {
       onPointerDown={j !== undefined ? e => grab(e, j) : undefined}
       onDragStart={e => e.preventDefault()}
       onClick={() => {
-        set({ gfocus: i });
-        selectGroup(ref);
+        set({ gfocus: i, zone: "grid" });
+        loadChannels(ref).catch(e => toast(errText(e)));
       }}
       onContextMenu={ref.kind === "reminders" ? e => openMenu(e, reminderMenu()) : g ? e => openMenu(e, groupMenu(g)) : undefined}
       title={g && g.dn !== g.original ? `${g.dn} (${g.original})` : undefined}

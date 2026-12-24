@@ -1,6 +1,6 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
-  closePlayer, cycleTheme, isPlayingCatchup, previewCatchup, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, openCatchup, openLive, patchPlayer, rowProgs, selectGroup,
+  closePlayer, cycleTheme, isPlayingCatchup, previewCatchup, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, loadChannels, openCatchup, openLive, patchPlayer, rowProgs,
   selected, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection, scrollToNow } from "./scroll";
@@ -190,7 +190,7 @@ function gridKey(e: KeyboardEvent) {
       e.preventDefault();
       const gf = Math.max(0, Math.min(items.length - 1, s.gfocus + (k === "ArrowDown" ? 1 : -1)));
       set({ gfocus: gf });
-      selectGroup(items[gf]).then(() => set({ zone: "groups" }));
+      loadChannels(items[gf]).catch(err => toast(errText(err)));
     } else if (k === "ArrowRight" || k === "Enter") {
       e.preventDefault();
       set({ zone: "grid" });

@@ -44,7 +44,7 @@ async function openHit(h: SHit) {
   }
   const c: Channel = h.channel;
   const ft = h.type === "programme" ? h.prog[1] + 1 : get().now;
-  if (c.group != null) await loadChannels({ kind: "group", id: c.group }, { ft });
+  if (c.group != null && !(await loadChannels({ kind: "group", id: c.group }, { ft }))) return;
   const row = get().channels.findIndex(x => x.id === c.id);
   requestScrollToSelection();
   set({ row: Math.max(0, row), ft, progId: h.type === "programme" ? h.prog[0] : null, zone: "grid" });

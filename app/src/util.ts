@@ -36,4 +36,18 @@ export const fold = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
+export function latest() {
+  let n = 0;
+  return {
+    begin: () => {
+      const id = ++n;
+      return () => id === n;
+    },
+    watch: () => {
+      const id = n;
+      return () => id === n;
+    },
+  };
+}
+
 export const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e));

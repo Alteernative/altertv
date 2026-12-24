@@ -5,6 +5,7 @@ const CHUNK = 6 * 3600;
 const loaded = new Map<string, Prog[]>();
 const pending = new Set<string>();
 const byChannel = new Map<string, Prog[]>();
+let generation = 0;
 
 const chunkOf = (t: number) => Math.floor(t / CHUNK) * CHUNK;
 
@@ -43,29 +44,36 @@ export async function ensureEpg(channels: Channel[], from: number, to: number) {
   for (let t = chunkOf(from); t < to; t += CHUNK) chunks.push(t);
   const keys = new Map<string, { sourceId: number; epg: string }>();
   for (const c of channels) if (c.epg) keys.set(epgKey(c), { sourceId: c.sourceId, epg: c.epg });
+  const gen = generation;
   const jobs: Promise<void>[] = [];
   for (const ch of chunks) {
-    const need = [...keys].filter(([k]) => !loaded.has(`${k}@${ch}`) && !pending.has(`${k}@${ch}`)).map(([, v]) => v);
+    const need = [...keys].filter(([k]) => !loaded.has(`${k}@${ch}`) && !pending.has(`${k}@${ch}`));
     if (!need.length) continue;
-    need.forEach(v => pending.add(`${v.sourceId}|${v.epg}@${ch}`));
+    need.forEach(([k]) => pending.add(`${k}@${ch}`));
     jobs.push(
-      api.epg(need, ch, ch + CHUNK).then(res => {
-        let changed = false;
-        for (const v of need) {
-          const k = `${v.sourceId}|${v.epg}`;
-          const list = res[k] ?? [];
-          loaded.set(`${k}@${ch}`, list);
-          pending.delete(`${k}@${ch}`);
-          if (merge(k, list)) changed = true;
-        }
-        if (changed) scheduleBump();
-      }, () => need.forEach(v => pending.delete(`${v.sourceId}|${v.epg}@${ch}`))),
+      api.epg(need.map(([, v]) => v), ch, ch + CHUNK).then(
+        res => {
+          if (gen !== generation) return;
+          let changed = false;
+          for (const [k] of need) {
+            const list = res[k] ?? [];
+            loaded.set(`${k}@${ch}`, list);
+            pending.delete(`${k}@${ch}`);
+            if (merge(k, list)) changed = true;
+          }
+          if (changed) scheduleBump();
+        },
+        () => {
+          if (gen === generation) need.forEach(([k]) => pending.delete(`${k}@${ch}`));
+        },
+      ),
     );
   }
   await Promise.all(jobs);
 }
 
 export function clearEpg() {
+  generation++;
   loaded.clear();
   pending.clear();
   byChannel.clear();

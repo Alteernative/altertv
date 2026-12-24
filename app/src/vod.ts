@@ -1,8 +1,8 @@
 import { api, type Episode, type MovieDetail, type PlayerStats, type SeriesDetail, type VodItem, type VodKind } from "./api";
-import { toast } from "./actions";
-import { get, set, type VodPlay, type VodState } from "./store";
+import { playback, toast } from "./actions";
+import { get, set, type Detail, type VodPlay, type VodState } from "./store";
 import * as tracks from "./tracks";
-import { errText } from "./util";
+import { errText, latest } from "./util";
 
 export const PAGE = 120;
 export const SORTS: [string, string][] = [
@@ -29,6 +29,25 @@ export function friendly(e: unknown) {
   return t.startsWith(OFFLINE) ? "Not available in the offline data" : t;
 }
 
+interface CatRef {
+  kind: VodKind;
+  sourceId: number;
+  id: number;
+  sort: string;
+}
+
+const catNav = latest();
+
+const shownCat = (): CatRef | null => {
+  const v = get().vod;
+  return v.cat ? { kind: v.kind, sourceId: v.cat.sourceId, id: v.cat.id, sort: v.sort } : null;
+};
+
+function stillShowing(want: CatRef, nav: () => boolean) {
+  const c = shownCat();
+  return nav() && !!c && c.kind === want.kind && c.sourceId === want.sourceId && c.id === want.id && c.sort === want.sort;
+}
+
 export async function refreshContinue() {
   const kind = get().vod.kind;
   const cont = await api.continueWatching(kind).catch(() => []);
@@ -43,6 +62,8 @@ export async function openVodView(kind: VodKind) {
     return;
   }
   set({ vod: { ...blank(kind), loading: true } });
+  const nav = catNav.begin();
+  const current = () => nav() && get().vod.kind === kind;
   try {
     const [cats, cont, saved, country] = await Promise.all([
       api.vodCategories(kind),
@@ -50,7 +71,7 @@ export async function openVodView(kind: VodKind) {
       api.getSetting(`vod_cat_${kind}`),
       api.getSetting("preferred_country"),
     ]);
-    if (get().vod.kind !== kind) return;
+    if (!current()) return;
     patchVod({ cats, cont, loading: false });
     const [sid, cid] = (saved ?? "").split(":").map(Number);
     const first =
@@ -60,18 +81,20 @@ export async function openVodView(kind: VodKind) {
       cats[0];
     if (first) await selectCategory(first.sourceId, first.id);
   } catch (e) {
-    patchVod({ loading: false, error: friendly(e) });
+    if (current()) patchVod({ loading: false, error: friendly(e) });
   }
 }
 
 export async function selectCategory(sourceId: number, id: number, refresh = false) {
-  const kind = get().vod.kind;
+  const { kind, sort } = get().vod;
+  const want: CatRef = { kind, sourceId, id, sort };
+  const nav = catNav.begin();
   patchVod({ cat: { sourceId, id }, loading: true, updating: false, error: null, offline: false, items: [], shown: 0 });
   api.setSetting(`vod_cat_${kind}`, `${sourceId}:${id}`).catch(() => undefined);
   try {
-    const r = await api.vodItems(sourceId, kind, id, get().vod.sort, refresh);
+    const r = await api.vodItems(sourceId, kind, id, sort, refresh);
+    if (!stillShowing(want, nav)) return;
     const cur = get().vod;
-    if (cur.kind !== kind || cur.cat?.id !== id || cur.cat.sourceId !== sourceId) return;
     patchVod({
       items: r.items,
       shown: PAGE,
@@ -81,17 +104,17 @@ export async function selectCategory(sourceId: number, id: number, refresh = fal
       cats: cur.cats.map(c => (c.sourceId === sourceId && c.id === id ? { ...c, items: r.fetched ? r.items.length : c.items, fetched: r.fetched } : c)),
     });
     if (r.error && r.items.length) toast(`Showing the saved list · ${friendly(r.error)}`);
-    if (r.stale && !refresh && r.items.length) void refreshInBackground(sourceId, kind, id);
+    if (r.stale && !refresh && r.items.length) void refreshInBackground(want);
   } catch (e) {
-    patchVod({ loading: false, error: friendly(e) });
+    if (stillShowing(want, nav)) patchVod({ loading: false, error: friendly(e) });
   }
 }
 
-async function refreshInBackground(sourceId: number, kind: VodKind, id: number) {
+async function refreshInBackground(want: CatRef) {
+  const nav = catNav.watch();
   patchVod({ updating: true });
-  const r = await api.vodItems(sourceId, kind, id, get().vod.sort, true).catch(() => null);
-  const cur = get().vod;
-  if (cur.kind !== kind || cur.cat?.id !== id || cur.cat.sourceId !== sourceId) return;
+  const r = await api.vodItems(want.sourceId, want.kind, want.id, want.sort, true).catch(() => null);
+  if (!stillShowing(want, nav)) return;
   if (!r || r.error || !r.items.length) {
     patchVod({ updating: false });
     return;
@@ -99,7 +122,7 @@ async function refreshInBackground(sourceId: number, kind: VodKind, id: number) 
   patchVod({
     updating: false,
     items: r.items,
-    cats: cur.cats.map(c => (c.sourceId === sourceId && c.id === id ? { ...c, items: r.items.length, fetched: r.fetched } : c)),
+    cats: get().vod.cats.map(c => (c.sourceId === want.sourceId && c.id === want.id ? { ...c, items: r.items.length, fetched: r.fetched } : c)),
   });
 }
 
@@ -128,23 +151,24 @@ const firstUnwatched = (d: SeriesDetail): Episode | undefined => {
 export const resumeEpisode = firstUnwatched;
 
 export async function openDetail(it: { sourceId: number; kind: VodKind; id: number; title: string }) {
-  set({ detail: { kind: "loading", title: it.title } });
+  const loading: Detail = { kind: "loading", title: it.title };
+  const current = () => get().detail === loading;
+  set({ detail: loading });
   try {
     if (it.kind === "movie") {
       const data = await api.movieInfo(it.sourceId, it.id);
-      if (get().detail?.kind === "loading") set({ detail: { kind: "movie", data } });
+      if (current()) set({ detail: { kind: "movie", data } });
     } else {
       const data = await api.seriesInfo(it.sourceId, it.id);
       const ep = firstUnwatched(data);
-      if (get().detail?.kind === "loading") set({ detail: { kind: "series", data, season: ep?.season ?? data.seasons[0]?.num ?? 1 } });
+      if (current()) set({ detail: { kind: "series", data, season: ep?.season ?? data.seasons[0]?.num ?? 1 } });
     }
   } catch (e) {
+    if (!current()) return;
     set({ detail: null });
     toast(`${it.title}: ${friendly(e)}`);
   }
 }
-
-export const openItem = (it: VodItem) => openDetail(it);
 
 export function closeDetail() {
   set({ detail: null });
@@ -155,13 +179,18 @@ export function setSeason(season: number) {
   if (d?.kind === "series") set({ detail: { ...d, season } });
 }
 
+const titleOf = (d: Detail) => (d && d.kind !== "loading" ? `${d.kind}:${d.data.sourceId}:${d.data.id}` : null);
+
 async function reloadDetail() {
   const d = get().detail;
-  try {
-    if (d?.kind === "movie") set({ detail: { kind: "movie", data: await api.movieInfo(d.data.sourceId, d.data.id) } });
-    else if (d?.kind === "series") set({ detail: { ...d, data: await api.seriesInfo(d.data.sourceId, d.data.id) } });
-  } catch {
-    return;
+  if (d?.kind === "movie") {
+    const data = await api.movieInfo(d.data.sourceId, d.data.id).catch(() => null);
+    const cur = get().detail;
+    if (data && cur?.kind === "movie" && titleOf(cur) === titleOf(d)) set({ detail: { ...cur, data } });
+  } else if (d?.kind === "series") {
+    const data = await api.seriesInfo(d.data.sourceId, d.data.id).catch(() => null);
+    const cur = get().detail;
+    if (data && cur?.kind === "series" && titleOf(cur) === titleOf(d)) set({ detail: { ...cur, data } });
   }
 }
 
@@ -199,9 +228,11 @@ export function onVodStats(st: PlayerStats) {
 }
 
 export async function onVodEnded() {
-  const P = get().player;
-  if (!P?.vod) return;
+  const v = get().player?.vod;
+  if (!v) return;
   if (last.dur) await save(last.dur, last.dur);
+  const P = get().player;
+  if (P?.vod !== v) return;
   set({ player: { ...P, ended: true, ui: true }, playState: "idle" });
 }
 
@@ -217,24 +248,24 @@ export async function afterVodSync(kind: VodKind) {
   const cats = await api.vodCategories(kind).catch(() => null);
   if (!cats || get().vod.kind !== kind) return;
   patchVod({ cats });
-  const c = get().vod.cat;
-  if (!c || get().vod.loading) return;
-  const r = await api.vodItems(c.sourceId, kind, c.id, get().vod.sort, false).catch(() => null);
-  const cur = get().vod;
-  if (r && cur.kind === kind && cur.cat?.id === c.id && cur.cat.sourceId === c.sourceId && r.items.length) patchVod({ items: r.items });
+  await reloadItems(r => r.items.length > 0);
+}
+
+async function reloadItems(usable: (r: { items: VodItem[] }) => boolean) {
+  const want = shownCat();
+  if (!want || get().vod.loading) return;
+  const nav = catNav.watch();
+  const r = await api.vodItems(want.sourceId, want.kind, want.id, want.sort, false).catch(() => null);
+  if (r && usable(r) && stillShowing(want, nav)) patchVod({ items: r.items });
 }
 
 export async function afterVodClose() {
   await Promise.all([reloadDetail(), refreshContinue()]);
-  const c = get().vod.cat;
-  const v = get().vod;
-  if (c && !v.loading) {
-    const r = await api.vodItems(c.sourceId, v.kind, c.id, v.sort, false).catch(() => null);
-    if (r && get().vod.cat?.id === c.id) patchVod({ items: r.items });
-  }
+  await reloadItems(() => true);
 }
 
 async function openVodPlayer(v: VodPlay, start?: number) {
+  const current = playback.begin();
   const s = get();
   last = { pos: start ?? 0, dur: 0, saved: Date.now() };
   set({
@@ -250,8 +281,10 @@ async function openVodPlayer(v: VodPlay, start?: number) {
   await api.setFullscreen(true).catch(() => undefined);
   try {
     const key = await tracks.prepare(v);
+    if (!current()) return;
     await api.playVod(v.sourceId, v.kind, v.id, v.ext, start, key);
   } catch (e) {
+    if (!current()) return;
     set({ playState: "error", playError: friendly(e) });
     toast(friendly(e));
   }
