@@ -4,7 +4,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Added
+- M3U playlists: catch-up works when the playlist announces it (`catchup`, `catchup-source`, `catchup-days`). Refresh
+  the playlist once to see it. Channels whose catch-up cannot play no longer show the badge.
+- Settings › Groups & channels works with the keyboard: arrows browse, Space ticks, Alt + ↑ ↓ moves the row.
+
 ### Changed
+- The preview's buttons are larger and grouped at the top; during catch-up, "Live" sits next to the title instead of
+  covering the volume button.
+- Settings › Groups & channels: the handle to move a row is larger and always visible.
 - Updates: AlterTV now checks that your macOS is recent enough before offering a new version, and says which one is
   needed. This version can still be installed on macOS 11 or newer, but video may not play before macOS 15, which
   the next ones will need. Older copies of AlterTV update to this version first.
@@ -19,8 +27,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   a playlist, keeps the saved data. The refresh message says what was kept.
 - Logins containing & # % ? / or spaces work (they are encoded in every provider address).
 - Channels without a known category appear in an "Uncategorised" group instead of nowhere.
-- M3U playlists: catch-up works when the playlist announces it (`catchup`, `catchup-source`, `catchup-days`). Refresh
-  the playlist once to see it. Channels whose catch-up cannot play no longer show the badge.
 - M3U playlists: scheduled recordings start instead of always failing.
 - Hiding to the tray no longer freezes the window while the stream closes, and opening AlterTV again while it runs
   brings back the same window as the tray icon does.
@@ -63,6 +69,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - Actions that fail now say so instead of doing nothing, whether they come from a button, a menu or a key. If a
   stream could not be stopped, the player says so instead of looking stopped.
 - Posters and logos that fail to load show their placeholder without breaking the page.
+- In a small window, the programme details no longer run over the preview; long text is shortened instead.
 - The guide lands on the right row the first time at every density; the player's top bar no longer draws a line
   across the video; Stream info's uptime counts from when the stream started.
 - Recordings, playlists and reminder counts update from the app's own events instead of checking every few

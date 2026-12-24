@@ -35,6 +35,7 @@ function Checkbox({ state, label, onToggle }: { state: Check; label: string; onT
     <button
       className={cx("tcb", state)}
       role="checkbox"
+      tabIndex={-1}
       aria-checked={state === "on" ? true : state === "part" ? "mixed" : false}
       aria-label={label}
       onClick={e => {
@@ -69,8 +70,12 @@ export function GroupTree({ sourceId, groups }: { sourceId: number; groups: Grou
   }, [groups]);
 
   const loadGroup = useCallback(async (id: number) => {
-    const list = await api.groupTreeChannels(id).catch(() => null);
-    if (list) setChans(c => ({ ...c, [id]: list }));
+    try {
+      const list = await api.groupTreeChannels(id);
+      setChans(c => ({ ...c, [id]: list }));
+    } catch (e) {
+      toast(`Couldn't load the channels of this group: ${errText(e)}`);
+    }
   }, []);
 
   useEffect(() => {
@@ -222,7 +227,7 @@ export function GroupTree({ sourceId, groups }: { sourceId: number; groups: Grou
     e.preventDefault();
     const el = listRef.current;
     if (!el) return;
-    setSel(r.id);
+    focusRow(r.id);
     const peers = new Map(siblingsOf(r).map(x => [x.id, x]));
     let target: { id: string; after: boolean } | null = null;
     let raf = 0;
@@ -269,15 +274,55 @@ export function GroupTree({ sourceId, groups }: { sourceId: number; groups: Grou
     window.addEventListener("keydown", onKey, true);
   };
 
+  const toggleRow = (r: Row) => {
+    if (busy) return;
+    if (r.k === "c") toggleGroups(r.country.groups, countryCheck(r.country));
+    else if (r.k === "g") toggleGroups([r.group], groupCheck(r.group));
+    else toggleChannel(r.group, r.ch);
+  };
+
+  const current = rows.some(r => r.id === sel) ? sel : rows[0]?.id;
+
+  const focusRow = (id: string) => {
+    setSel(id);
+    const el = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])].find(x => x.dataset.row === id);
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView({ block: "nearest" });
+  };
+
   const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || !sel) return;
-    const r = rows.find(x => x.id === sel);
-    if (!r) return;
+    const i = rows.findIndex(x => x.id === current);
+    const r = rows[i];
+    if (!r || e.ctrlKey || e.metaKey) return;
+    const go = (to: Row | undefined) => to && focusRow(to.id);
+    if (e.altKey) {
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      e.preventDefault();
+      if (busy) return;
+      const peers = siblingsOf(r);
+      const t = peers[peers.findIndex(x => x.id === r.id) + (e.key === "ArrowUp" ? -1 : 1)];
+      if (t) void move(r, t, e.key === "ArrowDown").then(() => focusRow(r.id));
+      return;
+    }
+    const open = r.k !== "h" && r.open;
+    switch (e.key) {
+      case "ArrowUp": go(rows[i - 1]); break;
+      case "ArrowDown": go(rows[i + 1]); break;
+      case "Home": go(rows[0]); break;
+      case "End": go(rows[rows.length - 1]); break;
+      case "ArrowRight":
+        if (r.k !== "h" && !open) toggleOpen(r);
+        else if (rows[i + 1]?.depth === r.depth + 1) go(rows[i + 1]);
+        break;
+      case "ArrowLeft":
+        if (open) toggleOpen(r);
+        else if (r.k !== "c") go(rows.find(x => x.id === r.parent));
+        break;
+      case "Enter": toggleOpen(r); break;
+      case " ": toggleRow(r); break;
+      default: return;
+    }
     e.preventDefault();
-    const peers = siblingsOf(r);
-    const i = peers.findIndex(x => x.id === r.id);
-    const t = peers[i + (e.key === "ArrowUp" ? -1 : 1)];
-    if (t) move(r, t, e.key === "ArrowDown");
   };
 
   const shownCh = groups.reduce((a, g) => a + (g.hidden ? 0 : g.count), 0);
@@ -328,29 +373,30 @@ export function GroupTree({ sourceId, groups }: { sourceId: number; groups: Grou
               key={r.id}
               data-row={r.id}
               role="treeitem"
+              tabIndex={r.id === current ? 0 : -1}
+              onFocus={() => setSel(r.id)}
+              aria-selected={sel === r.id}
               aria-level={r.depth + 1}
               aria-expanded={r.k === "h" ? undefined : r.open}
               className={cx("gt-row", `d${r.depth}`, state === "off" && "off", sel === r.id && "sel", isDrop && (drop.after ? "drop-after" : "drop-before"))}
               style={{ ["--d" as string]: r.depth }}
               onClick={() => {
-                setSel(r.id);
+                focusRow(r.id);
                 if (r.k !== "h") toggleOpen(r);
               }}
             >
-              <span className={cx("gt-caret", r.k === "h" ? "leaf" : r.open && "open")} aria-hidden="true">
-                <Icon id="down" />
-              </span>
               <span className="gt-grip" title="Drag to reorder (or Alt + ↑ ↓)" onPointerDown={e => grab(e, r)} onClick={e => e.stopPropagation()}>
                 <Icon id="grip" sm />
+              </span>
+              <span className={cx("gt-caret", r.k === "h" ? "leaf" : r.open && "open")} aria-hidden="true">
+                <Icon id="down" />
               </span>
               <Checkbox
                 state={state}
                 label={`${state === "on" ? "Hide" : "Show"} ${label}`}
                 onToggle={() => {
-                  if (busy) return;
-                  if (r.k === "c") toggleGroups(r.country.groups, state);
-                  else if (r.k === "g") toggleGroups([r.group], state);
-                  else toggleChannel(r.group, r.ch);
+                  focusRow(r.id);
+                  toggleRow(r);
                 }}
               />
               {r.k === "c" && r.country.label !== r.country.cc && <span className="flag">{r.country.cc || "··"}</span>}
@@ -375,7 +421,7 @@ export function GroupTree({ sourceId, groups }: { sourceId: number; groups: Grou
       <div className="gt-foot">
         <span>Tick or untick to show or hide · drag the grip to reorder · changes apply right away</span>
         <span>
-          <kbd>Alt</kbd> <kbd>↑↓</kbd> moves the selected row
+          <kbd>↑↓</kbd> <kbd>←→</kbd> browse · <kbd>Space</kbd> ticks · <kbd>Alt</kbd> <kbd>↑↓</kbd> moves the row
         </span>
       </div>
     </div>

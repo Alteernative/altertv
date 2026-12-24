@@ -80,23 +80,22 @@ function Preview() {
             {playState === "opening" && <div className="state">Opening stream…</div>}
             {playState === "reconnecting" && <div className="state">{playError}</div>}
             {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
-            <button className="max" tabIndex={-1} onClick={() => safely(openPreviewFull)} aria-label="Full screen (Enter)" title="Full screen (Enter)">
-              <Icon id="max" sm />
-            </button>
-            <button className="ppause" tabIndex={-1} onClick={() => safely(api.command, "cycle", "pause")} aria-label={paused ? "Play" : "Pause"} title={paused ? "Play" : "Pause"}>
-              <Icon id={paused ? "play" : "pause"} sm />
-            </button>
-            <div className="pvol">
-              <Volume compact />
+            <div className="pbar" onDoubleClick={e => e.stopPropagation()}>
+              <div className="pbtns">
+                <button className="icon-btn" tabIndex={-1} onClick={() => safely(api.command, "cycle", "pause")} aria-label={paused ? "Play" : "Pause"} title={paused ? "Play" : "Pause"}>
+                  <Icon id={paused ? "play" : "pause"} sm />
+                </button>
+                <Volume compact />
+              </div>
+              <div className="pbtns">
+                <button className="icon-btn" tabIndex={-1} onClick={() => safely(openPreviewFull)} aria-label="Full screen (Enter)" title="Full screen (Enter)">
+                  <Icon id="max" sm />
+                </button>
+                <button className="icon-btn" tabIndex={-1} onClick={() => safely(stopPlayback)} aria-label="Stop (Esc)" title="Stop (Esc)">
+                  <Icon id="x" sm />
+                </button>
+              </div>
             </div>
-            <button className="stop" tabIndex={-1} onClick={() => safely(stopPlayback)} aria-label="Stop (Esc)" title="Stop (Esc)">
-              <Icon id="x" sm />
-            </button>
-            {catchup && (
-              <button className="golive-pv" tabIndex={-1} onClick={() => safely(tune, playing)} aria-label="Back to live (L)" title="Back to live (L)">
-                Live
-              </button>
-            )}
             {catchup && <div className="cu-prog" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>}
             <div className="ov">
               {catchup ? <span className="badge cu">↺ Catch-up</span> : playState !== "error" && <span className="badge live">Live</span>}
@@ -104,6 +103,11 @@ function Preview() {
                 {playing.num} {playing.dn}
               </b>
               <span className="muted">{title ?? ""}</span>
+              {catchup && (
+                <button className="golive-pv" tabIndex={-1} onClick={() => safely(tune, playing)} onDoubleClick={e => e.stopPropagation()} aria-label="Back to live (L)" title="Back to live (L)">
+                  Live
+                </button>
+              )}
             </div>
           </>
         )}
@@ -179,7 +183,7 @@ function Info() {
           <i style={{ width: `${(st.pct * 100).toFixed(1)}%` }} />
         </div>
       )}
-      <p>
+      <div className="desc"><p>
         {p && p[0] === NO_PROG
           ? c.epg
             ? "No guide data for this channel in the current window."
@@ -187,10 +191,10 @@ function Info() {
           : desc === null
             ? "\u00a0"
             : desc || "No description."}
-      </p>
+      </p></div>
       <div className="next">
         {nx && (
-          <span>
+          <span className="nxt">
             Next <b>{nx[3]}</b> · {fmt(nx[1])}
           </span>
         )}
