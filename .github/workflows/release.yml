@@ -123,6 +123,10 @@ jobs:
       - name: Build the app
         run: npx tauri build --bundles app -- --locked
 
+      - name: Run the Rust tests
+        working-directory: app/src-tauri
+        run: cargo test --lib --locked
+
       - name: Sign the app ad hoc and package a DMG
         env:
           V: ${{ needs.version.outputs.version }}
@@ -185,6 +189,10 @@ jobs:
 
       - name: Build the installer
         run: npx tauri build -- --locked
+
+      - name: Run the Rust tests
+        working-directory: app/src-tauri
+        run: cargo test --lib --locked
 
       - name: Collect the files
         env:
