@@ -15,6 +15,7 @@ mod updates;
 mod guard;
 mod net;
 mod tracks;
+mod ts;
 mod account;
 #[cfg(test)]
 mod cached_import_test;

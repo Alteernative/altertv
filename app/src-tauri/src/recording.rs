@@ -1,7 +1,7 @@
 use crate::{catalog, now, source_addr, urls, AppState, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -150,17 +150,8 @@ fn parts_on_disk(base: &Path) -> Vec<PathBuf> {
 
 fn copy_parts(base: &Path, parts: i64, to: &Path) -> Result<Vec<i64>, String> {
     let missing: Vec<i64> = (1..=parts).filter(|&n| !file_part(base, n).is_file()).collect();
-    let mut out = std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    for n in (1..=parts).filter(|n| !missing.contains(n)) {
-        let p = file_part(base, n);
-        let mut f = std::fs::File::open(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-        let len = f.metadata().map_err(|e| e.to_string())?.len();
-        let copied = std::io::copy(&mut f, &mut out).map_err(|e| format!("{}: {e}", to.display()))?;
-        if copied != len {
-            return Err(format!("{}: copied {copied} of {len} bytes", p.display()));
-        }
-    }
-    out.sync_all().map_err(|e| format!("{}: {e}", to.display()))?;
+    let found: Vec<PathBuf> = (1..=parts).filter(|n| !missing.contains(n)).map(|n| file_part(base, n)).collect();
+    crate::ts::join(&found, to)?;
     Ok(missing)
 }
 
@@ -871,33 +862,62 @@ fn check_active(app: &AppHandle, s: &AppState, a: &Active, t: i64) {
     }
 }
 
-fn tick(app: &AppHandle, warned: &mut HashSet<i64>) {
+#[derive(Default)]
+struct Schedule {
+    warned: HashSet<i64>,
+    held_back: HashMap<i64, &'static str>,
+}
+
+const BUSY: &str = "missed: another recording was still running";
+const NO_FOLDER_SET: &str = "missed: no recordings folder was chosen";
+const NOT_RUNNING: &str = "missed: the app was not running at the start time";
+
+impl Schedule {
+    fn hold_back(&mut self, rows: &[Rec], t: i64, why: &'static str) {
+        self.held_back.extend(rows.iter().filter(|r| is_due(r, t)).map(|r| (r.id, why)));
+    }
+
+    fn take_missed(&mut self, rows: &[Rec], t: i64) -> Vec<(i64, &'static str)> {
+        let missed = rows.iter().filter(|r| r.status == "scheduled" && !r.catchup && r.stop < t - 60);
+        missed.map(|r| (r.id, self.held_back.remove(&r.id).unwrap_or(NOT_RUNNING))).collect()
+    }
+}
+
+fn is_due(r: &Rec, t: i64) -> bool {
+    r.status == "scheduled" && !r.catchup && r.start <= t && t < r.stop
+}
+
+fn tick(app: &AppHandle, schedule: &mut Schedule) {
     let s = app.state::<AppState>();
     let t = now();
+    let rows = match s.db.with(pending) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("[rec] could not read the schedule: {e}");
+            vec![]
+        }
+    };
+    for (id, why) in schedule.take_missed(&rows, t) {
+        log_failure(id, save_status(app, &s, id, "failed", Some(why)));
+    }
     let active = s.active_rec.lock().ok().and_then(|a| a.clone());
     if let Some(a) = active {
+        schedule.hold_back(&rows, t, BUSY);
         check_active(app, &s, &a, t);
         return;
     }
-    let rows = match s.db.with(pending) {
-        Ok(r) => r,
-        Err(e) => return eprintln!("[rec] could not read the schedule: {e}"),
-    };
-    for r in rows.iter().filter(|r| r.status == "scheduled" && !r.catchup && r.stop < t - 60) {
-        log_failure(r.id, save_status(app, &s, r.id, "failed", Some("missed: the app was not running at the start time")));
-    }
     for r in rows.iter().filter(|r| r.status == "scheduled") {
-        if !r.catchup && r.start - t <= WARN_SECS && r.start - t > -60 && warned.insert(r.id) {
+        if !r.catchup && r.start - t <= WARN_SECS && r.start - t > -60 && schedule.warned.insert(r.id) {
             crate::show_main(app);
             let _ = app.emit("recording-warning", Warning { id: r.id, channel: r.channel.clone(), title: r.title.clone(), start: r.start, seconds: (r.start - t).max(0) });
         }
     }
     let c_dir = match s.db.with(dir) {
         Ok(Some(d)) => d,
-        Ok(None) => return,
+        Ok(None) => return schedule.hold_back(&rows, t, NO_FOLDER_SET),
         Err(e) => return eprintln!("[rec] could not read the recordings folder setting: {e}"),
     };
-    let due = rows.iter().find(|r| r.status == "scheduled" && !r.catchup && r.start <= t && t < r.stop);
+    let due = rows.iter().find(|r| is_due(r, t));
     let next = due.or_else(|| {
         let busy = s.player().map(|p| p.is_open()).unwrap_or(true);
         (!busy).then(|| rows.iter().find(|r| r.status == "queued")).flatten()
@@ -911,13 +931,13 @@ fn tick(app: &AppHandle, warned: &mut HashSet<i64>) {
 
 pub fn spawn(app: AppHandle) {
     std::thread::spawn(move || {
-        let mut warned = HashSet::new();
+        let mut schedule = Schedule::default();
         loop {
             std::thread::sleep(Duration::from_secs(1));
             if app.try_state::<AppState>().is_none() {
                 continue;
             }
-            tick(&app, &mut warned);
+            tick(&app, &mut schedule);
         }
     });
 }
@@ -946,20 +966,53 @@ mod tests {
         db
     }
 
+    fn write_clips(base: &Path, parts: &[i64]) {
+        for (i, &n) in parts.iter().enumerate() {
+            std::fs::copy(crate::ts::tests::fixture(["a.ts", "b.ts"][i % 2]), file_part(base, n)).unwrap();
+        }
+    }
+
+    fn size_on_disk(files: &[PathBuf]) -> u64 {
+        files.iter().map(|f| std::fs::metadata(f).unwrap().len()).sum()
+    }
+
+    #[test]
+    fn a_missed_recording_says_what_held_it_back() {
+        let dir = temp("missed");
+        let db = db_with(&dir, &dir.join("rec.ts"), 1);
+        db.write(|c| {
+            c.execute_batch(
+                "INSERT INTO recordings(id, source_id, channel_id, channel_name, title, start, stop, status) VALUES
+                 (2, 1, 1, 'TF1', 'Busy', 100, 200, 'scheduled'), (3, 1, 1, 'TF1', 'Folder', 100, 200, 'scheduled'),
+                 (4, 1, 1, 'TF1', 'Closed', 100, 200, 'scheduled'), (5, 1, 1, 'TF1', 'Later', 900, 999, 'scheduled')",
+            )
+        })
+        .unwrap();
+        let rows = db.with(pending).unwrap();
+        let only = |id: i64| rows.iter().filter(|r| r.id == id).cloned().collect::<Vec<_>>();
+        let mut schedule = Schedule::default();
+        schedule.hold_back(&only(2), 150, BUSY);
+        schedule.hold_back(&only(3), 150, NO_FOLDER_SET);
+        schedule.hold_back(&only(5), 150, BUSY);
+        assert!(schedule.take_missed(&rows, 250).is_empty());
+        assert_eq!(schedule.take_missed(&rows, 261), [(2, BUSY), (3, NO_FOLDER_SET), (4, NOT_RUNNING)]);
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn joining_writes_a_new_file_points_the_recording_at_it_then_removes_the_parts() {
         let dir = temp("join");
         let base = dir.join("rec.ts");
-        std::fs::write(&base, b"one-").unwrap();
-        std::fs::write(file_part(&base, 2), b"two-").unwrap();
-        std::fs::write(file_part(&base, 4), b"four").unwrap();
+        write_clips(&base, &[1, 2, 4]);
+        let size = size_on_disk(&parts_on_disk(&base));
         let db = db_with(&dir, &base, 4);
         join_parts(&db, 1).unwrap();
         let r = db.with(|c| get(c, 1)).unwrap().unwrap();
         assert_eq!(r.parts, 1);
         let file = PathBuf::from(r.file.unwrap());
         assert_eq!(file, joined_path(&base));
-        assert_eq!(std::fs::read(&file).unwrap(), b"one-two-four");
+        assert_eq!(size_on_disk(&[file]), size);
         assert!(parts_on_disk(&base).is_empty());
         assert_eq!(r.error.as_deref(), Some("part 3 of 4 was missing when the parts were joined"));
         let leftovers: Option<String> = db.with(|c| c.query_row("SELECT leftovers FROM recordings WHERE id=1", [], |r| r.get(0))).unwrap();
@@ -1017,8 +1070,7 @@ mod tests {
     fn a_failed_join_is_shown_after_the_recordings_own_error_and_cleared_by_a_retry_that_works() {
         let dir = temp("joinerr");
         let base = dir.join("rec.ts");
-        std::fs::write(&base, b"one-").unwrap();
-        std::fs::write(file_part(&base, 2), b"two").unwrap();
+        write_clips(&base, &[1, 2]);
         std::fs::create_dir_all(joined_path(&base)).unwrap();
         let db = db_with(&dir, &base, 2);
         db.write(|c| c.execute("UPDATE recordings SET error='stopped early'", [])).unwrap();
@@ -1133,8 +1185,8 @@ mod tests {
     fn recordings_the_app_was_closed_on_are_finished_and_joined_at_start() {
         let dir = temp("recover");
         let base = dir.join("rec.ts");
-        std::fs::write(&base, b"one-").unwrap();
-        std::fs::write(file_part(&base, 2), b"two").unwrap();
+        write_clips(&base, &[1, 2]);
+        let size = size_on_disk(&parts_on_disk(&base));
         let db = db_with(&dir, &base, 2);
         db.write(|c| c.execute("UPDATE recordings SET status='recording'", [])).unwrap();
         let rows = db.write(unfinished).unwrap();
@@ -1142,7 +1194,7 @@ mod tests {
         tidy(&db, 1, None);
         let r = db.with(|c| get(c, 1)).unwrap().unwrap();
         assert_eq!((r.status.as_str(), r.parts, r.error.as_deref()), ("done", 1, Some("the app closed during this recording")));
-        assert_eq!(std::fs::read(r.file.unwrap()).unwrap(), b"one-two");
+        assert_eq!(size_on_disk(&[r.file.unwrap().into()]), size);
         assert!(db.write(unfinished).unwrap().is_empty());
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();

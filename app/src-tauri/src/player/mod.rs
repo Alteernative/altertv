@@ -598,6 +598,38 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn mpv_plays_and_seeks_across_joined_parts() {
+        let dir = temp("joined");
+        let parts = ["a.ts", "b.ts"].map(|f| {
+            let m = silent_mpv();
+            let part = dir.join(f);
+            m.set("stream-record", &part.to_string_lossy()).unwrap();
+            m.command(&["loadfile", &fixture(f), "replace"]).unwrap();
+            wait_for(&m, "end of the file", |e| matches!(e, Event::EndFile { .. }));
+            m.destroy();
+            part
+        });
+        let joined = dir.join("joined.ts");
+        crate::ts::join(&parts, &joined).unwrap();
+        let m = silent_mpv();
+        let number = |k: &str| m.get(k).and_then(|v| v.parse::<f64>().ok()).unwrap();
+        m.set("pause", "yes").unwrap();
+        m.command(&["loadfile", &joined.to_string_lossy(), "replace"]).unwrap();
+        wait_for(&m, "start", |e| matches!(e, Event::PlaybackRestart));
+        assert!((number("duration") - 4.0).abs() < 0.2, "{}", number("duration"));
+        let keyframe_interval = 1.0;
+        for at in [2.5, 0.5] {
+            m.command(&["seek", &at.to_string(), "absolute+exact"]).unwrap();
+            wait_for(&m, "seek", |e| matches!(e, Event::PlaybackRestart));
+            let late = number("time-pos") - at;
+            assert!((0.0..=keyframe_interval).contains(&late), "a seek to {at} landed {late} s later");
+        }
+        m.destroy();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn mpv_says_when_it_closes_the_record_file_during_a_stream() {
         let dir = temp("closed");
         let file = dir.join("rec.ts");
