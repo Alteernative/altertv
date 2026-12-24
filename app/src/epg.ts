@@ -66,7 +66,8 @@ export async function ensureEpg(channels: Channel[], from: number, to: number) {
         }
         if (changed) scheduleBump();
       },
-      () => {
+      e => {
+        console.error("guide data could not be loaded", e);
         if (gen === generation) missing.forEach(([k]) => pending.delete(`${k}@${ch}`));
       },
     );
@@ -81,7 +82,7 @@ export function clearEpg() {
   loaded.clear();
   pending.clear();
   byChannel.clear();
-  set(s => ({ epgVersion: s.epgVersion + 1 }));
+  set(s => ({ epgVersion: s.epgVersion + 1, epgGeneration: s.epgGeneration + 1 }));
 }
 
 export function catchupOk(c: Channel, p: Prog, now = get().now) {

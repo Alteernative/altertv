@@ -126,6 +126,7 @@ export interface State {
   reminders: Reminder[];
   range: { from: number; to: number };
   epgVersion: number;
+  epgGeneration: number;
   toast: { text: string; id: number } | null;
   stats: PlayerStats | null;
   net: NetPoint[];
@@ -177,6 +178,7 @@ let state: State = {
   reminders: [],
   range: { from: 0, to: 0 },
   epgVersion: 0,
+  epgGeneration: 0,
   toast: null,
   stats: null,
   net: [],

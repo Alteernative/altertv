@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Group, type GroupRef } from "../api";
-import { groupMenu, hasReminder, isPlayingCatchup, loadChannels, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, safely, selected, showOf, stopPlayback, togglePauseRecording, toggleRecord, tune } from "../actions";
+import { groupMenu, hasReminder, isPlayingCatchup, loadChannels, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, safely, selected, showOf, stopPlayback, togglePauseRecording, toggleRecord, tune, userMoved } from "../actions";
 import { startRowDrag } from "../drag";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
@@ -289,6 +289,7 @@ function GroupsList() {
       onDragStart={e => e.preventDefault()}
       onClick={() => {
         set({ gfocus: i, zone: "grid" });
+        userMoved();
         safely(loadChannels, ref);
       }}
       onContextMenu={ref.kind === "reminders" ? e => openMenu(e, reminderMenu()) : g ? e => openMenu(e, groupMenu(g)) : undefined}

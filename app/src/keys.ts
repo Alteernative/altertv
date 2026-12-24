@@ -1,7 +1,7 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
   closePlayer, cycleTheme, isPlayingCatchup, previewCatchup, showOf, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, safely, loadChannels, openCatchup, openLive, patchPlayer, rowProgs,
-  selected, setView, toggleFavourite, toggleReminder, tune, windowRange, zapDigit, zapSoon, zapTo,
+  selected, setView, toggleFavourite, toggleReminder, tune, userMoved, windowRange, zapDigit, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection, scrollToNow } from "./scroll";
 import { toggleSidebar } from "./sidebar";
@@ -49,11 +49,13 @@ export function groupItems(): GroupRef[] {
 }
 
 function select(row: number, p: Prog | undefined, ft?: number) {
+  userMoved();
   requestScrollToSelection();
   set({ row, progId: p ? p[0] : null, ft: ft ?? get().ft, zone: "grid" });
 }
 
 function pickRow(row: number) {
+  userMoved();
   requestScrollToSelection();
   set({ row, progId: null, zone: "grid" });
 }
@@ -181,6 +183,7 @@ function gridKey(e: KeyboardEvent) {
       e.preventDefault();
       const gf = Math.max(0, Math.min(items.length - 1, s.gfocus + (k === "ArrowDown" ? 1 : -1)));
       set({ gfocus: gf });
+      userMoved();
       safely(loadChannels, items[gf]);
     } else if (k === "ArrowRight" || k === "Enter") {
       e.preventDefault();

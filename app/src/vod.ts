@@ -38,6 +38,9 @@ interface CatRef {
 }
 
 const catNav = latest();
+const contReq = latest();
+let contFailed = false;
+let saveFailed = false;
 
 const shownCat = (): CatRef | null => {
   const v = get().vod;
@@ -51,8 +54,17 @@ function stillShowing(want: CatRef, nav: () => boolean) {
 
 export async function refreshContinue() {
   const kind = get().vod.kind;
-  const cont = await api.continueWatching(kind).catch(() => []);
-  if (get().vod.kind === kind) patchVod({ cont });
+  const current = contReq.begin();
+  try {
+    const cont = await api.continueWatching(kind);
+    if (!current() || get().vod.kind !== kind) return;
+    contFailed = false;
+    patchVod({ cont });
+  } catch (e) {
+    if (!current()) return;
+    if (!contFailed) toast(`Couldn't update Continue watching: ${friendly(e)}`);
+    contFailed = true;
+  }
 }
 
 export async function openVodView(kind: VodKind) {
@@ -213,7 +225,13 @@ async function save(pos: number, dur: number) {
   const v = get().player?.vod;
   if (!v || !dur || v.sourceId < 0) return;
   last.saved = Date.now();
-  await api.saveProgress(progressFor(v, pos, dur)).catch(() => undefined);
+  try {
+    await api.saveProgress(progressFor(v, pos, dur));
+    saveFailed = false;
+  } catch (e) {
+    if (!saveFailed) toast(`Couldn't save where you are in ${v.title}: ${friendly(e)}`);
+    saveFailed = true;
+  }
 }
 
 export function onVodStats(st: PlayerStats) {

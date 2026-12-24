@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Channel, Prog } from "../api";
 import { activate } from "../keys";
-import { channelMenu, hasReminder, moveChannel, NO_PROG, openMenu, reminderMenu, rowProgs, selected, tune, windowRange } from "../actions";
+import { channelMenu, hasReminder, moveChannel, NO_PROG, openMenu, reminderMenu, rowProgs, selected, tune, userMoved, windowRange } from "../actions";
 import { catchupOk, ensureEpg } from "../epg";
 import { get, set, useStore } from "../store";
 import { startRowDrag } from "../drag";
@@ -30,6 +30,7 @@ export function EpgGrid() {
   const playing = useStore(s => s.playing);
   const reorder = useStore(s => s.reorder);
   useStore(s => s.epgVersion);
+  const generation = useStore(s => s.epgGeneration);
   useStore(s => s.reminders);
   useStore(s => s.range);
 
@@ -78,7 +79,7 @@ export function EpgGrid() {
     if (!vis.length) return;
     ensureEpg(vis, Math.max(W0, t0Hour * 3600 - 6 * 3600), Math.min(W1, t1Hour * 3600 + 7 * 3600));
     ensureEpg(vis, Math.max(W0, ftHour * 3600 - 6 * 3600), Math.min(W1, ftHour * 3600 + 7 * 3600));
-  }, [channels, r0, r1, t0Hour, t1Hour, ftHour, W0, W1]);
+  }, [channels, r0, r1, t0Hour, t1Hour, ftHour, W0, W1, generation]);
 
   const sel = selected();
   useLayoutEffect(() => {
@@ -198,6 +199,7 @@ function Row(props: {
       <div
         className="ch"
         onClick={() => {
+          userMoved();
           set({ row: r, progId: null, ft: get().now, zone: "grid" });
           tune(c);
         }}
@@ -248,6 +250,7 @@ function Block({ c, p, r, sel, now, X }: { c: Channel; p: Prog; r: number; sel: 
   const remind = !none && p[1] > now && hasReminder(c, p);
   const style = { left: X(p[1]), width: w, ["--pct" as string]: `${pct}%` };
   const onClick = () => {
+    userMoved();
     set({ row: r, progId: p[0], ft: Math.max(p[1], get().now - 1) + (p[1] < get().now ? 0 : 1), zone: "grid" });
   };
   const onMenu = (e: React.MouseEvent) => {

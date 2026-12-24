@@ -1,12 +1,12 @@
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-import { api, on, type Channel, type Group, type GroupRef, type PlayerStats, type Prog, type RecordingItem, type RecordingStarted } from "./api";
+import { api, on, type Channel, type Group, type GroupRef, type Groups, type PlayerStats, type Prog, type RecordingItem, type RecordingStarted } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
 import { isShown, newRequest, playback, showRequest, shownRequest, stopWith, untilStopped } from "./playback";
 import { get, sameGroup, set, subscribe, upcomingReminders, type MenuItem, type PlayerUI, type Show, type State, type View } from "./store";
 import { DEFAULT_COUNTRIES } from "./countries";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
 import { errText, fmt, latest, nowS, setClockOffset } from "./util";
-import { requestScrollToSelection } from "./scroll";
+import { requestScrollToSelection, type ScrollRequest } from "./scroll";
 import { forcePlace } from "./video";
 import { afterVodClose, afterVodSync, beforeVodClose, onVodEnded, onVodStats, openVodView } from "./vod";
 
@@ -49,9 +49,15 @@ export function selected(): { c: Channel | undefined; p: Prog | undefined } {
 
 const sourcesReq = latest();
 const groupsReq = latest();
-const remindersReq = latest();
+const rangeReq = latest();
+const recState = latest();
 const navigation = latest();
 const reloads = latest();
+const userMoves = latest();
+
+export function userMoved() {
+  userMoves.begin();
+}
 
 export const OPENING: Pick<State, "playState" | "playError" | "playDetail" | "stats" | "playStart"> = {
   playState: "opening",
@@ -67,20 +73,22 @@ export async function loadSources() {
   if (current()) set({ sources });
 }
 
-export async function loadGroups() {
-  const current = groupsReq.begin();
-  const groups = await api.groups();
-  if (current()) set({ groups });
-  return groups;
+interface ChannelsOpts {
+  keepRow?: boolean;
+  ft?: number;
+  select?: { sourceId: number; key: string };
+  progId?: number | null;
+  scroll?: ScrollRequest;
+  still?: () => boolean;
 }
 
-export async function loadChannels(group: GroupRef, opts: { keepRow?: boolean; ft?: number; select?: { sourceId: number; key: string } } = {}): Promise<boolean> {
+export async function loadChannels(group: GroupRef, opts: ChannelsOpts = {}): Promise<boolean> {
   const reload = !!opts.keepRow && sameGroup(get().group, group);
   const nav = reload ? navigation.watch() : navigation.begin();
   const fresh = reload ? reloads.begin() : () => true;
   const channels = await api.channels(group);
   const s = get();
-  if (!nav() || !fresh() || (reload && !sameGroup(s.group, group))) return false;
+  if (!nav() || !fresh() || (opts.still && !opts.still()) || (reload && !sameGroup(s.group, group))) return false;
   const keep = !!opts.keepRow && sameGroup(s.group, group);
   const was = opts.select ?? (keep ? s.channels[s.row] : undefined);
   const at = was ? channels.findIndex(c => c.sourceId === was.sourceId && c.key === was.key) : -1;
@@ -89,39 +97,68 @@ export async function loadChannels(group: GroupRef, opts: { keepRow?: boolean; f
     const r = upcomingReminders(s).find(x => x.key === channels[0].key && x.sourceId === channels[0].sourceId);
     if (r) ft = r.start + 1;
   }
+  if (opts.scroll) requestScrollToSelection(opts.scroll);
   set({
     group,
     channels,
     row: at >= 0 ? at : keep ? Math.min(s.row, Math.max(0, channels.length - 1)) : 0,
     ft,
-    progId: at >= 0 ? s.progId : null,
+    progId: at < 0 ? null : opts.progId === undefined ? s.progId : opts.progId,
   });
   return true;
 }
 
 export const visibleGroups = (): Group[] => (get().groups?.groups ?? []).filter(g => !g.hidden);
 
-async function groupsChanged() {
-  const groups = await loadGroups();
+type Reload = (g: GroupRef, groups: Groups) => boolean;
+
+let wantStart = false;
+let wantReload: Reload[] = [];
+
+export async function loadLibrary(need: { start?: boolean; reload?: Reload } = {}): Promise<Groups | null> {
+  if (need.start) wantStart = true;
+  if (need.reload) wantReload.push(need.reload);
+  const current = groupsReq.begin();
+  const nav = navigation.watch();
+  const [groups, reminders] = await Promise.all([api.groups(), api.reminders(nowS())]);
+  if (!current()) return null;
+  const start = wantStart;
+  const reload = wantReload;
+  wantStart = false;
+  wantReload = [];
+  set({ groups, reminders });
   const g = get().group;
-  if (g.kind === "group" && !groups.groups.some(x => x.id === g.id && !x.hidden)) {
-    const first = groups.groups.find(x => !x.hidden);
-    await loadChannels(groups.library.favourites > 0 || !first ? { kind: "favourites" } : { kind: "group", id: first.id });
+  const shown = groups.groups.filter(x => !x.hidden);
+  const valid = g.kind !== "group" || shown.some(x => x.id === g.id);
+  if (start) {
+    const country = await api.getSetting("preferred_country");
+    const home = shown.find(x => x.cc === (country ?? "FR") && x.count > 0) ?? shown[0];
+    const first: GroupRef = valid && (g.kind === "group" || groups.library.favourites > 0)
+      ? g
+      : groups.library.favourites > 0
+        ? { kind: "favourites" }
+        : home
+          ? { kind: "group", id: home.id }
+          : { kind: "favourites" };
+    if (nav()) await loadChannels(first, { keepRow: valid });
+  } else if (!valid) {
+    if (nav()) await loadChannels(groups.library.favourites > 0 || !shown[0] ? { kind: "favourites" } : { kind: "group", id: shown[0].id });
+  } else if (reload.some(f => f(g, groups))) {
+    await loadChannels(g, { keepRow: true });
   }
+  return groups;
 }
 
 export async function hideGroups(gs: Group[], hidden: boolean) {
   const bySource = new Map<number, string[]>();
   for (const g of gs) bySource.set(g.sourceId, [...(bySource.get(g.sourceId) ?? []), g.extId]);
   for (const [sid, ids] of bySource) await api.setGroupsHidden(sid, ids, hidden);
-  await groupsChanged();
+  await loadLibrary();
   toast(gs.length === 1 ? `${hidden ? "Hidden" : "Shown"}: ${gs[0].dn}` : `${hidden ? "Hidden" : "Shown"}: ${gs.length} groups`);
 }
 
 export async function treeChanged(groupIds: number[]) {
-  await groupsChanged();
-  const g = get().group;
-  if (g.kind === "group" && groupIds.includes(g.id)) await loadChannels(g, { keepRow: true });
+  await loadLibrary({ reload: g => g.kind === "group" && groupIds.includes(g.id) });
 }
 
 export async function showGroups(gs: Group[]) {
@@ -133,7 +170,7 @@ export async function showGroups(gs: Group[]) {
 
 export async function setGroupOrderList(sourceId: number, ordered: Group[]) {
   await api.setGroupOrder(sourceId, ordered.map(g => g.extId));
-  await loadGroups();
+  await loadLibrary();
 }
 
 export async function moveGroupTo(g: Group, target: number) {
@@ -145,7 +182,7 @@ export async function moveGroupTo(g: Group, target: number) {
   order.splice(target, 0, g);
   const hidden = all.filter(x => x.hidden);
   await api.setGroupOrder(g.sourceId, [...order, ...hidden].map(x => x.extId));
-  await loadGroups();
+  await loadLibrary();
   return true;
 }
 
@@ -161,15 +198,13 @@ export async function renameGroup(g: Group, name: string) {
   const clean = name.trim();
   if (clean === g.dn) return;
   await api.renameGroup(g.sourceId, g.extId, clean && clean !== g.original ? clean : null);
-  await loadGroups();
+  await loadLibrary();
   toast(clean && clean !== g.original ? `Renamed to ${clean}` : `Name reset: ${g.original}`);
 }
 
 export async function resetGroups(sourceId: number) {
   await api.resetGroups(sourceId);
-  await groupsChanged();
-  const g = get().group;
-  if (g.kind === "group" && get().groups?.groups.some(x => x.id === g.id && x.sourceId === sourceId)) await loadChannels(g, { keepRow: true });
+  await loadLibrary({ reload: (g, groups) => g.kind === "group" && groups.groups.some(x => x.id === g.id && x.sourceId === sourceId) });
   toast("Groups and channel order reset");
 }
 
@@ -238,42 +273,18 @@ export function groupMenu(g: Group): MenuItem[] {
   ];
 }
 
-async function fetchLibrary(now: number) {
-  const g = groupsReq.begin();
-  const r = remindersReq.begin();
-  const [groups, reminders] = await Promise.all([api.groups(), api.reminders(now)]);
-  if (g()) set({ groups });
-  if (r()) set({ reminders });
-  return groups;
-}
-
 export async function refreshLibrary() {
-  await fetchLibrary(get().now);
-  const g = get().group;
-  if (g.kind !== "group") await loadChannels(g, { keepRow: true });
+  await loadLibrary({ reload: g => g.kind !== "group" });
 }
 
 export async function reloadCatalogue() {
-  clearEpg();
-  const [range, groups, , country] = await Promise.all([
-    api.epgRange(),
-    fetchLibrary(nowS()),
-    loadSources(),
-    api.getSetting("preferred_country"),
-  ]);
-  set({ range });
-  const g = get().group;
-  const valid = g.kind !== "group" || groups.groups.some(x => x.id === g.id && !x.hidden);
-  const shown = groups.groups.filter(x => !x.hidden);
-  const home = shown.find(x => x.cc === (country ?? "FR") && x.count > 0) ?? shown[0];
-  const start: GroupRef = valid && (g.kind === "group" || groups.library.favourites > 0)
-    ? g
-    : groups.library.favourites > 0
-      ? { kind: "favourites" }
-      : home
-        ? { kind: "group", id: home.id }
-        : { kind: "favourites" };
-  await loadChannels(start, { keepRow: valid });
+  const current = rangeReq.begin();
+  const [range] = await Promise.all([api.epgRange(), loadSources()]);
+  if (current()) {
+    clearEpg();
+    set({ range });
+  }
+  await loadLibrary({ start: true });
 }
 
 export const fullscreen = (on: boolean) =>
@@ -704,6 +715,7 @@ export function zapDigit(d: string) {
 }
 
 function showZap(c: Channel) {
+  userMoved();
   const s = get();
   const r = s.channels.findIndex(x => x.id === c.id);
   if (r >= 0) set({ row: r, progId: null, ft: s.now });
@@ -748,33 +760,42 @@ function parseLastChannel(raw: string): { sourceId: number; key: string } | null
   return typeof sourceId === "number" && typeof key === "string" ? { sourceId, key } : null;
 }
 
-async function restoreLast(): Promise<boolean> {
+async function restoreLast(moved: () => boolean, played: () => boolean): Promise<boolean> {
   const raw = await api.getSetting("last_channel");
   const ref = raw ? parseLastChannel(raw) : null;
   if (!ref) return false;
-  const c = await api.channelByKey(ref.sourceId, ref.key).catch(() => null);
-  if (!c || c.group == null) return false;
-  if (!(await loadChannels({ kind: "group", id: c.group }, { ft: get().now, select: ref }))) return false;
+  const c = await api.channelByKey(ref.sourceId, ref.key);
+  if (!c || c.group == null || !moved()) return false;
+  if (!(await loadChannels({ kind: "group", id: c.group }, { ft: get().now, select: ref, progId: null, still: moved }))) return false;
   const picked = get().channels[get().row];
   if (!picked || picked.id !== c.id) return false;
-  await tune(picked);
+  if (played()) await tune(picked);
   return true;
 }
 
-async function pickStartRow() {
-  const nav = navigation.watch();
+async function pickStartRow(moved: () => boolean) {
   const { channels, row, now } = get();
   await ensureEpg(channels, now, now + 1);
-  if (!nav() || get().channels !== channels || get().row !== row) return;
+  if (!moved() || get().channels !== channels || get().row !== row) return;
   const first = channels.find(c => progAt(c, now));
   if (!first) return;
   requestScrollToSelection("row");
   set({ row: channels.indexOf(first) });
 }
 
+function setRecording(activeRec: number | null, recPaused: boolean) {
+  recState.begin();
+  set({ activeRec, recPaused });
+}
+
 export async function syncRecordingState() {
-  const st = await api.recordingState().catch(() => null);
-  if (st) set({ activeRec: st.id, recPaused: st.paused });
+  const current = recState.begin();
+  try {
+    const st = await api.recordingState();
+    if (current()) set({ activeRec: st.id, recPaused: st.paused });
+  } catch (e) {
+    console.error("the recording state could not be read", e);
+  }
 }
 
 export async function togglePauseRecording() {
@@ -789,7 +810,7 @@ export async function toggleRecord() {
   if (s.activeRec != null) {
     try {
       await api.stopRecording();
-      set({ activeRec: null, recPaused: false });
+      setRecording(null, false);
       toast("Recording stopped");
     } catch (e) {
       toast(errText(e));
@@ -810,7 +831,7 @@ export async function toggleRecord() {
     const start = show ? show.start : now.now;
     const stop = show ? show.stop : 0;
     const id = await api.recordNow(title, start, stop);
-    set({ activeRec: id, recPaused: false });
+    setRecording(id, false);
     toast(`Recording: ${title}`);
   } catch (e) {
     toast(errText(e));
@@ -884,7 +905,8 @@ export async function refreshConnections(fresh: boolean) {
   consBusy = true;
   try {
     set({ cons: await api.currentConnections(fresh) });
-  } catch {
+  } catch (e) {
+    console.error("the connections in use could not be checked", e);
     set({ cons: null });
   } finally {
     consBusy = false;
@@ -917,6 +939,8 @@ let started = false;
 export async function init() {
   if (started) return;
   started = true;
+  const moved = userMoves.watch();
+  const played = playback.watch();
   const info = await api.appInfo();
   setClockOffset(info.clockOffset);
   set({ info, now: nowS(), ft: nowS() });
@@ -939,7 +963,11 @@ export async function init() {
     const odd = d.summary?.unsupported ? ` · ${d.summary.unsupported.toLocaleString()} entries skipped (only http and https addresses are supported)` : "";
     const warn = d.summary?.warnings?.length ? ` · ${d.summary.warnings.join(" · ")}` : "";
     toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes${titles}${odd}${warn}` : `Refresh failed: ${d.error}`);
-    await reloadCatalogue();
+    try {
+      await reloadCatalogue();
+    } catch (e) {
+      toast(`Couldn't reload the channel list: ${errText(e)}`);
+    }
     if (d.summary?.titles) for (const k of ["movie", "series"] as const) void afterVodSync(k);
   });
   let trayRec = false;
@@ -974,7 +1002,7 @@ export async function init() {
   });
   on.recordingWarning(w => set({ recWarn: { ...w, at: Date.now() } }));
   on.recordingChanged(() => {
-    syncRecordingState();
+    void syncRecordingState();
   });
   on.recordingStarted(showAsRecording);
   on.playerEvent(e => {
@@ -1018,13 +1046,16 @@ export async function init() {
     checkReminders();
   }, 15000);
   await reloadCatalogue();
-  loadSearchCountries().catch(() => undefined);
-  const restored = await restoreLast();
+  loadSearchCountries().catch(e => console.error("the Search countries could not be read", e));
+  const restored = await restoreLast(moved, played).catch(e => {
+    toast(`Couldn't open the last channel: ${errText(e)}`);
+    return false;
+  });
   const sources = get().sources;
   for (const src of sources) {
     if (!src.lastRefresh && !src.importing) api.refreshSource(src.id, true).catch(e => toast(errText(e)));
   }
-  if (!restored) await pickStartRow();
+  if (!restored) await pickStartRow(moved);
 }
 
 export { ensureEpg };
