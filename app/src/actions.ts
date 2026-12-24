@@ -890,10 +890,10 @@ export async function checkForUpdate(manual: boolean) {
   set({ upd: { ...u, state: "checking", error: null } });
   try {
     const info = await api.checkUpdate();
-    set(s => ({ upd: { ...s.upd, state: info ? "available" : "current", info, checkedAt: nowS() } }));
-    if (info && !manual && u.info?.version !== info.version) toast(`AlterTV ${info.version} is available · Settings › Updates`);
+    set(s => ({ upd: { ...s.upd, state: info ? (info.needs ? "blocked" : "available") : "current", info, checkedAt: nowS() } }));
+    if (info && !info.needs && !manual && u.info?.version !== info.version) toast(`AlterTV ${info.version} is available · Settings › Updates`);
   } catch (e) {
-    set(s => ({ upd: manual ? { ...s.upd, state: "error", info: null, error: errText(e) } : { ...s.upd, state: s.upd.info ? "available" : "idle" } }));
+    set(s => ({ upd: manual ? { ...s.upd, state: "error", info: null, error: errText(e) } : { ...s.upd, state: s.upd.info ? (s.upd.info.needs ? "blocked" : "available") : "idle" } }));
   }
 }
 

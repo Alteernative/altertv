@@ -127,6 +127,7 @@ export interface UpdateInfo {
   current: string;
   notes: string | null;
   date: number | null;
+  needs: string | null;
 }
 
 export interface ImportProgress {

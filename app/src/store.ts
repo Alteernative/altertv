@@ -55,7 +55,7 @@ export type Detail =
   | null;
 
 export interface UpdateUI {
-  state: "idle" | "checking" | "current" | "available" | "downloading" | "installing" | "error";
+  state: "idle" | "checking" | "current" | "available" | "blocked" | "downloading" | "installing" | "error";
   info: UpdateInfo | null;
   got: number;
   total: number | null;

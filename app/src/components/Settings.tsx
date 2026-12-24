@@ -355,6 +355,7 @@ function UpdatesCard() {
   const status =
     upd.state === "checking" ? "Checking for updates…"
       : upd.state === "current" ? `Up to date · checked at ${fmt(upd.checkedAt ?? 0)}`
+        : upd.state === "blocked" && upd.info ? `Version ${upd.info.version} is out but needs ${upd.info.needs} or newer`
         : upd.state === "available" && upd.info ? `Version ${upd.info.version} is available`
           : upd.state === "downloading" ? `Downloading ${upd.info?.version ?? "the update"}…${pct !== null ? ` ${pct}%` : ""}`
             : upd.state === "installing" ? "Installing… AlterTV will restart by itself"
