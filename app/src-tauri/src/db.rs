@@ -55,7 +55,8 @@ CREATE TABLE IF NOT EXISTS track_prefs(source_id INTEGER NOT NULL, kind TEXT NOT
   audio TEXT, sub TEXT, sub_hint TEXT, PRIMARY KEY(source_id, kind, ext_id));
 CREATE TABLE IF NOT EXISTS recordings(id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, channel_id INTEGER NOT NULL,
   channel_name TEXT NOT NULL, title TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, status TEXT NOT NULL,
-  file TEXT, error TEXT, catchup INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL DEFAULT (unixepoch()));
+  file TEXT, error TEXT, catchup INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL DEFAULT (unixepoch()),
+  ended INTEGER, parts INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS channels_fts USING fts5(nn, tokenize='trigram remove_diacritics 1',
   content='channels', content_rowid='id');
@@ -64,6 +65,40 @@ CREATE VIRTUAL TABLE IF NOT EXISTS groups_fts USING fts5(nn, tokenize='trigram r
 CREATE VIRTUAL TABLE IF NOT EXISTS prog_fts USING fts5(title, descr, tokenize='unicode61 remove_diacritics 2',
   prefix='2 3', content='programmes', content_rowid='id');
 ";
+
+type Migration = fn(&Connection) -> rusqlite::Result<()>;
+
+const MIGRATIONS: &[Migration] = &[recording_end_and_parts];
+
+fn has_column(c: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut st = c.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name=?"))?;
+    st.exists([column])
+}
+
+fn add_column(c: &Connection, table: &str, column: &str, decl: &str) -> rusqlite::Result<()> {
+    if !has_column(c, table, column)? {
+        c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))?;
+    }
+    Ok(())
+}
+
+fn recording_end_and_parts(c: &Connection) -> rusqlite::Result<()> {
+    add_column(c, "recordings", "ended", "INTEGER")?;
+    add_column(c, "recordings", "parts", "INTEGER NOT NULL DEFAULT 1")
+}
+
+pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    let tx = c.unchecked_transaction()?;
+    tx.execute_batch(SCHEMA)?;
+    let from = usize::try_from(tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?).unwrap_or(0);
+    if from < MIGRATIONS.len() {
+        for m in &MIGRATIONS[from..] {
+            m(&tx)?;
+        }
+        tx.pragma_update(None, "user_version", MIGRATIONS.len() as i64)?;
+    }
+    tx.commit()
+}
 
 pub struct Db {
     pub path: PathBuf,
@@ -83,9 +118,7 @@ impl Db {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let c = open(path).map_err(|e| e.to_string())?;
-        c.execute_batch(SCHEMA).map_err(|e| format!("schema: {e}"))?;
-        let _ = c.execute("ALTER TABLE recordings ADD COLUMN ended INTEGER", []);
-        let _ = c.execute("ALTER TABLE recordings ADD COLUMN parts INTEGER NOT NULL DEFAULT 1", []);
+        migrate(&c).map_err(|e| format!("database upgrade failed: {e}"))?;
         Ok(Db { path: path.to_path_buf(), conn: Mutex::new(c) })
     }
 
@@ -119,5 +152,59 @@ mod tests {
         c.execute("INSERT INTO groups_fts(groups_fts) VALUES('rebuild')", []).unwrap();
         let n: i64 = c.query_row("SELECT count(*) FROM groups_fts WHERE groups_fts MATCH '\"ném\"'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1, "sqlite {v}");
+    }
+
+    fn columns(c: &Connection, table: &str) -> Vec<String> {
+        let mut st = c.prepare(&format!("SELECT name FROM pragma_table_info('{table}')")).unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    fn version(c: &Connection) -> i64 {
+        c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_new_database_gets_the_latest_shape_and_version() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        assert!(columns(&c, "recordings").iter().any(|n| n == "parts"));
+        assert_eq!(version(&c), MIGRATIONS.len() as i64);
+        migrate(&c).unwrap();
+        assert_eq!(version(&c), MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn an_old_database_is_upgraded_and_keeps_its_rows() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE recordings(id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, channel_id INTEGER NOT NULL,
+               channel_name TEXT NOT NULL, title TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
+               status TEXT NOT NULL, file TEXT, error TEXT, catchup INTEGER NOT NULL DEFAULT 0,
+               created INTEGER NOT NULL DEFAULT (unixepoch()));
+             INSERT INTO recordings(source_id,channel_id,channel_name,title,start,stop,status) VALUES(1,2,'TF1','News',0,60,'done');",
+        )
+        .unwrap();
+        migrate(&c).unwrap();
+        let (parts, ended): (i64, Option<i64>) = c.query_row("SELECT parts, ended FROM recordings", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((parts, ended), (1, None));
+        assert_eq!(version(&c), MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn a_database_from_0_6_8_with_the_columns_already_added_is_upgraded() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        assert_eq!(version(&c), 0);
+        migrate(&c).unwrap();
+        assert_eq!(version(&c), MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn a_database_from_a_newer_version_keeps_its_version() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        c.pragma_update(None, "user_version", MIGRATIONS.len() as i64 + 1).unwrap();
+        migrate(&c).unwrap();
+        assert_eq!(version(&c), MIGRATIONS.len() as i64 + 1);
     }
 }

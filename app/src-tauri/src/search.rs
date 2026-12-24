@@ -278,7 +278,7 @@ mod country_tests {
     /// and a group "FR" holds "FR: …" channels. All share programmes by epg id.
     fn db() -> Connection {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
         let groups = [("1", "AR ❖ NEWS", "AR"), ("2", "AL ❖ TV", "AL"), ("3", "FR ❖ INFO", "FR")];
         for (i, (ext, name, cc)) in groups.iter().enumerate() {
             c.execute("INSERT INTO groups(source_id,ext_id,name,dn,cc,nn,sort) VALUES(1,?,?,?,?,?,?)", rusqlite::params![ext, name, name, cc, search_norm(name), i as i64]).unwrap();

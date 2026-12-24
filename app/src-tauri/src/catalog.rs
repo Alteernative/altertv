@@ -152,7 +152,7 @@ mod channel_order_tests {
     #[test]
     fn order_survives_reimport() {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
         let gid = import(&c, &["a", "b", "c"]);
         set_channel_order(&c, 1, "g", &["c".into(), "a".into(), "b".into()]).unwrap();
         assert_eq!(order(&c, gid), ["c", "a", "b"]);
@@ -170,7 +170,7 @@ mod channel_order_tests {
     #[test]
     fn hidden_channels_survive_reimport_and_reset() {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
         let gid = import(&c, &["a", "b", "c"]);
         set_channels_hidden(&c, 1, "g", &["b".into()], true).unwrap();
         assert_eq!(order(&c, gid), ["a", "c"]);
@@ -199,7 +199,7 @@ mod group_tests {
 
     fn db() -> Connection {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
         for (i, (ext, dn)) in [("10", "A"), ("11", "B"), ("12", "C")].iter().enumerate() {
             c.execute("INSERT INTO groups(source_id,ext_id,name,dn,cc,nn,sort) VALUES(1,?,?,?,'FR','',?)", params![ext, dn, dn, i as i64]).unwrap();
         }

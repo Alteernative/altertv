@@ -893,7 +893,7 @@ mod tests {
     #[test]
     fn progress_and_continue() {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
         let p = |pos: f64| ProgressIn {
             source_id: 1, kind: "movie".into(), id: 5, pos, dur: 1000.0, title: "M".into(), poster: None, parent: None, ext: Some("mkv".into()),
         };
