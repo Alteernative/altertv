@@ -1,4 +1,5 @@
 mod catalog;
+mod catchup;
 mod guide;
 mod recording;
 mod db;
@@ -727,6 +728,27 @@ fn reset_track_prefs(s: State<AppState>) -> Res<usize> {
     s.db.write(tracks::reset)
 }
 
+pub(crate) fn channel_address(s: &AppState, src: &import::SourceRow, id: i64, show: Option<(i64, i64)>, format: &str) -> Res<String> {
+    let row = |r: &rusqlite::Row| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?));
+    let (url, stream, template, correction) =
+        s.db.with(|c| c.query_row("SELECT url, stream_id, catchup_url, catchup_correction FROM channels WHERE id=?", [id], row))?;
+    let xtream = stream.filter(|_| src.kind == "xtream");
+    let address = match (xtream, show) {
+        (Some(sid), None) => urls::xtream_live(&src.addr, sid, format),
+        (Some(sid), Some((start, stop))) => urls::xtream_catchup(&src.addr, sid, start, stop),
+        (None, None) => url.ok_or("channel has no stream URL")?,
+        (None, Some((start, stop))) => {
+            let template = template.ok_or("catchup is not available on this channel")?;
+            catchup::address(&template, correction, &catchup::Show { start, stop, now: now() }, &chrono::Local)?
+        }
+    };
+    s.playable(address)
+}
+
+pub(crate) fn show_end(src: &import::SourceRow, start: i64, stop: i64) -> Option<f64> {
+    (src.kind != "xtream").then_some((stop - start) as f64)
+}
+
 #[tauri::command(async)]
 fn play_channel(app: AppHandle, s: State<AppState>, id: i64, request: u64) -> Res<()> {
     recording::release_for_playback(&app, &s)?;
@@ -734,13 +756,7 @@ fn play_channel(app: AppHandle, s: State<AppState>, id: i64, request: u64) -> Re
     let ch = s.db.with(|c| catalog::channel(c, id))?.ok_or("channel not found")?;
     let src = source_addr(&s, ch.source_id)?;
     let fmt = s.db.setting("live_format").unwrap_or_else(|| "ts".into());
-    let url = s.db.with(|c| c.query_row("SELECT url, stream_id FROM channels WHERE id=?", [id], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))))?;
-    let url = match (src.kind.as_str(), url) {
-        ("xtream", (_, Some(sid))) => urls::xtream_live(&src.addr, sid, &fmt),
-        (_, (Some(u), _)) => u,
-        _ => return Err("channel has no stream URL".into()),
-    };
-    let url = s.playable(url)?;
+    let url = channel_address(&s, &src, id, None, &fmt)?;
     let gen = s.player()?.load_live(&url, Some(request))?;
     recording::set_playing(&s, recording::Playing { gen, source_id: ch.source_id, key: ch.key.clone(), catchup: false });
     set_stream_source(&s, ch.source_id);
@@ -756,13 +772,8 @@ fn play_catchup(app: AppHandle, s: State<AppState>, id: i64, start: i64, stop: i
         return Err("catchup is not available on this channel".into());
     }
     let src = source_addr(&s, ch.source_id)?;
-    let sid: Option<i64> = s.db.with(|c| c.query_row("SELECT stream_id FROM channels WHERE id=?", [id], |r| r.get(0)))?;
-    let url = match (src.kind.as_str(), sid) {
-        ("xtream", Some(sid)) => urls::xtream_catchup(&src.addr, sid, start, stop),
-        _ => return Err("catchup for M3U playlists is not supported yet".into()),
-    };
-    let url = s.playable(url)?;
-    let gen = s.player()?.load(&url, offset, Some(request))?;
+    let url = channel_address(&s, &src, id, Some((start, stop)), "ts")?;
+    let gen = s.player()?.load(&url, offset, show_end(&src, start, stop), Some(request))?;
     recording::set_playing(&s, recording::Playing { gen, source_id: ch.source_id, key: ch.key.clone(), catchup: true });
     set_stream_source(&s, ch.source_id);
     Ok(())
@@ -904,7 +915,7 @@ fn play_vod(app: AppHandle, s: State<AppState>, source_id: i64, kind: String, id
     };
     let url = s.playable_as(url, true)?;
     set_stream_source(&s, source_id);
-    s.player()?.load(&url, start.filter(|t| *t > 1.0), Some(request)).map(|_| ())
+    s.player()?.load(&url, start.filter(|t| *t > 1.0), None, Some(request)).map(|_| ())
 }
 
 #[tauri::command(async)]
@@ -1044,18 +1055,21 @@ pub(crate) fn hide_to_tray(app: &AppHandle) {
         let _ = window_fullscreen(&w, false);
         let _ = w.hide();
     }
-    let Some(s) = app.try_state::<AppState>() else { return };
-    let _starting = s.scheduled_start.lock().unwrap_or_else(|p| p.into_inner());
-    let recording_now = s.active_rec.lock().unwrap_or_else(|p| p.into_inner()).is_some();
-    let kept = recording_now
-        || s.player().is_ok_and(|p| match p.stop() {
-            Ok(()) => false,
-            Err(e) => {
+    let Some(shown) = app.try_state::<AppState>().and_then(|s| s.player().ok().map(|p| p.current())) else { return };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let s = app.state::<AppState>();
+        let _starting = s.scheduled_start.lock().unwrap_or_else(|p| p.into_inner());
+        let Ok(player) = s.player() else { return };
+        let recording_now = s.active_rec.lock().unwrap_or_else(|p| p.into_inner()).is_some();
+        let kept = recording_now || player.current() != shown;
+        let _ = app.emit("app-hidden", kept);
+        if !kept {
+            if let Err(e) = player.stop_if_current(shown) {
                 eprintln!("[player] the stream could not be stopped when hiding: {e}");
-                true
             }
-        });
-    let _ = app.emit("app-hidden", kept);
+        }
+    });
 }
 
 fn bootstrap_dev_source(db: &Db, dir: &std::path::Path) -> Res<()> {
@@ -1090,12 +1104,7 @@ pub fn run() {
             std::thread::spawn(move || responder.respond(images::serve(&app, request.uri(), USER_AGENT)));
         })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.maximize();
-                let _ = w.set_focus();
-            }
+            show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard").on_navigation(|_, url| guard::app_page(url)).build())
@@ -1108,7 +1117,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let WindowEvent::Resized(_) = event {
                 if let Some(p) = window.app_handle().try_state::<AppState>().and_then(|s| s.player.get().cloned()) {
-                    p.keep_video_below();
+                    p.follow_parent();
                 }
             }
             if let WindowEvent::CloseRequested { api, .. } = event {

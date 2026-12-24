@@ -1,4 +1,4 @@
-use crate::{catalog, now, source_addr, urls, AppState, Res};
+use crate::{catalog, now, source_addr, AppState, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -754,26 +754,25 @@ fn delete_recording(db: &crate::db::Db, id: i64, with_file: bool) -> Res<()> {
 
 fn channel_of(s: &AppState, r: &Rec) -> Result<(String, i64), String> {
     let key = r.key.clone().ok_or("the channel of this recording could not be identified after an update; schedule it again")?;
-    let found: Option<Option<i64>> = s.db.with(|c| {
-        c.query_row("SELECT stream_id FROM channels WHERE source_id=? AND ext_key=? ORDER BY sort LIMIT 1", params![r.source_id, key], |x| x.get(0)).optional()
+    let found = s.db.with(|c| {
+        c.query_row("SELECT id FROM channels WHERE source_id=? AND ext_key=? ORDER BY sort LIMIT 1", params![r.source_id, key], |x| x.get(0)).optional()
     })?;
-    let sid = found.ok_or("the channel of this recording is no longer in the playlist")?;
-    Ok((key, sid.ok_or("channel has no stream id")?))
+    Ok((key, found.ok_or("the channel of this recording is no longer in the playlist")?))
 }
 
 fn start_scheduled(app: &AppHandle, s: &AppState, c_dir: &Path, r: &Rec) -> Result<(), String> {
-    let (key, sid) = channel_of(s, r)?;
+    let (key, channel) = channel_of(s, r)?;
     let src = source_addr(s, r.source_id)?;
     let file = file_for(c_dir, &r.channel, &r.title, r.start);
     let player = s.player()?;
-    let url = s.playable(if r.catchup { urls::xtream_catchup(&src.addr, sid, r.start, r.stop) } else { urls::xtream_live(&src.addr, sid, "ts") })?;
+    let url = crate::channel_address(s, &src, channel, r.catchup.then_some((r.start, r.stop)), "ts")?;
     crate::apply_audio_order(s);
     let _starting = s.scheduled_start.lock().map_err(|_| "lock")?;
     let _ = app.emit(
         "recording-started",
         serde_json::json!({ "id": r.id, "sourceId": r.source_id, "key": key, "catchup": r.catchup, "title": r.title, "channel": r.channel, "start": r.start, "stop": r.stop }),
     );
-    let loaded = if r.catchup { player.load(&url, None, None) } else { player.load_live(&url, None) };
+    let loaded = if r.catchup { player.load(&url, None, crate::show_end(&src, r.start, r.stop), None) } else { player.load_live(&url, None) };
     let gen = loaded.inspect_err(|e| {
         let _ = app.emit("player-ended", serde_json::json!({ "request": null, "reason": 4, "error": -1, "detail": e }));
     })?;

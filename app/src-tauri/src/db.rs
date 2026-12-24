@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS channels(
   id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, group_id INTEGER, ext_key TEXT NOT NULL,
   stream_id INTEGER, num INTEGER NOT NULL, name TEXT NOT NULL, dn TEXT NOT NULL, cc TEXT NOT NULL,
   quality TEXT NOT NULL, ini TEXT NOT NULL, logo TEXT, epg_id TEXT, archive_days INTEGER NOT NULL DEFAULT 0,
-  url TEXT, nn TEXT NOT NULL, sort INTEGER NOT NULL);
+  url TEXT, nn TEXT NOT NULL, sort INTEGER NOT NULL, catchup_url TEXT, catchup_correction INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS ix_ch_group ON channels(group_id, sort);
 CREATE INDEX IF NOT EXISTS ix_ch_epg ON channels(source_id, epg_id);
 CREATE INDEX IF NOT EXISTS ix_ch_key ON channels(source_id, ext_key);
@@ -69,7 +69,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS prog_fts USING fts5(title, descr, tokenize='u
 
 type Migration = fn(&Connection) -> rusqlite::Result<()>;
 
-const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations, no_m3u_catchup, searchable_group_names, recording_channel_keys, recording_joins];
+const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations, no_m3u_catchup, searchable_group_names, recording_channel_keys, recording_joins, playlist_catchup];
 
 fn has_column(c: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
     let mut st = c.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name=?"))?;
@@ -150,6 +150,11 @@ fn recording_channel_keys(c: &Connection) -> rusqlite::Result<()> {
            WHERE ch.source_id=recordings.source_id AND ch.dn=recordings.channel_name HAVING count(DISTINCT ch.ext_key)=1)
          WHERE ext_key IS NULL;",
     )
+}
+
+fn playlist_catchup(c: &Connection) -> rusqlite::Result<()> {
+    add_column(c, "channels", "catchup_url", "TEXT")?;
+    add_column(c, "channels", "catchup_correction", "INTEGER NOT NULL DEFAULT 0")
 }
 
 fn recording_joins(c: &Connection) -> rusqlite::Result<()> {

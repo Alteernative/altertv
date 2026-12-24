@@ -275,7 +275,7 @@ function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
   return (
     <div className="bar vod-bar" onClick={e => e.stopPropagation()}>
       <Img className="thumb" src={v.poster} fallback={<span className="thumb" />} />
-      <div style={{ minWidth: 0 }}>
+      <div className="lines">
         <div className="chn">
           <span className="badge q">{v.kind === "movie" ? "Movie" : "Episode"}</span>
           <span>{v.sub}</span>
@@ -435,7 +435,7 @@ export function Player() {
         ) : c ? (
           <div className="bar" onClick={e => e.stopPropagation()}>
             <Logo c={c} />
-            <div style={{ minWidth: 0 }}>
+            <div className="lines">
               <div className="chn">
                 <span className="num">{c.num}</span>
                 <span>{c.dn}</span>

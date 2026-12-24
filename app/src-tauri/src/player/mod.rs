@@ -21,7 +21,6 @@ const RECORDING_CLOSED: &str = "Stopping recording.";
 const CACHE_STATE: &str = "demuxer-cache-state";
 const SUPERSEDED: &str = "another stream was opened";
 
-#[cfg(windows)]
 const WINDOW_ID: &str = "window-id";
 const LOG_ERROR: i32 = 20;
 const LOG_WARN: i32 = 30;
@@ -38,7 +37,13 @@ pub type Closed = Box<dyn FnOnce() + Send>;
 
 enum Source<'a> {
     Live(&'a str),
-    Once { target: &'a str, start: Option<f64> },
+    Once { target: &'a str, start: Option<f64>, end: Option<f64> },
+}
+
+fn play_range(start: Option<f64>, end: Option<f64>) -> String {
+    let options = [("start", start), ("end", end)];
+    let set: Vec<String> = options.iter().filter_map(|(k, v)| v.map(|v| format!("{k}={v}"))).collect();
+    set.join(",")
 }
 
 fn emit_ended(app: &AppHandle, request: Option<u64>, reason: i32, error: i32, detail: Option<String>) {
@@ -127,7 +132,7 @@ impl Player {
         options.push(("gpu-context", "d3d11"));
         #[cfg(target_os = "macos")]
         options.extend([
-            ("title", window::MPV_WINDOW_TITLE),
+            ("title", "AlterTV Video"),
             ("border", "no"),
             ("geometry", "320x180"),
             ("auto-window-resize", "no"),
@@ -150,7 +155,6 @@ impl Player {
             let _ = m.set_option(k, "no");
         }
         m.init("info")?;
-        #[cfg(windows)]
         m.observe(WINDOW_ID)?;
         #[cfg(target_os = "macos")]
         if let Err(e) = m.command(&["keybind", "MBTN_LEFT_DBL", &format!("script-message {PIP_EXIT_MESSAGE}")]) {
@@ -228,9 +232,7 @@ impl Player {
                         }
                     }
                 }
-                #[cfg(any(windows, target_os = "macos"))]
                 Event::VideoReconfig => me.keep_video_below(),
-                #[cfg(windows)]
                 Event::PropertyChange(name) if name == WINDOW_ID => me.keep_video_below(),
                 Event::ClientMessage(args) if args.first().map(String::as_str) == Some(PIP_EXIT_MESSAGE) => {
                     if let Err(e) = me.set_pip(false) {
@@ -377,16 +379,16 @@ impl Player {
         });
     }
 
-    pub fn load(&self, url: &str, start: Option<f64>, request: Option<u64>) -> Result<u64, String> {
+    pub fn load(&self, url: &str, start: Option<f64>, end: Option<f64>, request: Option<u64>) -> Result<u64, String> {
         crate::guard::stream_url(url)?;
-        self.open(Source::Once { target: url, start }, request)
+        self.open(Source::Once { target: url, start, end }, request)
     }
 
     pub fn load_local(&self, path: &std::path::Path, request: Option<u64>) -> Result<(), String> {
         if !path.is_absolute() || !path.is_file() {
             return Err("the file is no longer on disk".into());
         }
-        self.open(Source::Once { target: &path.to_string_lossy(), start: None }, request).map(|_| ())
+        self.open(Source::Once { target: &path.to_string_lossy(), start: None, end: None }, request).map(|_| ())
     }
 
     pub fn load_live(&self, url: &str, request: Option<u64>) -> Result<u64, String> {
@@ -402,12 +404,12 @@ impl Player {
         }
         self.close_current()?;
         self.stop_recording()?;
-        let (target, start, live_url) = match source {
-            Source::Live(url) => (url, None, Some(url.to_string())),
-            Source::Once { target, start } => (target, start, None),
+        let (target, options, live_url) = match source {
+            Source::Live(url) => (url, String::new(), Some(url.to_string())),
+            Source::Once { target, start, end } => (target, play_range(start, end), None),
         };
         self.stream().open(gen, request, live_url);
-        self.loadfile(target, start)?;
+        self.loadfile(target, &options)?;
         self.mpv.set("pause", "no")?;
         Ok(gen)
     }
@@ -418,7 +420,7 @@ impl Player {
             return Ok(());
         }
         self.stream().reopen();
-        self.loadfile(url, None)
+        self.loadfile(url, "")
     }
 
     fn close_current(&self) -> Result<(), String> {
@@ -429,12 +431,12 @@ impl Player {
         Ok(())
     }
 
-    fn loadfile(&self, target: &str, start: Option<f64>) -> Result<(), String> {
+    fn loadfile(&self, target: &str, options: &str) -> Result<(), String> {
         self.set_open(true);
-        let opts = start.map(|s| format!("start={s}"));
-        let r = match &opts {
-            Some(o) => self.mpv.command(&["loadfile", target, "replace", "0", o]),
-            None => self.mpv.command(&["loadfile", target, "replace"]),
+        let r = if options.is_empty() {
+            self.mpv.command(&["loadfile", target, "replace"])
+        } else {
+            self.mpv.command(&["loadfile", target, "replace", "0", options])
         };
         if let Err(e) = &r {
             self.stream().fail(e.clone());
@@ -446,6 +448,10 @@ impl Player {
     pub fn stop(&self) -> Result<(), String> {
         self.gen.fetch_add(1, Ordering::SeqCst);
         self.close_after_stop()
+    }
+
+    pub fn current(&self) -> u64 {
+        self.gen.load(Ordering::SeqCst)
     }
 
     pub fn stop_if_current(&self, gen: u64) -> Result<bool, String> {
@@ -484,7 +490,7 @@ impl Player {
         self.mpv.set("video-margin-ratio-bottom", &r((ch - y - h) / ch))?;
         window::set_viewport(cw, ch);
         #[cfg(target_os = "macos")]
-        window::keep_video_below(self.parent);
+        window::attach(self.parent);
         Ok(())
     }
 
@@ -512,14 +518,13 @@ impl Player {
     }
 
     #[cfg(target_os = "macos")]
-    pub fn keep_video_below(&self) {
-        window::keep_video_below(self.parent);
+    pub fn follow_parent(&self) {
+        window::attach(self.parent);
     }
 
-    #[cfg(windows)]
     fn keep_video_below(&self) {
         let Some(id) = self.mpv.get(WINDOW_ID) else { return };
-        let r = id.parse::<isize>().map_err(|e| format!("unexpected window id {id}: {e}")).and_then(window::keep_video_below);
+        let r = id.parse::<isize>().map_err(|e| format!("unexpected window id {id}: {e}")).and_then(|video| window::keep_video_below(self.parent, video));
         if let Err(e) = r {
             eprintln!("[player] the video could not be placed behind the page: {e}");
         }
@@ -626,6 +631,30 @@ mod tests {
         }
         m.destroy();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mpv_ends_a_stream_at_the_end_of_the_show() {
+        let m = silent_mpv();
+        let options = play_range(None, Some(1.0));
+        m.command(&["loadfile", &fixture("a.ts"), "replace", "0", &options]).unwrap();
+        let mut last = 0.0;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(at) = m.get("time-pos").and_then(|v| v.parse::<f64>().ok()) {
+                last = at;
+            }
+            if let Event::EndFile { reason, .. } = m.wait_event(0.02) {
+                assert_eq!(reason, stream::END_EOF);
+                break;
+            }
+            assert!(Instant::now() < deadline, "the stream did not end");
+        }
+        assert!((0.8..=1.0).contains(&last), "{last}");
+        m.destroy();
+        assert_eq!(play_range(None, None), "");
+        assert_eq!(play_range(Some(12.5), Some(3000.0)), "start=12.5,end=3000");
     }
 
     #[cfg(windows)]

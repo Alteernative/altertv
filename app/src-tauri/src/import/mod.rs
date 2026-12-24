@@ -2,6 +2,7 @@ pub mod fetch;
 pub mod m3u;
 pub mod xmltv;
 
+use crate::catchup::{self, Catchup};
 use crate::names::{clean_channel, clean_group, initials, search_norm};
 use fetch::{Fetch, FetchError, Resource, SourceAddr};
 use rusqlite::{params, Connection, Transaction};
@@ -78,6 +79,7 @@ struct NewChannel {
     epg_id: Option<String>,
     archive_days: i64,
     url: Option<String>,
+    catchup: Option<Catchup>,
 }
 
 const UNCATEGORISED: &str = "Uncategorised";
@@ -100,8 +102,8 @@ fn write_channels(tx: &Transaction, source_id: i64, groups: &[(String, String)],
         }
     }
     let mut ins = tx.prepare(
-        "INSERT INTO channels(source_id, group_id, ext_key, stream_id, num, name, dn, cc, quality, ini, logo, epg_id, archive_days, url, nn, sort)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO channels(source_id, group_id, ext_key, stream_id, num, name, dn, cc, quality, ini, logo, epg_id, archive_days, url, nn, sort, catchup_url, catchup_correction)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     )?;
     for (i, ch) in chans.iter().enumerate() {
         let c = clean_channel(&ch.name);
@@ -121,7 +123,9 @@ fn write_channels(tx: &Transaction, source_id: i64, groups: &[(String, String)],
             ch.archive_days,
             ch.url,
             search_norm(&c.display),
-            i as i64
+            i as i64,
+            ch.catchup.as_ref().map(|c| &c.template),
+            ch.catchup.as_ref().map_or(0, |c| c.correction)
         ])?;
     }
     tx.execute("INSERT INTO channels_fts(channels_fts) VALUES('rebuild')", [])?;
@@ -211,6 +215,7 @@ fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &
                 epg_id: x.get("epg_channel_id").and_then(as_str),
                 archive_days: if archive { x.get("tv_archive_duration").and_then(as_i64).unwrap_or(0) } else { 0 },
                 url: None,
+                catchup: None,
             })
         })
         .collect();
@@ -252,6 +257,7 @@ fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
         let num = e.attr("tvg-chno").and_then(|n| n.parse().ok()).unwrap_or(chans.len() as i64 + 1);
         let name = if e.name.is_empty() { e.attr("tvg-name").unwrap_or("Channel").to_string() } else { e.name.clone() };
         let ext_key = format!("{}|{}", e.attr("tvg-id").unwrap_or(""), name);
+        let catchup = catchup::from_playlist(&e.attrs, &e.url);
         chans.push(NewChannel {
             group_ext: g,
             ext_key,
@@ -260,8 +266,9 @@ fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
             name,
             logo: e.attr("tvg-logo").map(String::from),
             epg_id: e.attr("tvg-id").map(String::from),
-            archive_days: 0,
+            archive_days: catchup.as_ref().map_or(0, |c| c.days),
             url: Some(e.url),
+            catchup,
         });
         if chans.len() % 5000 == 0 {
             send("channels", chans.len() as u64, format!("{} channels", chans.len()));

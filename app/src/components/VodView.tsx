@@ -123,8 +123,7 @@ function Categories() {
 export function VodView() {
   const v = useStore(s => s.vod);
   useEffect(() => {
-    const t = window.setInterval(() => refreshContinue(), 5000);
-    return () => clearInterval(t);
+    void refreshContinue();
   }, []);
   const gridRef = useRef<HTMLDivElement>(null);
   const isM = v.kind === "movie";

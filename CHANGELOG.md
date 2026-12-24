@@ -19,7 +19,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   a playlist, keeps the saved data. The refresh message says what was kept.
 - Logins containing & # % ? / or spaces work (they are encoded in every provider address).
 - Channels without a known category appear in an "Uncategorised" group instead of nowhere.
-- M3U playlists no longer show a catch-up badge for catch-up that cannot play yet.
+- M3U playlists: catch-up works when the playlist announces it (`catchup`, `catchup-source`, `catchup-days`). Refresh
+  the playlist once to see it. Channels whose catch-up cannot play no longer show the badge.
+- M3U playlists: scheduled recordings start instead of always failing.
+- Hiding to the tray no longer freezes the window while the stream closes, and opening AlterTV again while it runs
+  brings back the same window as the tray icon does.
+- macOS: the video is attached to the window mpv reports instead of being searched for by its title.
 - Search: hidden channels and hidden groups stay out of the results, group counts match the sidebar, renamed
   groups are found by their new name, catch-up only lists shows still within each channel's catch-up window, and
   results are no longer cut short before being ranked or filtered by country.

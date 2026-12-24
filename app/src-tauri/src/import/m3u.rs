@@ -76,6 +76,14 @@ pub struct Header {
     pub is_m3u: bool,
 }
 
+fn playlist_attrs(s: &str) -> HashMap<String, String> {
+    let mut attrs = parse_attrs(s);
+    if let Some(mode) = attrs.remove("catchup-type") {
+        attrs.entry("catchup".into()).or_insert(mode);
+    }
+    attrs
+}
+
 fn stream_address(line: &str) -> Option<String> {
     let u = line.split_once('|').map_or(line, |x| x.0).trim();
     let u = if u.contains(' ') { u.replace(' ', "%20") } else { u.to_string() };
@@ -88,6 +96,7 @@ pub fn parse<R: Read>(src: R, mut on_entry: impl FnMut(Entry) -> Result<(), Stri
     let mut header = Header { epg_url: None, unsupported: 0, is_m3u: false };
     let mut pending: Option<Entry> = None;
     let mut extgrp: Option<String> = None;
+    let mut catchup: Vec<(String, String)> = vec![];
     let mut count = 0u64;
     loop {
         line.clear();
@@ -101,12 +110,13 @@ pub fn parse<R: Read>(src: R, mut on_entry: impl FnMut(Entry) -> Result<(), Stri
         }
         if let Some(rest) = l.strip_prefix("#EXTM3U") {
             header.is_m3u = true;
-            let a = parse_attrs(rest);
+            let a = playlist_attrs(rest);
             header.epg_url = a.get("x-tvg-url").or_else(|| a.get("url-tvg")).cloned().filter(|s| !s.is_empty());
+            catchup = a.into_iter().filter(|(k, _)| k.starts_with("catchup")).collect();
         } else if let Some(rest) = l.strip_prefix("#EXTINF:") {
             header.is_m3u = true;
             let (meta, name) = split_extinf(rest);
-            let attrs = parse_attrs(meta.split_once(' ').map(|x| x.1).unwrap_or(""));
+            let attrs = playlist_attrs(meta.split_once(' ').map(|x| x.1).unwrap_or(""));
             pending = Some(Entry { name: name.trim().to_string(), url: String::new(), attrs });
             extgrp = None;
         } else if let Some(g) = l.strip_prefix("#EXTGRP:") {
@@ -121,6 +131,9 @@ pub fn parse<R: Read>(src: R, mut on_entry: impl FnMut(Entry) -> Result<(), Stri
             e.url = url;
             if let Some(g) = extgrp.take() {
                 e.attrs.entry("group-title".into()).or_insert(g);
+            }
+            for (k, v) in &catchup {
+                e.attrs.entry(k.clone()).or_insert_with(|| v.clone());
             }
             count += 1;
             on_entry(e)?;
@@ -149,6 +162,19 @@ mod tests {
         assert_eq!(v[0].name, "FR ★ M6 FHD");
         assert_eq!(v[1].attr("group-title"), Some("Misc"));
         assert!(v[2].is_vod());
+    }
+
+    #[test]
+    fn catch_up_set_for_the_whole_playlist_applies_to_channels_without_their_own() {
+        let src = "#EXTM3U catchup-type=\"shift\" catchup-days=\"7\"\n#EXTINF:-1,One\nhttp://h/1\n#EXTINF:-1 catchup-type=\"fs\" catchup-days=\"2\",Two\nhttp://h/2\n";
+        let mut v = vec![];
+        parse(src.as_bytes(), |e| {
+            v.push((e.attr("catchup").map(String::from), e.attr("catchup-days").map(String::from)));
+            Ok(())
+        })
+        .unwrap();
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(v, [(some("shift"), some("7")), (some("fs"), some("2"))]);
     }
 
     #[test]
