@@ -24,6 +24,6 @@ export const isShown = (request: number | null) => request === shown;
 
 export const untilStopped = () => stopping;
 
-export function stopWith(done: Promise<void>) {
-  stopping = done;
+export function stopWith(done: Promise<unknown>) {
+  stopping = Promise.all([stopping, done]).then(() => undefined);
 }

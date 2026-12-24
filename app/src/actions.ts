@@ -51,6 +51,7 @@ const sourcesReq = latest();
 const groupsReq = latest();
 const rangeReq = latest();
 const recState = latest();
+const recStarts = latest();
 const navigation = latest();
 const reloads = latest();
 const userMoves = latest();
@@ -414,7 +415,7 @@ async function tuneWith(c: Channel, current: () => boolean) {
   safely(refreshLibrary);
 }
 
-export function stopPlayback(): Promise<void> {
+export function stopPlayback(): Promise<boolean> {
   const current = playback.begin();
   const s = get();
   const request = shownRequest();
@@ -422,13 +423,15 @@ export function stopPlayback(): Promise<void> {
   showRequest("none");
   set({ playing: null, playingCatchup: false, catchupShow: null, playState: "idle", playError: null, playDetail: null, stats: null, playStart: null });
   const done = api.stop().then(
-    () => undefined,
+    () => true,
     e => {
       const why = `Couldn't stop playback: ${errText(e)}`;
       toast(why);
-      if (!current()) return;
-      showRequest(request);
-      set({ ...was, playState: "error", playError: why, playDetail: null });
+      if (current()) {
+        showRequest(request);
+        set({ ...was, playState: "error", playError: why, playDetail: null });
+      }
+      return false;
     },
   );
   stopWith(done);
@@ -499,10 +502,14 @@ export async function closePlayer() {
   if (p?.vod) await beforeVodClose();
   if (!current()) return;
   const keep = p?.mode === "live" || (p?.mode === "catchup" && get().view === "live" && get().playingCatchup);
+  if (p && !keep) {
+    const stopping = stopPlayback();
+    const still = playback.watch();
+    if (!(await stopping) || !still()) return;
+  }
   set({ player: null, volFlash: 0 });
   document.body.classList.remove("player-open");
   await fullscreen(false);
-  if (p && !keep && current()) await stopPlayback();
   if (p?.vod) await afterVodClose();
 }
 
@@ -685,6 +692,7 @@ export function cancelPendingZap() {
 
 export function zapDigit(d: string) {
   cancelArrowZap();
+  digitZap.begin();
   zapBuf += d;
   const { player, playing } = get();
   patchPlayer({ zap: zapBuf, channel: playing ?? player?.channel ?? null });
@@ -844,7 +852,8 @@ export async function cancelRecordingWarning(id: number) {
 
 function showAsRecording(r: RecordingStarted) {
   cancelPendingZap();
-  const current = playback.begin();
+  playback.begin();
+  const current = recStarts.begin();
   showRequest(null);
   const s = get();
   const P = s.player;
@@ -863,7 +872,7 @@ function showAsRecording(r: RecordingStarted) {
   if (saving) void saving.then(afterVodClose);
   api.channelByKey(r.sourceId, r.key).then(
     c => {
-      if (!current()) return;
+      if (!current() || !isShown(null)) return;
       if (!c) return toast(`Recording ${r.channel}: this channel is no longer in the list`);
       const p = get().player;
       set({ playing: c, player: p && !p.vod ? { ...p, channel: c } : p });
@@ -987,7 +996,7 @@ export async function init() {
   });
   on.appHidden(() => {
     cancelPendingZap();
-    if (get().activeRec != null) return;
+    if (get().activeRec != null || shownRequest() === null) return;
     playback.begin();
     showRequest("none");
     document.body.classList.remove("player-open");
