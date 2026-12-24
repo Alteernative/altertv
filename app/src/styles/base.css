@@ -308,7 +308,7 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; }
 .player .ph .lbl { position: absolute; top: 58%; color: #5d6b7e; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
 .player .ui-layer { opacity: 0; transition: opacity 200ms; }
 .player.ui .ui-layer { opacity: 1; }
-.player .player-top { position: absolute; inset: 0 0 auto 0; z-index: 5; height: var(--top-h); padding: 20px 28px 50px; display: flex; align-items: center; gap: 8px; justify-content: flex-end; background: linear-gradient(rgba(0,0,0,.7), transparent); }
+.player .player-top { position: absolute; inset: 0 0 auto 0; z-index: 5; padding: 20px 28px 50px; display: flex; align-items: center; gap: 8px; justify-content: flex-end; background: linear-gradient(rgba(0,0,0,.7), transparent); }
 .player .bar {
   position: absolute; left: 28px; right: 28px; bottom: 24px; padding: 18px 22px; border-radius: var(--r-lg);
   background: var(--ov); backdrop-filter: var(--glass); border: 1px solid rgba(255,255,255,.07);
