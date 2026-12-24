@@ -30,6 +30,13 @@ struct RawClientMessage {
     args: *const *const c_char,
 }
 
+#[repr(C)]
+struct RawProperty {
+    name: *const c_char,
+    format: c_int,
+    data: *mut c_void,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     None,
@@ -43,6 +50,7 @@ pub enum Event {
     Seek,
     PlaybackRestart,
     ClientMessage(Vec<String>),
+    PropertyChange(String),
     Other(i32),
 }
 
@@ -73,6 +81,8 @@ const EV_VIDEO_RECONFIG: c_int = 17;
 const EV_AUDIO_RECONFIG: c_int = 18;
 const EV_SEEK: c_int = 20;
 const EV_PLAYBACK_RESTART: c_int = 21;
+const EV_PROPERTY_CHANGE: c_int = 22;
+const FORMAT_NONE: c_int = 0;
 
 type Handle = *mut c_void;
 
@@ -86,6 +96,7 @@ struct Api {
     wait_event: unsafe extern "C" fn(Handle, f64) -> *mut RawEvent,
     wakeup: unsafe extern "C" fn(Handle),
     request_log_messages: unsafe extern "C" fn(Handle, *const c_char) -> c_int,
+    observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
     error_string: unsafe extern "C" fn(c_int) -> *const c_char,
     initialize: unsafe extern "C" fn(Handle) -> c_int,
     terminate_destroy: unsafe extern "C" fn(Handle),
@@ -124,6 +135,7 @@ impl Mpv {
                 wait_event: sym!(b"mpv_wait_event\0"),
                 wakeup: sym!(b"mpv_wakeup\0"),
                 request_log_messages: sym!(b"mpv_request_log_messages\0"),
+                observe_property: sym!(b"mpv_observe_property\0"),
                 error_string: sym!(b"mpv_error_string\0"),
                 initialize: sym!(b"mpv_initialize\0"),
                 terminate_destroy: sym!(b"mpv_terminate_destroy\0"),
@@ -165,6 +177,12 @@ impl Mpv {
         let level = cs(log_level)?;
         self.with(|h| unsafe { (self.api.request_log_messages)(h, level.as_ptr()) })?;
         Ok(())
+    }
+
+    pub fn observe(&self, name: &str) -> Result<(), String> {
+        let cn = cs(name)?;
+        let rc = self.with(|h| unsafe { (self.api.observe_property)(h, 0, cn.as_ptr(), FORMAT_NONE) })?;
+        self.check(rc, &format!("observe {name}"))
     }
 
     pub fn command(&self, args: &[&str]) -> Result<(), String> {
@@ -232,6 +250,10 @@ impl Mpv {
                 EV_AUDIO_RECONFIG => Event::AudioReconfig,
                 EV_SEEK => Event::Seek,
                 EV_PLAYBACK_RESTART => Event::PlaybackRestart,
+                EV_PROPERTY_CHANGE if !ev.data.is_null() => {
+                    let p = &*(ev.data as *const RawProperty);
+                    Event::PropertyChange(CStr::from_ptr(p.name).to_string_lossy().into_owned())
+                }
                 other => Event::Other(other),
             }
         })

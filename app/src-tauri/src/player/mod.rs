@@ -24,6 +24,8 @@ struct Retry {
     connected_at: Option<Instant>,
 }
 
+#[cfg(windows)]
+const WINDOW_ID: &str = "window-id";
 const LOG_ERROR: i32 = 20;
 const LOG_WARN: i32 = 30;
 const INPUT_MODULES: [&str; 6] = ["ffmpeg", "ffmpeg/demuxer", "lavf", "demux", "stream", "cache"];
@@ -166,6 +168,8 @@ impl Player {
             let _ = m.set_option(k, "no");
         }
         m.init("info")?;
+        #[cfg(windows)]
+        m.observe(WINDOW_ID)?;
         #[cfg(target_os = "macos")]
         if let Err(e) = m.command(&["keybind", "MBTN_LEFT_DBL", &format!("script-message {PIP_EXIT_MESSAGE}")]) {
             eprintln!("[player] picture in picture double-click: {e}");
@@ -246,7 +250,10 @@ impl Player {
                         let _ = app.emit("player-ended", serde_json::json!({ "reason": reason, "error": error, "detail": detail }));
                     }
                 }
-                Event::VideoReconfig => window::keep_video_below(me.parent),
+                #[cfg(any(windows, target_os = "macos"))]
+                Event::VideoReconfig => me.keep_video_below(),
+                #[cfg(windows)]
+                Event::PropertyChange(name) if name == WINDOW_ID => me.keep_video_below(),
                 Event::ClientMessage(args) if args.first().map(String::as_str) == Some(PIP_EXIT_MESSAGE) => {
                     if let Err(e) = me.set_pip(false) {
                         eprintln!("[player] leaving picture in picture: {e}");
@@ -509,6 +516,7 @@ impl Player {
         self.mpv.set("video-margin-ratio-right", &r((cw - x - w) / cw))?;
         self.mpv.set("video-margin-ratio-bottom", &r((ch - y - h) / ch))?;
         window::set_viewport(cw, ch);
+        #[cfg(target_os = "macos")]
         window::keep_video_below(self.parent);
         Ok(())
     }
@@ -531,6 +539,13 @@ impl Player {
     #[cfg(target_os = "macos")]
     pub fn keep_video_below(&self) {
         window::keep_video_below(self.parent);
+    }
+
+    #[cfg(windows)]
+    fn keep_video_below(&self) {
+        if let Some(video) = self.mpv.get(WINDOW_ID).and_then(|v| v.parse::<isize>().ok()) {
+            window::keep_video_below(video);
+        }
     }
 
     pub fn shutdown(&self) {
