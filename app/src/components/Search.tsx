@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Channel, type Hit, type SearchResults, type VodItem } from "../api";
-import { loadChannels, openSettingsAt, setView, tune } from "../actions";
+import { loadChannels, openSettingsAt, safely, setView, tune, userMoved } from "../actions";
 import { openDetail, openVodView } from "../vod";
 import { requestScrollToSelection } from "../scroll";
 import { get, set, useStore } from "../store";
-import { cx, errText, fmt, fmtDay, fold } from "../util";
+import { cx, errText, fmt, fmtDay, fold, latest } from "../util";
 import { Icon, Img, Logo } from "./Icon";
 
 const TITLES: Record<string, string> = { channels: "Channels", groups: "Groups", now: "On now", upcoming: "Upcoming", catchup: "Catchup" };
@@ -36,26 +36,35 @@ function hitKey(h: SHit) {
   return `programme:${h.channel.id}:${h.prog[0]}`;
 }
 
+const hits = latest();
+
 async function openHit(h: SHit) {
+  const current = hits.begin();
   set({ search: false });
   if (h.type === "vod") {
-    await openVodView(h.item.kind);
+    const kind = h.item.kind;
+    await openVodView(kind);
+    if (!current() || get().view !== (kind === "movie" ? "movies" : "series") || get().vod.kind !== kind) return;
     await openDetail(h.item);
     return;
   }
-  const v = get().view;
-  if (v !== "live") setView("live");
+  if (get().view !== "live") setView("live");
+  set({ zone: "grid" });
+  userMoved();
   if (h.type === "group") {
     await loadChannels({ kind: "group", id: h.id });
     return;
   }
   const c: Channel = h.channel;
   const ft = h.type === "programme" ? h.prog[1] + 1 : get().now;
-  if (c.group != null && !(await loadChannels({ kind: "group", id: c.group }, { ft }))) return;
-  const row = get().channels.findIndex(x => x.id === c.id);
-  requestScrollToSelection();
-  set({ row: Math.max(0, row), ft, progId: h.type === "programme" ? h.prog[0] : null, zone: "grid" });
-  if (h.type === "channel") tune(c);
+  const progId = h.type === "programme" ? h.prog[0] : null;
+  if (c.group != null) {
+    if (!(await loadChannels({ kind: "group", id: c.group }, { ft, select: c, progId, scroll: "programme" }))) return;
+  } else {
+    requestScrollToSelection();
+    set({ row: Math.max(0, get().channels.findIndex(x => x.id === c.id)), ft, progId });
+  }
+  if (h.type === "channel" && current()) await tune(c);
 }
 
 export function Search() {
@@ -69,6 +78,7 @@ export function Search() {
   const cc = searchCc.includes(pick) ? pick : "";
   const [res, setRes] = useState<SearchResults | null>(null);
   const [vodHits, setVodHits] = useState<VodItem[]>([]);
+  const [vodErr, setVodErr] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [kf, setKf] = useState(0);
   const [recent, setRecent] = useState<Channel[]>([]);
@@ -81,8 +91,8 @@ export function Search() {
     if (!open) return;
     inp.current?.focus();
     inp.current?.select();
-    api.channels({ kind: "recent" }).then(r => setRecent(r.slice(0, 5)));
-    api.channels({ kind: "favourites" }).then(r => setFavs(r.slice(0, 6)));
+    api.channels({ kind: "recent" }).then(r => setRecent(r.slice(0, 5)), e => setErr(errText(e)));
+    api.channels({ kind: "favourites" }).then(r => setFavs(r.slice(0, 6)), e => setErr(errText(e)));
   }, [open]);
 
   useEffect(() => {
@@ -92,9 +102,21 @@ export function Search() {
       if (!q.trim()) {
         setRes(null);
         setVodHits([]);
+        setVodErr(null);
         return;
       }
-      api.searchVod(q).then(v => id === seq.current && setVodHits(v), () => setVodHits([]));
+      api.searchVod(q).then(
+        v => {
+          if (id !== seq.current) return;
+          setVodHits(v);
+          setVodErr(null);
+        },
+        e => {
+          if (id !== seq.current) return;
+          setVodHits([]);
+          setVodErr(errText(e));
+        },
+      );
       api.search(q, cc, now).then(
         r => {
           if (id === seq.current) {
@@ -103,7 +125,9 @@ export function Search() {
             setKf(0);
           }
         },
-        e => setErr(errText(e)),
+        e => {
+          if (id === seq.current) setErr(errText(e));
+        },
       );
     }, 70);
     return () => clearTimeout(t);
@@ -150,7 +174,7 @@ export function Search() {
       setKf(k => starts.find(s => s > k) ?? starts[0] ?? 0);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (flat[kf]) openHit(flat[kf]);
+      if (flat[kf]) safely(openHit, flat[kf]);
     }
   };
 
@@ -175,6 +199,7 @@ export function Search() {
         </div>
         <div className="sres">
           {err && <div className="empty-s">{err}</div>}
+          {vodErr && q.trim() && <div className="empty-s">Movies &amp; series: {vodErr}</div>}
           {!err && q.trim() && res && !sections.length && <div className="empty-s">No results for “{q}”</div>}
           {sections.map(s => (
             <div key={s.title}>
@@ -184,7 +209,7 @@ export function Search() {
               </h5>
               {s.items.map(h => {
                 const i = idx++;
-                return <Row key={hitKey(h)} h={h} kf={i === kf} q={q} now={now} onOpen={() => openHit(h)} />;
+                return <Row key={hitKey(h)} h={h} kf={i === kf} q={q} now={now} onOpen={() => safely(openHit, h)} />;
               })}
             </div>
           ))}
