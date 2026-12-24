@@ -34,6 +34,7 @@
   --chan: 232px;
   --row: 58px;
   --epg-head: 34px;
+  --epg-gap: 8px;
   --fs: 14px;
   --radius: 10px;
   --ease: cubic-bezier(.2, .8, .2, 1);
@@ -180,7 +181,7 @@ html.rail-collapsed .rail-edge { cursor: e-resize; }
 .chip:hover { color: var(--tx); border-color: var(--s4); }
 .chip.on { background: var(--ac-soft); border-color: var(--ac-line); color: var(--tx); }
 .chip[disabled] { opacity: .45; cursor: not-allowed; }
-.epg { position: relative; flex: 1; overflow: auto; scroll-padding-left: calc(var(--chan) + 8px); scroll-padding-top: var(--epg-head); outline: none; }
+.epg { position: relative; flex: 1; overflow: auto; scroll-padding-left: calc(var(--chan) + var(--epg-gap)); scroll-padding-top: var(--epg-head); outline: none; }
 /* One scrollbar style for every scrolling area. The transparent border insets the thumb on any background, and
    the transparent corner stops Windows painting a white square where two scrollbars meet. */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -207,7 +208,7 @@ html.rail-collapsed .rail-edge { cursor: e-resize; }
 .ch { user-select: none; -webkit-user-select: none; }
 .ch img { -webkit-user-drag: none; }
 .erow.dragging .ch { opacity: .45; }
-.dropline { position: absolute; z-index: 5; width: var(--chan); height: 4px; border-radius: 2px; background: var(--ac); box-shadow: 0 0 0 1px var(--bg); pointer-events: none; }
+.dropline { position: absolute; z-index: 5; width: var(--chan); height: 4px; border-radius: 2px; background: var(--ac); box-shadow: 0 0 0 1px var(--bg); transform: translateY(-50%); pointer-events: none; }
 body.row-dragging, body.row-dragging * { cursor: grabbing !important; }
 .erow.sel .ch::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--ac); }
 .ch .num { width: 30px; flex: none; color: var(--tx3); font-size: 12px; text-align: right; }

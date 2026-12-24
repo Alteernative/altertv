@@ -17,7 +17,16 @@ const TIME_MARGIN = 2 * 3600;
 
 const cssPx = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
 
-const readDims = () => ({ rowH: cssPx("--row"), chanW: cssPx("--chan"), head: cssPx("--epg-head") });
+const readDims = () => ({ rowH: cssPx("--row"), chanW: cssPx("--chan"), head: cssPx("--epg-head"), gap: cssPx("--epg-gap") });
+
+interface Viewport {
+  left: number;
+  top: number;
+  w: number;
+  h: number;
+}
+
+const measure = (el: HTMLElement): Viewport => ({ left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight });
 
 export function EpgGrid() {
   const channels = useStore(s => s.channels);
@@ -35,7 +44,7 @@ export function EpgGrid() {
   useStore(s => s.range);
 
   const ref = useRef<HTMLDivElement>(null);
-  const [vp, setVp] = useState({ left: 0, top: 0, w: 1200, h: 600 });
+  const [vp, setVp] = useState<Viewport | null>(null);
   const [dims, setDims] = useState(readDims);
   const { W0, W1 } = windowRange();
   const X = useCallback((t: number) => ((Math.max(W0, Math.min(W1, t)) - W0) / 60) * PPM, [W0, W1]);
@@ -44,14 +53,14 @@ export function EpgGrid() {
   useLayoutEffect(() => {
     setDims(d => {
       const n = readDims();
-      return n.rowH === d.rowH && n.chanW === d.chanW && n.head === d.head ? d : n;
+      return n.rowH === d.rowH && n.chanW === d.chanW && n.head === d.head && n.gap === d.gap ? d : n;
     });
   }, [density]);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setVp(v => ({ ...v, w: el.clientWidth, h: el.clientHeight })));
+    const ro = new ResizeObserver(() => setVp(measure(el)));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -60,15 +69,16 @@ export function EpgGrid() {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.scrollTop = Math.max(0, row * dims.rowH - el.clientHeight / 3);
+    el.scrollTop = Math.max(0, row * dims.rowH - (el.clientHeight - dims.head) / 3);
     el.scrollLeft = Math.max(0, X(get().ft) - NOW_LEAD);
-    setVp({ left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight });
+    setVp(measure(el));
   }, [groupKey]);
 
-  const r0 = Math.max(0, Math.floor((vp.top - dims.head) / dims.rowH) - OVERSCAN_ROWS);
-  const r1 = Math.min(channels.length, Math.ceil((vp.top + vp.h) / dims.rowH) + OVERSCAN_ROWS);
-  const t0 = W0 + (vp.left / PPM) * 60 - TIME_MARGIN;
-  const t1 = W0 + ((vp.left + vp.w) / PPM) * 60 + TIME_MARGIN;
+  const r0 = vp ? Math.max(0, Math.floor((vp.top - dims.head) / dims.rowH) - OVERSCAN_ROWS) : 0;
+  const r1 = vp ? Math.min(channels.length, Math.ceil((vp.top + vp.h) / dims.rowH) + OVERSCAN_ROWS) : 0;
+  const left = vp?.left ?? 0;
+  const t0 = W0 + (left / PPM) * 60 - TIME_MARGIN;
+  const t1 = W0 + ((left + (vp?.w ?? 0)) / PPM) * 60 + TIME_MARGIN;
 
   const ft = get().ft;
   const ftHour = Math.floor(ft / 3600);
@@ -93,13 +103,13 @@ export function EpgGrid() {
     if (to === "row") return;
     const x0 = X(sel.p[1]), x1 = X(sel.p[2]);
     const viewL = el.scrollLeft, viewW = el.clientWidth - dims.chanW;
-    if (x0 < viewL) el.scrollLeft = Math.max(0, x0 - 8);
-    else if (x1 > viewL + viewW) el.scrollLeft = Math.min(x0 - 8, x1 - viewW + 8);
+    if (x0 < viewL) el.scrollLeft = Math.max(0, x0 - dims.gap);
+    else if (x1 > viewL + viewW) el.scrollLeft = Math.min(x0 - dims.gap, x1 - viewW + dims.gap);
   });
 
   const onScroll = () => {
     const el = ref.current;
-    if (el) setVp({ left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight });
+    if (el) setVp(measure(el));
   };
 
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
@@ -119,7 +129,7 @@ export function EpgGrid() {
   };
 
   const nowX = X(now);
-  const nowAway = now >= W0 && now <= W1 && (nowX < vp.left || nowX > vp.left + vp.w - dims.chanW);
+  const nowAway = !!vp && now >= W0 && now <= W1 && (nowX < vp.left || nowX > vp.left + vp.w - dims.chanW);
   const backToNow = () => {
     set({ ft: get().now, progId: null });
     const el = ref.current;
@@ -180,7 +190,7 @@ export function EpgGrid() {
             onGrab={grab}
           />
         ))}
-        {drag && <div className="dropline" style={{ top: dims.head + drag.to * dims.rowH - 2, left: vp.left }} />}
+        {drag && <div className="dropline" style={{ top: dims.head + drag.to * dims.rowH, left }} />}
         <div className="nowline" style={{ left: `calc(var(--chan) + ${nowX}px)` }} />
       </div>
     </div>
