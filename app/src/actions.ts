@@ -626,17 +626,39 @@ function checkReminders() {
   }
 }
 
-async function restoreLast() {
+function parseLastChannel(raw: string): { sourceId: number; key: string } | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof v !== "object" || v === null) return null;
+  const { sourceId, key } = v as Record<string, unknown>;
+  return typeof sourceId === "number" && typeof key === "string" ? { sourceId, key } : null;
+}
+
+async function restoreLast(): Promise<boolean> {
   const raw = await api.getSetting("last_channel");
-  if (!raw) return;
-  const ref = JSON.parse(raw) as { sourceId: number; key: string };
+  const ref = raw ? parseLastChannel(raw) : null;
+  if (!ref) return false;
   const c = await api.channelByKey(ref.sourceId, ref.key).catch(() => null);
-  if (!c || c.group == null) return;
-  await loadChannels({ kind: "group", id: c.group }, { ft: get().now });
+  if (!c || c.group == null) return false;
+  if (!(await loadChannels({ kind: "group", id: c.group }, { ft: get().now }))) return false;
   const row = get().channels.findIndex(x => x.id === c.id);
-  if (row < 0) return;
+  if (row < 0) return false;
   set({ row, progId: null });
   await tune(get().channels[row]);
+  return true;
+}
+
+async function pickStartRow() {
+  const nav = navigation.watch();
+  const { channels, row, now } = get();
+  await ensureEpg(channels, now, now + 1);
+  if (!nav() || get().channels !== channels || get().row !== row) return;
+  const first = channels.find(c => progAt(c, now));
+  if (first) set({ row: channels.indexOf(first) });
 }
 
 export async function syncRecordingState() {
@@ -874,13 +896,12 @@ export async function init() {
   }, 5000);
   await reloadCatalogue();
   loadSearchCountries().catch(() => undefined);
-  await restoreLast();
+  const restored = await restoreLast();
   const sources = get().sources;
   for (const src of sources) {
     if (!src.lastRefresh && !src.importing) api.refreshSource(src.id, true).catch(e => toast(errText(e)));
   }
-  const first = get().channels.find(c => progAt(c, get().now)) ?? get().channels[0];
-  if (first) set({ row: get().channels.indexOf(first) });
+  if (!restored) await pickStartRow();
 }
 
 export { ensureEpg };
