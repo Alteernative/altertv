@@ -74,7 +74,7 @@ export async function loadGroups() {
   return groups;
 }
 
-export async function loadChannels(group: GroupRef, opts: { keepRow?: boolean; ft?: number } = {}): Promise<boolean> {
+export async function loadChannels(group: GroupRef, opts: { keepRow?: boolean; ft?: number; select?: { sourceId: number; key: string } } = {}): Promise<boolean> {
   const reload = !!opts.keepRow && sameGroup(get().group, group);
   const nav = reload ? navigation.watch() : navigation.begin();
   const fresh = reload ? reloads.begin() : () => true;
@@ -82,7 +82,7 @@ export async function loadChannels(group: GroupRef, opts: { keepRow?: boolean; f
   const s = get();
   if (!nav() || !fresh() || (reload && !sameGroup(s.group, group))) return false;
   const keep = !!opts.keepRow && sameGroup(s.group, group);
-  const was = keep ? s.channels[s.row] : undefined;
+  const was = opts.select ?? (keep ? s.channels[s.row] : undefined);
   const at = was ? channels.findIndex(c => c.sourceId === was.sourceId && c.key === was.key) : -1;
   let ft = opts.ft ?? (keep ? s.ft : s.now);
   if (group.kind === "reminders" && !opts.ft && channels.length) {
@@ -697,12 +697,10 @@ async function restoreLast(): Promise<boolean> {
   if (!ref) return false;
   const c = await api.channelByKey(ref.sourceId, ref.key).catch(() => null);
   if (!c || c.group == null) return false;
-  if (!(await loadChannels({ kind: "group", id: c.group }, { ft: get().now }))) return false;
-  const row = get().channels.findIndex(x => x.id === c.id);
-  if (row < 0) return false;
-  requestScrollToSelection();
-  set({ row, progId: null });
-  await tune(get().channels[row]);
+  if (!(await loadChannels({ kind: "group", id: c.group }, { ft: get().now, select: ref }))) return false;
+  const picked = get().channels[get().row];
+  if (!picked || picked.id !== c.id) return false;
+  await tune(picked);
   return true;
 }
 
@@ -713,7 +711,7 @@ async function pickStartRow() {
   if (!nav() || get().channels !== channels || get().row !== row) return;
   const first = channels.find(c => progAt(c, now));
   if (!first) return;
-  requestScrollToSelection();
+  requestScrollToSelection("row");
   set({ row: channels.indexOf(first) });
 }
 

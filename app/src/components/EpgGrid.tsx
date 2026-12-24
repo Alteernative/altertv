@@ -83,10 +83,13 @@ export function EpgGrid() {
   const sel = selected();
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || !sel.p || !takeScrollRequest()) return;
+    if (!el || !sel.p) return;
+    const to = takeScrollRequest();
+    if (!to) return;
     const top = dims.head + row * dims.rowH;
     if (top < el.scrollTop + dims.head) el.scrollTop = top - dims.head;
     else if (top + dims.rowH > el.scrollTop + el.clientHeight) el.scrollTop = top + dims.rowH - el.clientHeight;
+    if (to === "row") return;
     const x0 = X(sel.p[1]), x1 = X(sel.p[2]);
     const viewL = el.scrollLeft, viewW = el.clientWidth - dims.chanW;
     if (x0 < viewL) el.scrollLeft = Math.max(0, x0 - 8);
