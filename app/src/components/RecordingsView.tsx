@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import type { UnlistenFn } from "@tauri-apps/api/event";
 import { api, on, type RecordingItem } from "../api";
-import { chooseRecordingsFolder, playRecording, toast } from "../actions";
+import { chooseRecordingsFolder, playRecording, safely, toast } from "../actions";
 import { useStore } from "../store";
-import { cx, errText, fmt, fmtDay, hms } from "../util";
+import { cx, errText, fmt, fmtDay, hms, latest } from "../util";
 import { Icon, Logo } from "./Icon";
 
 type Filter = "all" | "recording" | "coming" | "saved" | "other";
@@ -43,11 +44,31 @@ function until(t: number, now: number) {
   return `in ${Math.round(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
 }
 
-function Card({ r, now, reload }: { r: RecordingItem; now: number; reload: () => void }) {
+function listening(registered: Promise<UnlistenFn>, what: string, ready?: () => void) {
+  let gone = false;
+  let stop: UnlistenFn | null = null;
+  registered.then(
+    f => {
+      if (gone) return f();
+      stop = f;
+      ready?.();
+    },
+    e => {
+      toast(`Couldn't follow ${what}: ${errText(e)}`);
+      if (!gone) ready?.();
+    },
+  );
+  return () => {
+    gone = true;
+    stop?.();
+  };
+}
+
+function Card({ r, now }: { r: RecordingItem; now: number }) {
   const g = groupOf(r);
   const recorded = r.status === "recording" ? Math.max(0, now - r.start) : null;
   const length = r.status === "done" && r.ended ? Math.max(0, Math.min(r.ended, r.stop) - r.start) : null;
-  const act = (p: Promise<unknown>) => p.then(reload, e => toast(errText(e)));
+  const act = (p: Promise<unknown>) => p.catch(e => toast(errText(e)));
   const pct = r.status === "recording" && r.stop > r.start ? Math.min(100, ((now - r.start) / (r.stop - r.start)) * 100) : 0;
   return (
     <article className={cx("rcard", `s-${r.status}`)}>
@@ -90,7 +111,7 @@ function Card({ r, now, reload }: { r: RecordingItem; now: number; reload: () =>
         )}
         {r.status === "done" && r.file && (
           <>
-            <button className="btn sm pri" onClick={() => playRecording(r)}><Icon id="play" sm fill /> Play</button>
+            <button className="btn sm pri" onClick={() => safely(playRecording, r)}><Icon id="play" sm fill /> Play</button>
             <button className="btn sm" onClick={() => act(api.showRecordingInFolder(r.id))}><Icon id="folder" sm /> Show in folder</button>
           </>
         )}
@@ -110,21 +131,36 @@ export function RecordingsView() {
   const [dir, setDir] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
-  const load = useCallback(() => {
-    api.listRecordings().then(setList, e => toast(errText(e)));
-  }, []);
   useEffect(() => {
-    load();
-    api.getSetting("recordings_dir").then(setDir, () => undefined);
-    const t = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
-    const un = on.recordingChanged(load);
-    const unSize = on.recordingSize(p => setList(l => l.map(r => (r.id === p.id ? { ...r, size: p.size } : r))));
-    return () => {
-      clearInterval(t);
-      un.then(f => f());
-      unSize.then(f => f());
+    let live = true;
+    const loads = latest();
+    const load = () => {
+      const current = loads.begin();
+      api.listRecordings().then(
+        l => {
+          if (live && current()) setList(l);
+        },
+        e => {
+          if (live && current()) toast(errText(e));
+        },
+      );
     };
-  }, [load]);
+    api.getSetting("recordings_dir").then(
+      d => {
+        if (live) setDir(d);
+      },
+      e => toast(`Couldn't read the recordings folder: ${errText(e)}`),
+    );
+    const t = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    const unChanged = listening(on.recordingChanged(load), "recording changes", load);
+    const unSize = listening(on.recordingSize(p => setList(l => l.map(r => (r.id === p.id ? { ...r, size: p.size } : r)))), "recording sizes");
+    return () => {
+      live = false;
+      clearInterval(t);
+      unChanged();
+      unSize();
+    };
+  }, []);
   const activeRec = useStore(s => s.activeRec);
   const shown = list.filter(r => filter === "all" || groupOf(r) === filter);
   const groups: Filter[] = ["recording", "coming", "saved", "other"];
@@ -177,7 +213,7 @@ export function RecordingsView() {
             <div key={g} className="rec-group">
               <h4>{FILTERS.find(f => f[0] === g)?.[1]}</h4>
               {items.map(r => (
-                <Card key={r.id} r={r} now={now} reload={load} />
+                <Card key={r.id} r={r} now={now} />
               ))}
             </div>
           );
