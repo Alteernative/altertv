@@ -1,7 +1,7 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
   closePlayer, cycleTheme, isPlayingCatchup, previewCatchup, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, loadChannels, openCatchup, openLive, patchPlayer, rowProgs,
-  selected, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapSoon, zapTo,
+  selected, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapDigit, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection, scrollToNow } from "./scroll";
 import { toggleSidebar } from "./sidebar";
@@ -55,8 +55,6 @@ function pickRow(row: number) {
   set({ row, progId: null, zone: "grid" });
 }
 
-let zapBuf = "";
-let zapTimer = 0;
 let uiTimer = 0;
 
 export function pokePlayerUI() {
@@ -100,17 +98,7 @@ function playerKey(e: KeyboardEvent) {
     return;
   }
   if (/^\d$/.test(e.key) && P.mode === "live") {
-    zapBuf += e.key;
-    patchPlayer({ zap: zapBuf });
-    clearTimeout(zapTimer);
-    zapTimer = window.setTimeout(async () => {
-      const n = zapBuf;
-      zapBuf = "";
-      patchPlayer({ zap: "" });
-      const c = await api.channelByNum(Number(n)).catch(() => null);
-      if (c) zapTo(c);
-      else toast(`No channel ${n}`);
-    }, 1200);
+    zapDigit(e.key);
     return;
   }
   const nav = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Backspace", " "];

@@ -429,6 +429,7 @@ export async function openPreviewFull() {
 }
 
 export async function closePlayer() {
+  cancelPendingZap();
   const p = get().player;
   if (p?.vod) await beforeVodClose();
   const keep = p?.mode === "live" || (p?.mode === "catchup" && get().view === "live" && get().playingCatchup);
@@ -594,7 +595,34 @@ export const hasReminder = (c: Channel, p: Prog) =>
   get().reminders.some(r => r.sourceId === c.sourceId && r.key === c.key && r.start === p[1]);
 
 const ZAP_SETTLE_MS = 500;
+const ZAP_DIGITS_MS = 1200;
 let zapTimer = 0;
+let digitTimer = 0;
+let zapBuf = "";
+const digitZap = latest();
+
+export function cancelPendingZap() {
+  clearTimeout(zapTimer);
+  clearTimeout(digitTimer);
+  zapBuf = "";
+  digitZap.begin();
+}
+
+export function zapDigit(d: string) {
+  zapBuf += d;
+  patchPlayer({ zap: zapBuf });
+  clearTimeout(digitTimer);
+  digitTimer = window.setTimeout(async () => {
+    const n = zapBuf;
+    zapBuf = "";
+    patchPlayer({ zap: "" });
+    const current = digitZap.begin();
+    const c = await api.channelByNum(Number(n)).catch(() => null);
+    if (!current()) return;
+    if (c) await zapTo(c);
+    else toast(`No channel ${n}`);
+  }, ZAP_DIGITS_MS);
+}
 
 export function zapSoon(c: Channel) {
   const s = get();
@@ -840,6 +868,7 @@ export async function init() {
     }
   });
   on.appHidden(() => {
+    cancelPendingZap();
     if (get().activeRec != null) return;
     playback.begin();
     document.body.classList.remove("player-open");
