@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS progress(source_id INTEGER NOT NULL, kind TEXT NOT NU
   pos REAL NOT NULL, dur REAL NOT NULL, updated INTEGER NOT NULL, watched INTEGER NOT NULL DEFAULT 0,
   title TEXT NOT NULL, poster TEXT, parent INTEGER, ext TEXT, PRIMARY KEY(source_id, kind, ext_id));
 CREATE TABLE IF NOT EXISTS group_prefs(source_id INTEGER NOT NULL, ext_id TEXT NOT NULL,
-  hidden INTEGER NOT NULL DEFAULT 0, pos INTEGER, name TEXT, PRIMARY KEY(source_id, ext_id));
+  hidden INTEGER NOT NULL DEFAULT 0, pos INTEGER, name TEXT, nn TEXT, PRIMARY KEY(source_id, ext_id));
 CREATE TABLE IF NOT EXISTS channel_prefs(source_id INTEGER NOT NULL, group_ext TEXT NOT NULL, ext_key TEXT NOT NULL,
   pos INTEGER NOT NULL, PRIMARY KEY(source_id, group_ext, ext_key));
 CREATE TABLE IF NOT EXISTS channel_hidden(source_id INTEGER NOT NULL, group_ext TEXT NOT NULL, ext_key TEXT NOT NULL,
@@ -69,7 +69,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS prog_fts USING fts5(title, descr, tokenize='u
 
 type Migration = fn(&Connection) -> rusqlite::Result<()>;
 
-const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations, no_m3u_catchup];
+const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations, no_m3u_catchup, searchable_group_names];
 
 fn has_column(c: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
     let mut st = c.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name=?"))?;
@@ -123,6 +123,20 @@ fn guide_generations(c: &Connection) -> rusqlite::Result<()> {
 
 fn no_m3u_catchup(c: &Connection) -> rusqlite::Result<()> {
     c.execute("UPDATE channels SET archive_days=0 WHERE archive_days<>0 AND source_id IN (SELECT id FROM sources WHERE kind='m3u')", [])?;
+    Ok(())
+}
+
+fn searchable_group_names(c: &Connection) -> rusqlite::Result<()> {
+    add_column(c, "group_prefs", "nn", "TEXT")?;
+    let named: Vec<(i64, String, String)> = {
+        let mut st = c.prepare("SELECT source_id, ext_id, name FROM group_prefs WHERE name IS NOT NULL")?;
+        let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+        v
+    };
+    let mut up = c.prepare("UPDATE group_prefs SET nn=? WHERE source_id=? AND ext_id=?")?;
+    for (source_id, ext_id, name) in named {
+        up.execute(params![crate::names::search_norm(&name), source_id, ext_id])?;
+    }
     Ok(())
 }
 

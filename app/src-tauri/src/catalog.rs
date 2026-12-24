@@ -74,6 +74,10 @@ pub struct TreeChannel {
     pub hidden: bool,
 }
 
+pub fn shown_count(group: &str) -> String {
+    format!("(SELECT count(*) FROM channels c WHERE c.group_id={group}.id AND {NOT_HIDDEN})")
+}
+
 pub const GROUP_ORDER: &str = "g.source_id, (p.pos IS NULL), p.pos, g.sort";
 pub const GROUP_JOIN: &str = "LEFT JOIN group_prefs p ON p.source_id=g.source_id AND p.ext_id=g.ext_id";
 
@@ -95,9 +99,10 @@ pub struct Groups {
 pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
     let mut st = c.prepare(&format!(
         "SELECT g.id, g.source_id, g.ext_id, g.name, coalesce(p.name, g.dn), g.dn, g.cc,
-           (SELECT count(*) FROM channels c WHERE c.group_id=g.id AND {NOT_HIDDEN}), coalesce(p.hidden, 0),
+           {}, coalesce(p.hidden, 0),
            (SELECT count(*) FROM channels c WHERE c.group_id=g.id)
-         FROM groups g {GROUP_JOIN} ORDER BY {GROUP_ORDER}"
+         FROM groups g {GROUP_JOIN} ORDER BY {GROUP_ORDER}",
+        shown_count("g")
     ))?;
     let groups = st
         .query_map([], |r| {
@@ -300,9 +305,9 @@ pub fn set_groups_hidden(c: &Connection, source_id: i64, ext_ids: &[String], hid
 pub fn rename_group(c: &Connection, source_id: i64, ext_id: &str, name: Option<&str>) -> rusqlite::Result<()> {
     let name = name.map(str::trim).filter(|n| !n.is_empty());
     c.execute(
-        "INSERT INTO group_prefs(source_id, ext_id, name) VALUES(?,?,?)
-         ON CONFLICT(source_id, ext_id) DO UPDATE SET name=excluded.name",
-        params![source_id, ext_id, name],
+        "INSERT INTO group_prefs(source_id, ext_id, name, nn) VALUES(?,?,?,?)
+         ON CONFLICT(source_id, ext_id) DO UPDATE SET name=excluded.name, nn=excluded.nn",
+        params![source_id, ext_id, name, name.map(crate::names::search_norm)],
     )?;
     Ok(())
 }
