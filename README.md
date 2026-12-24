@@ -112,7 +112,7 @@ are kept for 14 days).
 2. The installer isn't code-signed yet, so Windows SmartScreen may warn the
    first time: click **More info** → **Run anyway**.
 
-**macOS 11 or later, Apple silicon (M1 or later)**
+**macOS 15 Sequoia or later, Apple silicon (M1 or later)**
 1. Open the `.dmg` and drag AlterTV to **Applications**.
 2. The app isn't notarised, so the first launch is blocked: right-click
    AlterTV → **Open** → **Open**. Details and a test checklist are in
@@ -183,8 +183,10 @@ You need [Node.js](https://nodejs.org/) 22 and [Rust](https://rustup.rs/)
   [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases)
   (the exact release is pinned in
   [`.github/workflows/build.yml`](.github/workflows/build.yml)).
-- **macOS:** libmpv comes from Homebrew and is bundled into the app; follow
-  the steps in [`app/MACOS.md`](app/MACOS.md) or the workflow's macOS job.
+- **macOS:** libmpv and its libraries come from Homebrew bottles pinned by
+  version and SHA-256 in
+  [`.github/actions/macos-libmpv/bottles.lock`](.github/actions/macos-libmpv/bottles.lock)
+  and are bundled into the app; see [`app/MACOS.md`](app/MACOS.md).
 
 ```sh
 cd app
@@ -233,4 +235,5 @@ installers must follow those licenses too, including offering their source code:
 [mpv](https://github.com/mpv-player/mpv),
 [FFmpeg](https://ffmpeg.org/legal.html), Windows builds from
 [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake),
-macOS builds from [Homebrew](https://formulae.brew.sh/formula/mpv).
+macOS builds from [Homebrew](https://formulae.brew.sh/formula/mpv) (versions in
+[`bottles.lock`](.github/actions/macos-libmpv/bottles.lock)).

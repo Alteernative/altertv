@@ -1,0 +1,41 @@
+name: macOS libmpv
+description: >-
+  Puts libmpv, MoltenVK and every dylib they load into app/src-tauri/vendor-macos,
+  from the Homebrew bottles pinned in bottles.lock and checked against their SHA-256,
+  and checks that none needs a newer macOS than the app's minimumSystemVersion.
+
+outputs:
+  minimum-system-version:
+    description: bundle.macOS.minimumSystemVersion from app/src-tauri/tauri.macos.conf.json
+    value: ${{ steps.min.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - id: min
+      shell: bash
+      run: |
+        V=$(python3 -c 'import json; print(json.load(open("app/src-tauri/tauri.macos.conf.json"))["bundle"]["macOS"]["minimumSystemVersion"])')
+        echo "minimumSystemVersion $V"
+        echo "version=$V" >> "$GITHUB_OUTPUT"
+
+    - name: Download the bottles and check their SHA-256
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/bottles.py" fetch "$RUNNER_TEMP/macos-bottles"
+
+    - name: Bundle libmpv and its dependencies
+      shell: bash
+      run: |
+        OUT=app/src-tauri/vendor-macos
+        rm -rf "$OUT"
+        python3 "$GITHUB_ACTION_PATH/bottles.py" bundle "$RUNNER_TEMP/macos-bottles" "$OUT"
+        printf '%s\n' '{"file_format_version":"1.0.0","ICD":{"library_path":"./libMoltenVK.dylib","api_version":"1.4.0","is_portability_driver":true}}' \
+          > "$OUT/MoltenVK_icd.json"
+        codesign --force -s - "$OUT"/*.dylib
+        ls -la "$OUT"
+
+    - name: Check the minimum macOS of the bundled dylibs
+      shell: bash
+      env:
+        MIN: ${{ steps.min.outputs.version }}
+      run: bash "$GITHUB_ACTION_PATH/check-minos.sh" "$MIN" app/src-tauri/vendor-macos

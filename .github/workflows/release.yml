@@ -96,32 +96,19 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - name: Install mpv and dylibbundler
-        run: |
-          brew install mpv dylibbundler molten-vk
-
-      - name: Bundle libmpv and its dependencies
-        run: |
-          mkdir -p src-tauri/vendor-macos
-          cp "$(brew --prefix mpv)/lib/libmpv.2.dylib" src-tauri/vendor-macos/
-          dylibbundler -b -x src-tauri/vendor-macos/libmpv.2.dylib \
-            -d src-tauri/vendor-macos/ -p @loader_path/
-          for f in src-tauri/vendor-macos/*.dylib; do
-            while [ "$(otool -l "$f" | grep -c 'path @loader_path/ ')" -gt 1 ]; do
-              install_name_tool -delete_rpath @loader_path/ "$f"
-            done
-          done
-          cp "$(brew --prefix molten-vk)/lib/libMoltenVK.dylib" src-tauri/vendor-macos/
-          chmod +w src-tauri/vendor-macos/libMoltenVK.dylib
-          install_name_tool -id @loader_path/libMoltenVK.dylib src-tauri/vendor-macos/libMoltenVK.dylib
-          printf '%s\n' '{"file_format_version":"1.0.0","ICD":{"library_path":"./libMoltenVK.dylib","api_version":"1.4.0","is_portability_driver":true}}' \
-            > src-tauri/vendor-macos/MoltenVK_icd.json
-          codesign --force -s - src-tauri/vendor-macos/*.dylib
+      - id: libmpv
+        uses: ./.github/actions/macos-libmpv
 
       - run: npm ci
 
       - name: Build the app
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ steps.libmpv.outputs.minimum-system-version }}
         run: npx tauri build --bundles app -- --locked
+
+      - uses: ./.github/actions/macos-check-app
+        with:
+          app: app/src-tauri/target/release/bundle/macos/AlterTV.app
 
       - name: Sign the app ad hoc and package a DMG
         env:
