@@ -126,6 +126,28 @@ pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
     })
 }
 
+pub fn delete_source(c: &Connection, id: i64) -> rusqlite::Result<()> {
+    let tx = c.unchecked_transaction()?;
+    for t in ["programmes", "channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress", "group_prefs", "channel_prefs", "channel_hidden", "track_prefs"] {
+        tx.execute(&format!("DELETE FROM {t} WHERE source_id=?"), [id])?;
+    }
+    tx.execute(
+        "UPDATE recordings SET status='cancelled', error='the playlist was removed' WHERE source_id=? AND status IN ('scheduled','queued')",
+        [id],
+    )?;
+    tx.execute("DELETE FROM settings WHERE k IN (?1, ?2, ?3, ?4)", params![
+        format!("vod_sync_ok_{id}_movie"),
+        format!("vod_sync_ok_{id}_series"),
+        format!("vod_sync_try_{id}_movie"),
+        format!("vod_sync_try_{id}_series")
+    ])?;
+    tx.execute("DELETE FROM sources WHERE id=?", [id])?;
+    for f in ["channels_fts", "groups_fts", "prog_fts"] {
+        tx.execute(&format!("INSERT INTO {f}({f}) VALUES('rebuild')"), [])?;
+    }
+    tx.commit()
+}
+
 #[cfg(test)]
 mod channel_order_tests {
     use super::*;
@@ -147,6 +169,41 @@ mod channel_order_tests {
 
     fn order(c: &Connection, gid: i64) -> Vec<String> {
         channels(c, &GroupRef::Group(gid), 0).unwrap().into_iter().map(|x| x.key).collect()
+    }
+
+    #[test]
+    fn deleting_a_source_removes_its_data_and_cancels_only_its_pending_recordings() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute_batch(
+            "INSERT INTO sources(id, kind, name, url) VALUES(1, 'm3u', 'a', 'x'), (2, 'm3u', 'b', 'y');
+             INSERT INTO favourites VALUES(1, 'k', 0), (2, 'k', 0);
+             INSERT INTO settings VALUES('vod_sync_ok_1_movie', '1'), ('vod_sync_try_1_series', '1'), ('vod_sync_ok_2_movie', '1');
+             INSERT INTO recordings(id, source_id, channel_id, channel_name, title, start, stop, status, file)
+               VALUES(1, 1, 1, 'x', 'done one', 0, 1, 'done', 'a.ts'), (2, 1, 1, 'x', 'later', 5, 6, 'scheduled', NULL),
+                     (3, 2, 1, 'x', 'other', 5, 6, 'scheduled', NULL);",
+        )
+        .unwrap();
+        delete_source(&c, 1).unwrap();
+        let count = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT count(*) FROM sources"), 1);
+        assert_eq!(count("SELECT count(*) FROM favourites WHERE source_id=1"), 0);
+        assert_eq!(count("SELECT count(*) FROM settings WHERE k LIKE 'vod_sync_%_1_%'"), 0);
+        assert_eq!(count("SELECT count(*) FROM settings"), 1);
+        let st = |id: i64| c.query_row("SELECT status FROM recordings WHERE id=?", [id], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!((st(1).as_str(), st(2).as_str(), st(3).as_str()), ("done", "cancelled", "scheduled"));
+        assert!(c.is_autocommit());
+    }
+
+    #[test]
+    fn a_failed_delete_rolls_back_and_leaves_no_open_transaction() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute_batch("INSERT INTO sources(id, kind, name, url) VALUES(1, 'm3u', 'a', 'x'); INSERT INTO favourites VALUES(1, 'k', 0); DROP TABLE track_prefs;").unwrap();
+        assert!(delete_source(&c, 1).is_err());
+        assert!(c.is_autocommit());
+        let favs: i64 = c.query_row("SELECT count(*) FROM favourites", [], |r| r.get(0)).unwrap();
+        assert_eq!(favs, 1);
     }
 
     #[test]

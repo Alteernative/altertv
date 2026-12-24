@@ -35,8 +35,13 @@ function SourceCard({ s }: { s: SourceInfo }) {
   const refresh = (epg: boolean) =>
     api.refreshSource(s.id, epg).then(() => set(st => ({ sources: st.sources.map(x => (x.id === s.id ? { ...x, importing: true } : x)) })), e => toast(errText(e)));
   const remove = async () => {
-    if (!confirm(`Remove "${s.name}" and its channels, favourites and guide?`)) return;
-    await api.deleteSource(s.id).catch(e => toast(errText(e)));
+    if (!confirm(`Remove "${s.name}" and its channels, favourites and guide? Its scheduled recordings are cancelled; finished recordings are kept.`)) return;
+    try {
+      await api.deleteSource(s.id);
+    } catch (e) {
+      toast(errText(e));
+      return;
+    }
     await reloadCatalogue();
   };
   const info = s.info;

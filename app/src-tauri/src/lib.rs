@@ -22,7 +22,7 @@ use catalog::{EpgKey, GroupRef, Reminder};
 use db::Db;
 use import::fetch::{Fetch, FileFetch, HttpFetch};
 use player::{Player, PlayerConfig};
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -342,17 +342,25 @@ fn update_source(app: AppHandle, s: State<AppState>, id: i64, src: NewSource) ->
 
 #[tauri::command(async)]
 fn delete_source(s: State<AppState>, id: i64) -> Res<()> {
-    s.db.with(|c| {
-        c.execute_batch("BEGIN")?;
-        for t in ["programmes", "channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress", "group_prefs", "channel_prefs", "channel_hidden", "track_prefs"] {
-            c.execute(&format!("DELETE FROM {t} WHERE source_id=?"), [id])?;
-        }
-        c.execute("DELETE FROM sources WHERE id=?", [id])?;
-        for f in ["channels_fts", "groups_fts", "prog_fts"] {
-            c.execute(&format!("INSERT INTO {f}({f}) VALUES('rebuild')"), [])?;
-        }
-        c.execute_batch("COMMIT")
-    })
+    if !s.importing.lock().map_err(|_| "lock")?.insert(id) {
+        return Err("this playlist is refreshing; remove it when the refresh has finished".into());
+    }
+    let r = (|| {
+        let _vod = s.vod_fetch.lock().map_err(|_| "lock")?;
+        let active = *s.active_rec.lock().map_err(|_| "lock")?;
+        s.db.with(|c| {
+            if let Some(rec) = active {
+                if c.query_row("SELECT source_id FROM recordings WHERE id=?", [rec], |r| r.get::<_, i64>(0)).optional()? == Some(id) {
+                    return Ok(Err("a recording from this playlist is running; stop it first".to_string()));
+                }
+            }
+            catalog::delete_source(c, id).map(Ok)
+        })?
+    })();
+    if let Ok(mut g) = s.importing.lock() {
+        g.remove(&id);
+    }
+    r
 }
 
 fn start_refresh(app: &AppHandle, s: &AppState, id: i64, with_epg: bool) -> Res<()> {

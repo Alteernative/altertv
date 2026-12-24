@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sources(
-  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL,
   username TEXT, password TEXT, epg_url TEXT, info TEXT,
   last_refresh INTEGER, last_epg INTEGER, created INTEGER NOT NULL DEFAULT (unixepoch()));
 CREATE TABLE IF NOT EXISTS groups(
@@ -68,7 +68,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS prog_fts USING fts5(title, descr, tokenize='u
 
 type Migration = fn(&Connection) -> rusqlite::Result<()>;
 
-const MIGRATIONS: &[Migration] = &[recording_end_and_parts];
+const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused];
 
 fn has_column(c: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
     let mut st = c.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name=?"))?;
@@ -85,6 +85,33 @@ fn add_column(c: &Connection, table: &str, column: &str, decl: &str) -> rusqlite
 fn recording_end_and_parts(c: &Connection) -> rusqlite::Result<()> {
     add_column(c, "recordings", "ended", "INTEGER")?;
     add_column(c, "recordings", "parts", "INTEGER NOT NULL DEFAULT 1")
+}
+
+fn source_ids_never_reused(c: &Connection) -> rusqlite::Result<()> {
+    let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='sources'", [], |r| r.get(0))?;
+    if !sql.to_uppercase().contains("AUTOINCREMENT") {
+        c.execute_batch(
+            "CREATE TABLE sources_new(
+               id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL,
+               username TEXT, password TEXT, epg_url TEXT, info TEXT,
+               last_refresh INTEGER, last_epg INTEGER, created INTEGER NOT NULL DEFAULT (unixepoch()));
+             INSERT INTO sources_new(id, kind, name, url, username, password, epg_url, info, last_refresh, last_epg, created)
+               SELECT id, kind, name, url, username, password, epg_url, info, last_refresh, last_epg, created FROM sources;
+             DROP TABLE sources;
+             ALTER TABLE sources_new RENAME TO sources;",
+        )?;
+    }
+    let used: i64 = c.query_row(
+        "SELECT max(coalesce((SELECT max(id) FROM sources), 0), coalesce((SELECT max(source_id) FROM recordings), 0))",
+        [],
+        |r| r.get(0),
+    )?;
+    let seq: i64 = c.query_row("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='sources'), 0)", [], |r| r.get(0))?;
+    if used > seq {
+        c.execute("DELETE FROM sqlite_sequence WHERE name='sources'", [])?;
+        c.execute("INSERT INTO sqlite_sequence(name, seq) VALUES('sources', ?)", [used])?;
+    }
+    Ok(())
 }
 
 pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
@@ -188,6 +215,29 @@ mod tests {
         let (parts, ended): (i64, Option<i64>) = c.query_row("SELECT parts, ended FROM recordings", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((parts, ended), (1, None));
         assert_eq!(version(&c), MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn source_ids_are_never_reused_even_for_kept_recordings() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE sources(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL,
+               username TEXT, password TEXT, epg_url TEXT, info TEXT, last_refresh INTEGER, last_epg INTEGER,
+               created INTEGER NOT NULL DEFAULT (unixepoch()));
+             INSERT INTO sources(id, kind, name, url) VALUES(3, 'm3u', 'a', 'x');
+             CREATE TABLE recordings(id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, channel_id INTEGER NOT NULL,
+               channel_name TEXT NOT NULL, title TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
+               status TEXT NOT NULL, file TEXT, error TEXT, catchup INTEGER NOT NULL DEFAULT 0,
+               created INTEGER NOT NULL DEFAULT (unixepoch()));
+             INSERT INTO recordings(source_id,channel_id,channel_name,title,start,stop,status) VALUES(7,1,'x','y',0,1,'done');",
+        )
+        .unwrap();
+        migrate(&c).unwrap();
+        let name: String = c.query_row("SELECT name FROM sources WHERE id=3", [], |r| r.get(0)).unwrap();
+        assert_eq!(name, "a");
+        c.execute("DELETE FROM sources WHERE id=3", []).unwrap();
+        c.execute("INSERT INTO sources(kind, name, url) VALUES('m3u', 'b', 'y')", []).unwrap();
+        assert_eq!(c.last_insert_rowid(), 8);
     }
 
     #[test]
