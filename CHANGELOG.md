@@ -6,8 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ### Changed
 - Updates: AlterTV now checks that your macOS is recent enough before offering a new version, and says which one is
-  needed. This version still runs on macOS 11 or newer; the next ones will need macOS 15. Older copies of AlterTV
-  update to this version first.
+  needed. This version can still be installed on macOS 11 or newer, but video may not play before macOS 15, which
+  the next ones will need. Older copies of AlterTV update to this version first.
 
 ### Fixed
 - Refreshing the guide no longer blocks the app: saving a favourite, a watch position or a setting during a guide

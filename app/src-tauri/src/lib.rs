@@ -59,6 +59,7 @@ pub(crate) struct AppState {
     pub(crate) db: Arc<Db>,
     player: OnceLock<Arc<Player>>,
     pub(crate) active_rec: Mutex<Option<recording::Active>>,
+    pub(crate) scheduled_start: Mutex<()>,
     pub(crate) now_playing: Mutex<Option<recording::Playing>>,
     pub(crate) stream_source: Mutex<[Option<i64>; 2]>,
     dev: DevConfig,
@@ -1042,17 +1043,18 @@ pub(crate) fn hide_to_tray(app: &AppHandle) {
         let _ = window_fullscreen(&w, false);
         let _ = w.hide();
     }
-    if let Some(s) = app.try_state::<AppState>() {
-        let recording_now = s.active_rec.lock().map(|a| a.is_some()).unwrap_or(false);
-        if !recording_now {
-            if let Ok(p) = s.player() {
-                if let Err(e) = p.stop() {
-                    eprintln!("[player] the stream could not be stopped when hiding: {e}");
-                }
+    let Some(s) = app.try_state::<AppState>() else { return };
+    let _starting = s.scheduled_start.lock().unwrap_or_else(|p| p.into_inner());
+    let recording_now = s.active_rec.lock().unwrap_or_else(|p| p.into_inner()).is_some();
+    let kept = recording_now
+        || s.player().is_ok_and(|p| match p.stop() {
+            Ok(()) => false,
+            Err(e) => {
+                eprintln!("[player] the stream could not be stopped when hiding: {e}");
+                true
             }
-        }
-    }
-    let _ = app.emit("app-hidden", ());
+        });
+    let _ = app.emit("app-hidden", kept);
 }
 
 fn bootstrap_dev_source(db: &Db, dir: &std::path::Path) -> Res<()> {
@@ -1157,6 +1159,7 @@ pub fn run() {
                 stream_source: Mutex::new([None, None]),
                 clock_offset: offset,
                 active_rec: Mutex::new(None),
+                scheduled_start: Mutex::new(()),
                 now_playing: Mutex::new(None),
             };
             let win = app.get_webview_window("main").ok_or("main window missing")?;

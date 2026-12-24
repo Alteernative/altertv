@@ -469,7 +469,7 @@ export interface PlayerReconnecting {
 }
 
 export const on = {
-  appHidden: (f: () => void): Promise<UnlistenFn> => listen("app-hidden", () => f()),
+  appHidden: (f: (kept: boolean) => void): Promise<UnlistenFn> => listen<boolean>("app-hidden", e => f(e.payload)),
   updateProgress: (f: (p: { downloaded: number; total: number | null }) => void): Promise<UnlistenFn> =>
     listen<{ downloaded: number; total: number | null }>("update-progress", e => f(e.payload)),
   updateInstalling: (f: () => void): Promise<UnlistenFn> => listen("update-installing", () => f()),

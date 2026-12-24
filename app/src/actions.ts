@@ -1000,9 +1000,9 @@ export async function init() {
       syncAudioFromPlayer();
     }
   });
-  on.appHidden(() => {
+  on.appHidden(kept => {
     cancelPendingZap();
-    if (get().activeRec != null || shownRequest() === null) return;
+    if (kept) return;
     playback.begin();
     showRequest("none");
     document.body.classList.remove("player-open");

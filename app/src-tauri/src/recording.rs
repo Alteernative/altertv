@@ -3,6 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use chrono::TimeZone;
 use tauri::{AppHandle, Emitter, Manager};
@@ -28,7 +29,43 @@ pub struct Active {
     pub stop: i64,
     pub file: PathBuf,
     pub parts: i64,
-    pub paused: bool,
+    pub pause: Option<Arc<Pause>>,
+}
+
+#[derive(Default)]
+enum PausedFile {
+    #[default]
+    Closing,
+    ThenRun(crate::player::Closed),
+    Closed,
+}
+
+#[derive(Default)]
+pub struct Pause(Mutex<PausedFile>);
+
+impl std::fmt::Debug for Pause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Pause")
+    }
+}
+
+impl Pause {
+    fn closed(&self) {
+        let before = std::mem::replace(&mut *self.0.lock().unwrap_or_else(|p| p.into_inner()), PausedFile::Closed);
+        if let PausedFile::ThenRun(then) = before {
+            then();
+        }
+    }
+
+    fn when_closed(&self, then: crate::player::Closed) {
+        let mut file = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if matches!(*file, PausedFile::Closed) {
+            drop(file);
+            then();
+        } else {
+            *file = PausedFile::ThenRun(then);
+        }
+    }
 }
 
 pub fn set_playing(s: &AppState, p: Playing) {
@@ -492,7 +529,15 @@ fn finish(app: &AppHandle, s: &AppState, only: Option<i64>, status: &str, error:
     player.on_reopen(active.gen, None);
     let joining = app.clone();
     let closed = if active.parts > 1 {
-        player.finish_recording(Box::new(move || join_in_background(&joining, active.id)))
+        let id = active.id;
+        let join = Box::new(move || join_in_background(&joining, id));
+        match &active.pause {
+            Some(pause) => {
+                pause.when_closed(join);
+                Ok(())
+            }
+            None => player.finish_recording(join),
+        }
     } else {
         player.stop_recording()
     };
@@ -518,7 +563,7 @@ fn advance(s: &AppState, a: &mut Active) -> Res<()> {
 fn on_reconnect(app: &AppHandle, id: i64) {
     let s = app.state::<AppState>();
     let moved = match s.active_rec.lock() {
-        Ok(mut slot) => match slot.as_mut().filter(|a| a.id == id && !a.paused) {
+        Ok(mut slot) => match slot.as_mut().filter(|a| a.id == id && a.pause.is_none()) {
             Some(a) => advance(&s, a),
             None => return,
         },
@@ -538,17 +583,19 @@ fn on_reconnect(app: &AppHandle, id: i64) {
 pub fn pause_active(app: &AppHandle, s: &AppState) -> Res<()> {
     let mut slot = s.active_rec.lock().map_err(|_| "lock")?;
     let a = slot.as_mut().ok_or("nothing is being recorded")?;
-    if a.paused {
+    if a.pause.is_some() {
         return Err("already paused".into());
     }
     s.db.write(|c| set_status(c, a.id, "paused", None, None))?;
-    if let Err(e) = s.player()?.stop_recording() {
+    let pause = Arc::new(Pause::default());
+    let closing = pause.clone();
+    if let Err(e) = s.player()?.finish_recording(Box::new(move || closing.closed())) {
         return Err(match s.db.write(|c| set_status(c, a.id, "recording", None, None)) {
             Ok(()) => e,
             Err(save) => format!("{e}; and the status could not be restored: {save}"),
         });
     }
-    a.paused = true;
+    a.pause = Some(pause);
     let _ = app.emit("recording-changed", a.id);
     Ok(())
 }
@@ -556,7 +603,7 @@ pub fn pause_active(app: &AppHandle, s: &AppState) -> Res<()> {
 pub fn resume_active(app: &AppHandle, s: &AppState) -> Res<()> {
     let mut slot = s.active_rec.lock().map_err(|_| "lock")?;
     let a = slot.as_mut().ok_or("nothing is being recorded")?;
-    if !a.paused {
+    if a.pause.is_none() {
         return Err("not paused".into());
     }
     if let Err(e) = advance(s, a) {
@@ -565,13 +612,13 @@ pub fn resume_active(app: &AppHandle, s: &AppState) -> Res<()> {
             Err(save) => format!("{e}; and the status could not be restored: {save}"),
         });
     }
-    a.paused = false;
+    a.pause = None;
     let _ = app.emit("recording-changed", a.id);
     Ok(())
 }
 
 pub fn state(s: &AppState) -> RecState {
-    let active = s.active_rec.lock().ok().and_then(|a| a.as_ref().map(|a| (a.id, a.paused)));
+    let active = s.active_rec.lock().ok().and_then(|a| a.as_ref().map(|a| (a.id, a.pause.is_some())));
     RecState { id: active.map(|a| a.0), paused: active.is_some_and(|a| a.1) }
 }
 
@@ -625,7 +672,7 @@ pub fn record_now(app: &AppHandle, s: &AppState, title: &str, start: i64, stop: 
         Ok(c.last_insert_rowid())
     })?;
     let file = file_for(&c_dir, &ch.dn, title, start);
-    let active = Active { id, gen, source_id: playing.source_id, catchup: playing.catchup, start, stop, file, parts: 1, paused: false };
+    let active = Active { id, gen, source_id: playing.source_id, catchup: playing.catchup, start, stop, file, parts: 1, pause: None };
     if let Err(e) = start_recording(app, s, active) {
         log_failure(id, save_status(app, s, id, "failed", Some(&e)));
         return Err(e);
@@ -720,6 +767,7 @@ fn start_scheduled(app: &AppHandle, s: &AppState, c_dir: &Path, r: &Rec) -> Resu
     let player = s.player()?;
     let url = s.playable(if r.catchup { urls::xtream_catchup(&src.addr, sid, r.start, r.stop) } else { urls::xtream_live(&src.addr, sid, "ts") })?;
     crate::apply_audio_order(s);
+    let _starting = s.scheduled_start.lock().map_err(|_| "lock")?;
     let _ = app.emit(
         "recording-started",
         serde_json::json!({ "id": r.id, "sourceId": r.source_id, "key": key, "catchup": r.catchup, "title": r.title, "channel": r.channel, "start": r.start, "stop": r.stop }),
@@ -730,7 +778,7 @@ fn start_scheduled(app: &AppHandle, s: &AppState, c_dir: &Path, r: &Rec) -> Resu
     })?;
     set_playing(s, Playing { gen, source_id: r.source_id, key, catchup: r.catchup });
     crate::set_stream_source(s, r.source_id);
-    start_recording(app, s, Active { id: r.id, gen, source_id: r.source_id, catchup: r.catchup, start: r.start, stop: r.stop, file, parts: 1, paused: false })?;
+    start_recording(app, s, Active { id: r.id, gen, source_id: r.source_id, catchup: r.catchup, start: r.start, stop: r.stop, file, parts: 1, pause: None })?;
     let _ = app.emit("recording-changed", r.id);
     Ok(())
 }
@@ -1022,7 +1070,7 @@ mod tests {
     }
 
     fn active(catchup: bool) -> Active {
-        Active { id: 1, gen: 7, source_id: 1, catchup, start: 1000, stop: 4600, file: "rec.ts".into(), parts: 1, paused: false }
+        Active { id: 1, gen: 7, source_id: 1, catchup, start: 1000, stop: 4600, file: "rec.ts".into(), parts: 1, pause: None }
     }
 
     fn session(outcome: Outcome, position: Option<f64>) -> Session {
@@ -1088,6 +1136,29 @@ mod tests {
         assert!(db.write(unfinished).unwrap().is_empty());
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_paused_recording_is_joined_once_its_file_is_closed() {
+        let joined = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = || joined.load(std::sync::atomic::Ordering::SeqCst);
+        let join = || {
+            let joined = joined.clone();
+            Box::new(move || {
+                joined.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
+        };
+        let closed_first = Pause::default();
+        closed_first.closed();
+        closed_first.when_closed(join());
+        assert_eq!(count(), 1);
+
+        let stopped_first = Pause::default();
+        stopped_first.when_closed(join());
+        assert_eq!(count(), 1);
+        stopped_first.closed();
+        stopped_first.closed();
+        assert_eq!(count(), 2);
     }
 
     #[test]
