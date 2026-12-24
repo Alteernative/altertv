@@ -70,12 +70,11 @@ fn a_guide_refresh_never_blocks_other_writes_for_long() {
         let t0 = Instant::now();
         import::refresh(&path, 1, true, &FileFetch { dir: research_dir() }, &|_| {}).map(|sum| (sum, t0.elapsed()))
     });
-    let probe = crate::db::open(&db.path).unwrap();
     let mut worst = std::time::Duration::ZERO;
     let mut writes = 0u32;
     while !t.is_finished() {
         let t0 = Instant::now();
-        probe.execute("INSERT INTO settings(k,v) VALUES('probe',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", [writes.to_string()]).unwrap();
+        db.set_setting("probe", &writes.to_string()).unwrap();
         worst = worst.max(t0.elapsed());
         writes += 1;
         std::thread::sleep(std::time::Duration::from_millis(20));
