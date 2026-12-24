@@ -17,6 +17,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   needed. This version still installs on macOS 11 or newer, but its video libraries are built for macOS 26, so video
   may not play on an older macOS. The next versions will need macOS 15 or newer. Older copies of AlterTV update to
   this version first.
+
+### Fixed
 - Refreshing the guide no longer blocks the app: saving a favourite, a watch position or a setting during a guide
   refresh used to fail with "database is locked". The new guide is written in small steps and switched in at once.
 - Removing a playlist can no longer leave the database in a state where later changes are lost. It is refused while
