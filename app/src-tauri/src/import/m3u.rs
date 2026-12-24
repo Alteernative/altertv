@@ -73,6 +73,7 @@ fn split_extinf(rest: &str) -> (&str, &str) {
 pub struct Header {
     pub epg_url: Option<String>,
     pub unsupported: u64,
+    pub is_m3u: bool,
 }
 
 fn stream_address(line: &str) -> Option<String> {
@@ -84,7 +85,7 @@ fn stream_address(line: &str) -> Option<String> {
 pub fn parse<R: Read>(src: R, mut on_entry: impl FnMut(Entry) -> Result<(), String>) -> Result<(Header, u64), String> {
     let mut rd = BufReader::with_capacity(1 << 20, src);
     let mut line = String::new();
-    let mut header = Header { epg_url: None, unsupported: 0 };
+    let mut header = Header { epg_url: None, unsupported: 0, is_m3u: false };
     let mut pending: Option<Entry> = None;
     let mut extgrp: Option<String> = None;
     let mut count = 0u64;
@@ -99,9 +100,11 @@ pub fn parse<R: Read>(src: R, mut on_entry: impl FnMut(Entry) -> Result<(), Stri
             continue;
         }
         if let Some(rest) = l.strip_prefix("#EXTM3U") {
+            header.is_m3u = true;
             let a = parse_attrs(rest);
             header.epg_url = a.get("x-tvg-url").or_else(|| a.get("url-tvg")).cloned().filter(|s| !s.is_empty());
         } else if let Some(rest) = l.strip_prefix("#EXTINF:") {
+            header.is_m3u = true;
             let (meta, name) = split_extinf(rest);
             let attrs = parse_attrs(meta.split_once(' ').map(|x| x.1).unwrap_or(""));
             pending = Some(Entry { name: name.trim().to_string(), url: String::new(), attrs });

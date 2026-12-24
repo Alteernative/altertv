@@ -99,9 +99,12 @@ fn read(fetch: &dyn Fetch, src: &SourceAddr, what: Resource) -> Result<Value, St
 
 pub fn fetch_categories(fetch: &dyn Fetch, src: &SourceAddr, kind: Kind) -> Result<Vec<(i64, String)>, String> {
     let v = read(fetch, src, kind.categories())?;
-    Ok(v.as_array()
-        .map(|a| a.iter().filter_map(|g| Some((num(g.get("category_id"))?, text(g.get("category_name"))?))).collect())
-        .unwrap_or_default())
+    let a = v.as_array().ok_or_else(|| format!("the {} categories from the provider are not a list", kind.as_str()))?;
+    Ok(a.iter().filter_map(|g| Some((num(g.get("category_id"))?, text(g.get("category_name"))?))).collect())
+}
+
+pub fn has_categories(c: &Connection, source_id: i64, kind: Kind) -> rusqlite::Result<bool> {
+    c.query_row("SELECT EXISTS(SELECT 1 FROM vod_categories WHERE source_id=? AND kind=?)", params![source_id, kind.as_str()], |r| r.get(0))
 }
 
 pub fn write_categories(c: &Connection, source_id: i64, kind: Kind, cats: &[(i64, String)]) -> rusqlite::Result<()> {
@@ -135,9 +138,9 @@ pub struct NewItem {
     plot: Option<String>,
 }
 
-pub fn parse_items(kind: Kind, v: &Value) -> Vec<NewItem> {
-    let Some(a) = v.as_array() else { return vec![] };
-    a.iter()
+pub fn parse_items(kind: Kind, v: &Value) -> Result<Vec<NewItem>, String> {
+    let a = v.as_array().ok_or_else(|| format!("the {} list from the provider is not a list", kind.as_str()))?;
+    Ok(a.iter()
         .filter_map(|x| {
             let ext_id = match kind {
                 Kind::Movie => num(x.get("stream_id"))?,
@@ -154,11 +157,11 @@ pub fn parse_items(kind: Kind, v: &Value) -> Vec<NewItem> {
                 plot: text(x.get("plot")),
             })
         })
-        .collect()
+        .collect())
 }
 
 pub fn fetch_items(fetch: &dyn Fetch, src: &SourceAddr, kind: Kind, cat: i64) -> Result<Vec<NewItem>, String> {
-    Ok(parse_items(kind, &read(fetch, src, kind.list(cat))?))
+    parse_items(kind, &read(fetch, src, kind.list(cat))?)
 }
 
 const INSERT_ITEM: &str = "INSERT INTO vod(source_id, kind, ext_id, cat, name, title, year, quality, cc, poster, rating, added, ext, genre, plot, nn, sort)
@@ -818,7 +821,7 @@ mod tests {
     fn parses_quirky_shapes() {
         let v = json!([{ "stream_id": "7", "name": "FR ★ X - 2001 [4K]", "rating": "", "added": "100", "stream_icon": "" },
                        { "stream_id": 8, "name": "Y", "rating": 7.5 }, { "name": "no id" }]);
-        let it = parse_items(Kind::Movie, &v);
+        let it = parse_items(Kind::Movie, &v).unwrap();
         assert_eq!(it.len(), 2);
         assert_eq!((it[0].ext_id, it[0].rating, it[0].added, it[0].poster.clone()), (7, None, Some(100), None));
         assert_eq!(it[1].rating, Some(7.5));
@@ -838,8 +841,8 @@ mod tests {
         else {
             return;
         };
-        assert_eq!(parse_items(Kind::Movie, &vl).len(), vl.as_array().unwrap().len());
-        assert_eq!(parse_items(Kind::Series, &sl).len(), sl.as_array().unwrap().len());
+        assert_eq!(parse_items(Kind::Movie, &vl).unwrap().len(), vl.as_array().unwrap().len());
+        assert_eq!(parse_items(Kind::Series, &sl).unwrap().len(), sl.as_array().unwrap().len());
         let m = movie_detail(1, 1386014, &vi);
         assert_eq!((m.title.as_str(), m.year, m.quality.as_str(), m.duration), ("En eaux troubles", Some(2018), "4K", Some(6817)));
         let t = m.tech.unwrap();
@@ -875,14 +878,14 @@ mod tests {
                 report.push(format!("{name}: {} · {} seasons · {eps} episodes", s.title, s.seasons.len()));
             } else if id("vod_streams_").is_some() || name == "vod_streams_cat.json" {
                 let n = v.as_array().map_or(0, |a| a.len());
-                let it = parse_items(Kind::Movie, &v);
+                let it = parse_items(Kind::Movie, &v).unwrap();
                 assert_eq!(it.len(), n, "{name}: dropped movies");
                 let titles = it.iter().filter(|x| !clean_vod(&x.name).title.is_empty()).count();
                 assert_eq!(titles, n, "{name}: empty cleaned titles");
                 report.push(format!("{name}: {n} movies"));
             } else if id("series_").is_some() || name == "series_cat.json" {
                 let n = v.as_array().map_or(0, |a| a.len());
-                assert_eq!(parse_items(Kind::Series, &v).len(), n, "{name}: dropped series");
+                assert_eq!(parse_items(Kind::Series, &v).unwrap().len(), n, "{name}: dropped series");
                 report.push(format!("{name}: {n} series"));
             }
         }

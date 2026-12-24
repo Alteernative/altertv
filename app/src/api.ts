@@ -140,7 +140,7 @@ export interface ImportDone {
   sourceId: number;
   ok: boolean;
   error?: string;
-  summary?: { groups: number; channels: number; programmes: number; unsupported?: number; titles: number; seconds: number };
+  summary?: { groups: number; channels: number; programmes: number; unsupported?: number; titles: number; seconds: number; warnings?: string[] };
 }
 
 export interface Track {

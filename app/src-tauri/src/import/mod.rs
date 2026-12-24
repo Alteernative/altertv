@@ -28,6 +28,7 @@ pub struct Summary {
     pub unsupported: u64,
     pub titles: u64,
     pub seconds: f64,
+    pub warnings: Vec<String>,
 }
 
 pub struct SourceRow {
@@ -121,6 +122,20 @@ fn write_channels(tx: &Transaction, source_id: i64, groups: &[(String, String)],
     Ok((groups.len() as u64, chans.len() as u64))
 }
 
+fn has_channels(c: &Connection, source_id: i64) -> Result<bool, String> {
+    c.query_row("SELECT EXISTS(SELECT 1 FROM channels WHERE source_id=?)", [source_id], |r| r.get(0)).map_err(|e| e.to_string())
+}
+
+fn account_problem(user_info: &Value) -> Option<String> {
+    if user_info.get("auth").and_then(as_i64) == Some(0) {
+        return Some("the provider rejected the username or password".into());
+    }
+    let status = user_info.get("status").and_then(as_str)?;
+    ["expired", "banned", "disabled"]
+        .contains(&status.to_lowercase().as_str())
+        .then(|| format!("the provider says this account is {}", status.to_lowercase()))
+}
+
 fn read_json(fetch: &dyn Fetch, src: &SourceAddr, what: Resource) -> Result<Value, String> {
     let r = fetch.open(src, what)?;
     serde_json::from_reader(r).map_err(|e| format!("{what:?}: {e}"))
@@ -130,6 +145,9 @@ fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &
     let send = |stage, done, message: String| p(Progress { source_id: s.id, stage, done, message });
     if let Ok(acct) = read_json(fetch, &s.addr, Resource::Account) {
         let mut info = acct.get("user_info").cloned().unwrap_or(Value::Null);
+        if let Some(problem) = account_problem(&info) {
+            return Err(problem);
+        }
         if let Some(o) = info.as_object_mut() {
             o.remove("username");
             o.remove("password");
@@ -166,6 +184,9 @@ fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &
             })
         })
         .collect();
+    if chans.is_empty() && has_channels(c, s.id)? {
+        return Err("the provider returned no live channels; the saved channels are kept".into());
+    }
     send("channels", chans.len() as u64, format!("Saving {} channels", chans.len()));
     let tx = c.transaction().map_err(|e| e.to_string())?;
     let r = write_channels(&tx, s.id, &groups, &chans).map_err(|e| e.to_string())?;
@@ -210,6 +231,12 @@ fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
         }
         Ok(())
     })?;
+    if !header.is_m3u {
+        return Err("the address did not return an M3U playlist; the saved channels are kept".into());
+    }
+    if chans.is_empty() && has_channels(c, s.id)? {
+        return Err("the playlist has no channels; the saved channels are kept".into());
+    }
     send("channels", chans.len() as u64, format!("Saving {} channels ({} of {} entries were movies/series, skipped)", chans.len(), vod, total));
     let tx = c.transaction().map_err(|e| e.to_string())?;
     let r = write_channels(&tx, s.id, &group_order, &chans).map_err(|e| e.to_string())?;
@@ -223,7 +250,7 @@ fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
     Ok((r.0, r.1, header.unsupported))
 }
 
-fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64), String> {
+fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64, Option<String>), String> {
     let send = |stage, done, message: String| p(Progress { source_id: s.id, stage, done, message });
     let wanted: HashSet<String> = {
         let mut st = c
@@ -234,7 +261,7 @@ fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
     };
     if wanted.is_empty() {
         send("epg", 0, "No channel has an EPG id; skipping guide".into());
-        return Ok((0, 0));
+        return Ok((0, 0, None));
     }
     let addr = SourceAddr {
         url: s.addr.url.clone(),
@@ -246,7 +273,7 @@ fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
     };
     if s.kind == "m3u" && addr.epg_url.is_none() {
         send("epg", 0, "No EPG URL for this playlist; skipping guide".into());
-        return Ok((0, 0));
+        return Ok((0, 0, None));
     }
     send("epg", 0, "Downloading guide".into());
     let src = fetch.open(&addr, Resource::Xmltv)?;
@@ -275,10 +302,14 @@ fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
         crate::guide::purge(c, s.id).map_err(|e| e.to_string())?;
         return Err(e);
     }
+    if kept == 0 {
+        crate::guide::purge(c, s.id).map_err(|e| e.to_string())?;
+        return Ok((0, skipped, Some("the guide had no programmes for these channels; the saved guide is kept".into())));
+    }
     crate::guide::publish(c, s.id, gen).map_err(|e| e.to_string())?;
     send("index", kept, "Removing the previous guide".into());
     crate::guide::purge(c, s.id).map_err(|e| e.to_string())?;
-    Ok((kept, skipped))
+    Ok((kept, skipped, None))
 }
 
 pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<Summary, String> {
@@ -293,28 +324,158 @@ pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch:
         "m3u" => import_m3u(&mut c, &s, fetch, p)?,
         k => return Err(format!("unknown source kind {k}")),
     };
+    let mut warnings = vec![];
     if s.kind == "xtream" {
         for kind in [crate::vod::Kind::Movie, crate::vod::Kind::Series] {
             p(Progress { source_id, stage: "vod", done: 0, message: format!("Downloading {} categories", kind.as_str()) });
             match crate::vod::fetch_categories(fetch, &s.addr, kind) {
+                Ok(cats) if cats.is_empty() && crate::vod::has_categories(&c, s.id, kind).map_err(|e| e.to_string())? => {
+                    warnings.push(format!("the provider returned no {} categories; the saved ones are kept", kind.as_str()))
+                }
                 Ok(cats) => crate::vod::write_categories(&c, s.id, kind, &cats).map_err(|e| e.to_string())?,
-                Err(e) => p(Progress { source_id, stage: "vod", done: 0, message: format!("{} categories unavailable: {e}", kind.as_str()) }),
+                Err(e) => warnings.push(format!("{} categories unavailable: {e}", kind.as_str())),
             }
         }
     }
-    let (programmes, skipped_programmes) = if with_epg { import_epg(&mut c, &s, fetch, p)? } else { (0, 0) };
+    let (programmes, skipped_programmes) = if with_epg {
+        let (n, skipped, warning) = import_epg(&mut c, &s, fetch, p)?;
+        warnings.extend(warning);
+        (n, skipped)
+    } else {
+        (0, 0)
+    };
     let mut titles = 0u64;
     if with_epg && s.kind == "xtream" {
         for kind in [crate::vod::Kind::Movie, crate::vod::Kind::Series] {
             p(Progress { source_id, stage: "vod", done: 0, message: crate::vod_sync::label(kind) });
             match crate::vod_sync::download(&mut c, fetch, &s, kind) {
                 Ok(n) => titles += n as u64,
-                Err(e) => p(Progress { source_id, stage: "vod", done: 0, message: format!("{} catalogue unavailable: {e}", kind.as_str()) }),
+                Err(e) => warnings.push(format!("{} catalogue unavailable: {e}", kind.as_str())),
             }
         }
     }
     c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").map_err(|e| e.to_string())?;
-    let sum = Summary { groups, channels, programmes, skipped_programmes, unsupported, titles, seconds: t0.elapsed().as_secs_f64() };
+    let sum = Summary { groups, channels, programmes, skipped_programmes, unsupported, titles, seconds: t0.elapsed().as_secs_f64(), warnings };
     p(Progress { source_id, stage: "done", done: channels, message: format!("{channels} channels, {programmes} programmes in {:.1} s", sum.seconds) });
     Ok(sum)
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    struct Canned(Mutex<HashMap<String, String>>);
+
+    impl Canned {
+        fn new(pairs: &[(&str, &str)]) -> Self {
+            Canned(Mutex::new(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()))
+        }
+        fn set(&self, k: &str, v: &str) {
+            self.0.lock().unwrap().insert(k.into(), v.into());
+        }
+    }
+
+    impl Fetch for Canned {
+        fn open(&self, _src: &SourceAddr, what: Resource) -> Result<Box<dyn std::io::Read + Send>, String> {
+            let body = self.0.lock().unwrap().get(&format!("{what:?}")).cloned().ok_or(format!("{what:?}: 404"))?;
+            Ok(Box::new(std::io::Cursor::new(body.into_bytes())))
+        }
+    }
+
+    const XML: &str = r#"<tv><programme start="20261217183400 +0000" stop="20261217193200 +0000" channel="tf1.fr"><title>Journal</title></programme></tv>"#;
+
+    fn db(name: &str, kind: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("altertv-keep-{name}-{}.db", std::process::id()));
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", p.display()));
+        }
+        let c = crate::db::open(&p).unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute("INSERT INTO sources(id, kind, name, url, username, password, epg_url) VALUES(1, ?, 't', 'http://h', 'u', 'p', 'http://h/epg')", [kind]).unwrap();
+        p
+    }
+
+    fn count(p: &std::path::Path, sql: &str) -> i64 {
+        crate::db::open(p).unwrap().query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    fn xtream() -> Canned {
+        Canned::new(&[
+            ("Account", r#"{"user_info":{"auth":1,"status":"Active"}}"#),
+            ("LiveCategories", r#"[{"category_id":"1","category_name":"FR | NEWS"}]"#),
+            ("LiveStreams", r#"[{"stream_id":10,"name":"TF1","category_id":"1","epg_channel_id":"tf1.fr"}]"#),
+            ("VodCategories", r#"[{"category_id":"5","category_name":"Films"}]"#),
+            ("SeriesCategories", r#"[{"category_id":"6","category_name":"Series"}]"#),
+            ("Xmltv", XML),
+        ])
+    }
+
+    #[test]
+    fn an_empty_channel_list_keeps_the_saved_channels() {
+        let p = db("live", "xtream");
+        let f = xtream();
+        refresh(&p, 1, false, &f, &|_| {}).unwrap();
+        f.set("LiveStreams", "[]");
+        let e = refresh(&p, 1, false, &f, &|_| {}).unwrap_err();
+        assert!(e.contains("saved channels are kept"), "{e}");
+        assert_eq!(count(&p, "SELECT count(*) FROM channels"), 1);
+    }
+
+    #[test]
+    fn a_rejected_or_expired_login_fails_the_refresh() {
+        let p = db("auth", "xtream");
+        let f = xtream();
+        refresh(&p, 1, false, &f, &|_| {}).unwrap();
+        f.set("Account", r#"{"user_info":{"auth":0}}"#);
+        assert!(refresh(&p, 1, false, &f, &|_| {}).unwrap_err().contains("rejected"));
+        f.set("Account", r#"{"user_info":{"auth":1,"status":"Expired"}}"#);
+        assert!(refresh(&p, 1, false, &f, &|_| {}).unwrap_err().contains("expired"));
+        assert_eq!(count(&p, "SELECT count(*) FROM channels"), 1);
+    }
+
+    #[test]
+    fn an_empty_guide_keeps_the_saved_guide() {
+        let p = db("epg", "xtream");
+        let f = xtream();
+        refresh(&p, 1, true, &f, &|_| {}).unwrap();
+        f.set("Xmltv", "<tv></tv>");
+        let sum = refresh(&p, 1, true, &f, &|_| {}).unwrap();
+        assert!(sum.warnings.iter().any(|w| w.contains("saved guide is kept")), "{:?}", sum.warnings);
+        assert_eq!(count(&p, "SELECT count(*) FROM programmes p JOIN sources s ON s.id=p.source_id AND s.epg_gen=p.gen"), 1);
+    }
+
+    #[test]
+    fn empty_movie_categories_keep_the_saved_ones_and_a_wrong_shape_is_an_error() {
+        let p = db("cats", "xtream");
+        let f = xtream();
+        refresh(&p, 1, false, &f, &|_| {}).unwrap();
+        f.set("VodCategories", "[]");
+        f.set("SeriesCategories", r#"{"error":"nope"}"#);
+        let sum = refresh(&p, 1, false, &f, &|_| {}).unwrap();
+        assert!(sum.warnings.iter().any(|w| w.contains("no movie categories")), "{:?}", sum.warnings);
+        assert!(sum.warnings.iter().any(|w| w.contains("not a list")), "{:?}", sum.warnings);
+        assert_eq!(count(&p, "SELECT count(*) FROM vod_categories"), 2);
+    }
+
+    #[test]
+    fn a_page_that_is_not_a_playlist_keeps_the_saved_channels() {
+        let p = db("m3u", "m3u");
+        let f = Canned::new(&[("Playlist", "#EXTM3U\n#EXTINF:-1 group-title=\"News\",TF1\nhttp://h/1.ts\n")]);
+        refresh(&p, 1, false, &f, &|_| {}).unwrap();
+        f.set("Playlist", "<html><body>Account suspended</body></html>");
+        assert!(refresh(&p, 1, false, &f, &|_| {}).unwrap_err().contains("did not return an M3U playlist"));
+        f.set("Playlist", "#EXTM3U\n");
+        assert!(refresh(&p, 1, false, &f, &|_| {}).unwrap_err().contains("no channels"));
+        assert_eq!(count(&p, "SELECT count(*) FROM channels"), 1);
+    }
+
+    #[test]
+    fn a_first_import_may_have_no_live_channels() {
+        let p = db("first", "xtream");
+        let f = xtream();
+        f.set("LiveStreams", "[]");
+        assert_eq!(refresh(&p, 1, false, &f, &|_| {}).unwrap().channels, 0);
+    }
 }
