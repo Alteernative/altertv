@@ -61,8 +61,10 @@ export async function loadChannels(group: GroupRef, opts: { keepRow?: boolean; f
   const channels = await api.channels(group);
   const s = get();
   if (!nav() || !fresh() || (reload && !sameGroup(s.group, group))) return false;
-  const same = sameGroup(s.group, group);
-  let ft = opts.ft ?? (same && opts.keepRow ? s.ft : s.now);
+  const keep = !!opts.keepRow && sameGroup(s.group, group);
+  const was = keep ? s.channels[s.row] : undefined;
+  const at = was ? channels.findIndex(c => c.sourceId === was.sourceId && c.key === was.key) : -1;
+  let ft = opts.ft ?? (keep ? s.ft : s.now);
   if (group.kind === "reminders" && !opts.ft && channels.length) {
     const r = s.reminders.find(x => x.key === channels[0].key && x.sourceId === channels[0].sourceId);
     if (r) ft = r.start + 1;
@@ -70,9 +72,9 @@ export async function loadChannels(group: GroupRef, opts: { keepRow?: boolean; f
   set({
     group,
     channels,
-    row: opts.keepRow && same ? Math.min(s.row, Math.max(0, channels.length - 1)) : 0,
+    row: at >= 0 ? at : keep ? Math.min(s.row, Math.max(0, channels.length - 1)) : 0,
     ft,
-    progId: opts.keepRow && same ? s.progId : null,
+    progId: at >= 0 ? s.progId : null,
   });
   return true;
 }
