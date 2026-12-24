@@ -80,6 +80,9 @@ struct NewChannel {
     url: Option<String>,
 }
 
+const UNCATEGORISED: &str = "Uncategorised";
+const UNCATEGORISED_EXT: &str = "";
+
 fn write_channels(tx: &Transaction, source_id: i64, groups: &[(String, String)], chans: &[NewChannel]) -> rusqlite::Result<(u64, u64)> {
     tx.execute("DELETE FROM channels WHERE source_id=?", [source_id])?;
     tx.execute("DELETE FROM groups WHERE source_id=?", [source_id])?;
@@ -91,6 +94,10 @@ fn write_channels(tx: &Transaction, source_id: i64, groups: &[(String, String)],
             ins.execute(params![source_id, ext, name, dn, cc, search_norm(name), i as i64])?;
             gid.insert(ext.clone(), tx.last_insert_rowid());
         }
+        if !gid.contains_key(UNCATEGORISED_EXT) && chans.iter().any(|ch| !gid.contains_key(&ch.group_ext)) {
+            ins.execute(params![source_id, UNCATEGORISED_EXT, UNCATEGORISED, UNCATEGORISED, "", search_norm(UNCATEGORISED), groups.len() as i64])?;
+            gid.insert(UNCATEGORISED_EXT.to_string(), tx.last_insert_rowid());
+        }
     }
     let mut ins = tx.prepare(
         "INSERT INTO channels(source_id, group_id, ext_key, stream_id, num, name, dn, cc, quality, ini, logo, epg_id, archive_days, url, nn, sort)
@@ -100,7 +107,7 @@ fn write_channels(tx: &Transaction, source_id: i64, groups: &[(String, String)],
         let c = clean_channel(&ch.name);
         ins.execute(params![
             source_id,
-            gid.get(&ch.group_ext),
+            gid.get(&ch.group_ext).or_else(|| gid.get(UNCATEGORISED_EXT)),
             ch.ext_key,
             ch.stream_id,
             ch.num,
@@ -207,7 +214,7 @@ fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
             vod += 1;
             return Ok(());
         }
-        let g = e.attr("group-title").unwrap_or("Uncategorised").to_string();
+        let g = e.attr("group-title").map(str::trim).filter(|g| !g.is_empty()).unwrap_or(UNCATEGORISED).to_string();
         if seen_groups.insert(g.clone()) {
             group_order.push((g.clone(), g.clone()));
         }
@@ -469,6 +476,18 @@ mod keep_tests {
         f.set("Playlist", "#EXTM3U\n");
         assert!(refresh(&p, 1, false, &f, &|_| {}).unwrap_err().contains("no channels"));
         assert_eq!(count(&p, "SELECT count(*) FROM channels"), 1);
+    }
+
+    #[test]
+    fn channels_without_a_known_category_go_to_uncategorised() {
+        let p = db("uncat", "xtream");
+        let f = xtream();
+        f.set("LiveStreams", r#"[{"stream_id":10,"name":"TF1","category_id":"1"},{"stream_id":11,"name":"A","category_id":null},{"stream_id":12,"name":"B","category_id":"99"}]"#);
+        refresh(&p, 1, false, &f, &|_| {}).unwrap();
+        assert_eq!(count(&p, "SELECT count(*) FROM channels WHERE group_id IS NULL"), 0);
+        assert_eq!(count(&p, "SELECT count(*) FROM channels c JOIN groups g ON g.id=c.group_id WHERE g.name='Uncategorised'"), 2);
+        refresh(&p, 1, false, &xtream(), &|_| {}).unwrap();
+        assert_eq!(count(&p, "SELECT count(*) FROM groups WHERE name='Uncategorised'"), 0);
     }
 
     #[test]
