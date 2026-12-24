@@ -19,6 +19,10 @@ export function toast(text: string) {
   toastTimer = window.setTimeout(() => set({ toast: null }), 2600);
 }
 
+export function safely<A extends unknown[]>(run: (...args: A) => unknown, ...args: A) {
+  new Promise(resolve => resolve(run(...args))).catch(e => toast(errText(e)));
+}
+
 export function windowRange() {
   const { range, now } = get();
   const from = Math.floor(Math.max(range.from || now - 12 * 3600, now - 7 * 86400) / 1800) * 1800;
@@ -363,14 +367,16 @@ export async function tune(c: Channel) {
   set({ playingCatchup: false, catchupProg: null, prevPlaying: s.playing && s.playing.id !== c.id ? s.playing : s.prevPlaying, playing: c, playState: "opening", playError: null, playDetail: null, stats: null });
   try {
     await api.playChannel(c.id);
-    if (!current()) return;
-    api.setSetting("last_channel", JSON.stringify({ sourceId: c.sourceId, key: c.key })).catch(() => undefined);
-    refreshLibrary();
   } catch (e) {
-    if (!current()) return;
-    set({ playState: "error", playError: errText(e) });
-    toast(errText(e));
+    if (current()) {
+      set({ playState: "error", playError: errText(e) });
+      toast(errText(e));
+    }
+    return;
   }
+  if (!current()) return;
+  api.setSetting("last_channel", JSON.stringify({ sourceId: c.sourceId, key: c.key })).catch(() => undefined);
+  safely(refreshLibrary);
 }
 
 export async function stopPlayback() {

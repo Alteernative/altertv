@@ -1,13 +1,13 @@
 import { api, type Channel, type GroupRef, type Prog } from "./api";
 import {
-  closePlayer, cycleTheme, isPlayingCatchup, previewCatchup, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, loadChannels, openCatchup, openLive, patchPlayer, rowProgs,
-  selected, setView, toast, toggleFavourite, toggleReminder, tune, windowRange, zapDigit, zapSoon, zapTo,
+  closePlayer, cycleTheme, isPlayingCatchup, previewCatchup, stopPlayback, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, hasReminder, NO_PROG, safely, loadChannels, openCatchup, openLive, patchPlayer, rowProgs,
+  selected, setView, toggleFavourite, toggleReminder, tune, windowRange, zapDigit, zapSoon, zapTo,
 } from "./actions";
 import { requestScrollToSelection, scrollToNow } from "./scroll";
 import { toggleSidebar } from "./sidebar";
 import { catchupOk } from "./epg";
 import { get, sameGroup, set, type View } from "./store";
-import { errText, IS_MAC, mins } from "./util";
+import { IS_MAC, mins } from "./util";
 import { closeDetail, playNext } from "./vod";
 
 export type Status =
@@ -84,7 +84,7 @@ function playerKey(e: KeyboardEvent) {
       else if (e.key === "PageUp") patchPlayer({ lf: Math.max(0, P.lf - 10) });
       else if (e.key === "Enter") {
         patchPlayer({ list: false });
-        if (list[P.lf]) zapTo(list[P.lf]);
+        if (list[P.lf]) safely(zapTo, list[P.lf]);
       } else patchPlayer({ list: false });
       return;
     }
@@ -93,8 +93,8 @@ function playerKey(e: KeyboardEvent) {
   if (P.ended) {
     if (e.key === "Enter" && P.vod?.next) {
       e.preventDefault();
-      playNext();
-    } else if (e.key === "Escape" || e.key === "Backspace") closePlayer();
+      safely(playNext);
+    } else if (e.key === "Escape" || e.key === "Backspace") safely(closePlayer);
     return;
   }
   if (/^\d$/.test(e.key) && P.mode === "live") {
@@ -106,7 +106,7 @@ function playerKey(e: KeyboardEvent) {
   switch (e.key) {
     case "Escape":
       if (P.menu || P.stats) patchPlayer({ menu: false, stats: false });
-      else closePlayer();
+      else safely(closePlayer);
       break;
     case "ArrowUp":
       if (list.length && P.mode === "live") zapSoon(list[(cur - 1 + list.length) % list.length]);
@@ -119,7 +119,7 @@ function playerKey(e: KeyboardEvent) {
       else api.command("seek", P.vod ? "-10" : "-30").catch(() => undefined);
       break;
     case "n": case "N":
-      if (P.vod?.next) playNext();
+      if (P.vod?.next) safely(playNext);
       break;
     case "ArrowRight":
       if (P.mode !== "live") api.command("seek", "30").catch(() => undefined);
@@ -128,20 +128,20 @@ function playerKey(e: KeyboardEvent) {
       if (P.mode !== "live") api.command("cycle", "pause").catch(() => undefined);
       break;
     case "Backspace":
-      if (P.vod) closePlayer();
-      else if (s.prevPlaying && P.mode === "live") zapTo(s.prevPlaying);
+      if (P.vod) safely(closePlayer);
+      else if (s.prevPlaying && P.mode === "live") safely(zapTo, s.prevPlaying);
       break;
     case "m": case "M":
       toggleMute();
       break;
     case "l": case "L":
-      if (P.mode === "catchup" && P.channel) openLive(P.channel);
+      if (P.mode === "catchup" && P.channel) safely(openLive, P.channel);
       break;
     case "r": case "R":
-      toggleRecord();
+      safely(toggleRecord);
       break;
     case "p": case "P":
-      if (s.activeRec != null) togglePauseRecording();
+      if (s.activeRec != null) safely(togglePauseRecording);
       break;
     case "+": case "=":
       volumeStep(1);
@@ -156,7 +156,7 @@ function playerKey(e: KeyboardEvent) {
       patchPlayer({ stats: !P.stats, menu: false });
       break;
     case "w": case "W":
-      if (IS_MAC) togglePip();
+      if (IS_MAC) safely(togglePip);
       break;
     case "Enter":
       if (P.mode === "live" && list.length) patchPlayer({ list: true, lf: Math.max(0, cur) });
@@ -178,7 +178,7 @@ function gridKey(e: KeyboardEvent) {
       e.preventDefault();
       const gf = Math.max(0, Math.min(items.length - 1, s.gfocus + (k === "ArrowDown" ? 1 : -1)));
       set({ gfocus: gf });
-      loadChannels(items[gf]).catch(err => toast(errText(err)));
+      safely(loadChannels, items[gf]);
     } else if (k === "ArrowRight" || k === "Enter") {
       e.preventDefault();
       set({ zone: "grid" });
@@ -222,17 +222,17 @@ function gridKey(e: KeyboardEvent) {
       break;
     case "Enter":
       e.preventDefault();
-      activate().catch(err => toast(errText(err)));
+      safely(activate);
       break;
     case "f": case "F":
-      if (c) toggleFavourite(c);
+      if (c) safely(toggleFavourite, c);
       break;
     case "r": case "R":
-      if (c && p && p[0] !== NO_PROG && p[1] > s.now) toggleReminder(c, p);
-      else if (c && p && hasReminder(c, p)) toggleReminder(c, p);
+      if (c && p && p[0] !== NO_PROG && p[1] > s.now) safely(toggleReminder, c, p);
+      else if (c && p && hasReminder(c, p)) safely(toggleReminder, c, p);
       break;
     case "Backspace":
-      if (s.prevPlaying) tune(s.prevPlaying);
+      if (s.prevPlaying) safely(tune, s.prevPlaying);
       break;
   }
 }
@@ -383,14 +383,14 @@ export function onKeyDown(e: KeyboardEvent) {
     const v = views[k.toLowerCase()];
     if (v) {
       if (v !== s.view) setView(v);
-      else if (v === "live" && s.playingCatchup && s.playing) tune(s.playing);
+      else if (v === "live" && s.playingCatchup && s.playing) safely(tune, s.playing);
       return;
     }
   }
   if (k === "Escape" && s.view === "live" && s.playing && s.zone === "grid") {
     e.preventDefault();
-    if (s.view === "live" && s.playingCatchup) tune(s.playing);
-    else stopPlayback();
+    if (s.view === "live" && s.playingCatchup) safely(tune, s.playing);
+    else safely(stopPlayback);
     return;
   }
   if (k === " " && s.view === "live" && s.playing && s.zone === "grid" && !e.ctrlKey && !e.altKey) {

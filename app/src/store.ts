@@ -81,7 +81,7 @@ export interface PlayerUI {
 
 export interface MenuItem {
   label: string;
-  run: () => void;
+  run: () => void | Promise<void>;
   danger?: boolean;
   disabled?: boolean;
 }

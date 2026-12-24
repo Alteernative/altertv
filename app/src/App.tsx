@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { cancelRecordingWarning, init, openUpdates, refreshConnections, setView, toast } from "./actions";
+import { cancelRecordingWarning, init, openUpdates, refreshConnections, safely, setView, toast } from "./actions";
 import { Icon } from "./components/Icon";
 import { LiveView } from "./components/LiveView";
 import { Player } from "./components/Player";
@@ -178,7 +178,7 @@ function ContextMenu() {
           disabled={it.disabled}
           onClick={() => {
             set({ menu: null });
-            it.run();
+            safely(it.run);
           }}
         >
           {it.label}
