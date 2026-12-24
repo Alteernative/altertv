@@ -44,6 +44,8 @@ pub struct Rec {
     pub status: String,
     pub file: Option<String>,
     pub error: Option<String>,
+    #[serde(skip)]
+    pub join_error: Option<String>,
     pub catchup: bool,
     pub ended: Option<i64>,
     pub size: Option<u64>,
@@ -103,9 +105,6 @@ fn parts_on_disk(base: &Path) -> Vec<PathBuf> {
 
 fn copy_parts(base: &Path, parts: i64, to: &Path) -> Result<Vec<i64>, String> {
     let missing: Vec<i64> = (1..=parts).filter(|&n| !file_part(base, n).is_file()).collect();
-    if missing.len() as i64 == parts {
-        return Err(format!("none of the {parts} parts of {} is on disk", base.display()));
-    }
     let mut out = std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;
     for n in (1..=parts).filter(|n| !missing.contains(n)) {
         let p = file_part(base, n);
@@ -176,6 +175,18 @@ pub fn join_parts(db: &crate::db::Db, id: i64) -> Result<(), String> {
     for n in 1..=parts {
         wait_released(&file_part(&base, n))?;
     }
+    let has_data = |n: i64| std::fs::metadata(file_part(&base, n)).is_ok_and(|m| m.len() > 0);
+    let Some(last) = (1..=parts).rev().find(|&n| has_data(n)) else {
+        return Err(format!("none of the {parts} parts of {} is on disk", base.display()));
+    };
+    for n in last + 1..=parts {
+        remove_released(&file_part(&base, n))?;
+    }
+    if last == 1 {
+        db.with(|c| c.execute("UPDATE recordings SET parts=1, join_error=NULL WHERE id=?", [id]))?;
+        return Ok(());
+    }
+    let parts = last;
     let joined = joined_path(&base);
     let missing = match copy_parts(&base, parts, &joined) {
         Ok(m) => m,
@@ -195,7 +206,7 @@ pub fn join_parts(db: &crate::db::Db, id: i64) -> Result<(), String> {
     db.with(|c| {
         let tx = c.unchecked_transaction()?;
         tx.execute(
-            "UPDATE recordings SET file=?, parts=1, leftovers=?, error=coalesce(?, error) WHERE id=?",
+            "UPDATE recordings SET file=?, parts=1, leftovers=?, join_error=? WHERE id=?",
             params![joined.to_string_lossy(), file, note, id],
         )?;
         tx.commit()
@@ -212,7 +223,7 @@ fn remove_leftovers(db: &crate::db::Db, id: i64, base: &Path) -> Result<(), Stri
 fn join_now(app: &AppHandle, s: &AppState, id: i64) {
     if let Err(e) = join_parts(&s.db, id) {
         let msg = format!("the parts could not be joined ({e}); they are kept in the recordings folder");
-        if let Err(db) = s.db.with(|c| c.execute("UPDATE recordings SET error=? WHERE id=?", params![msg, id])) {
+        if let Err(db) = s.db.with(|c| c.execute("UPDATE recordings SET join_error=? WHERE id=?", params![msg, id])) {
             eprintln!("[rec] recording {id}: {msg}; saving that failed: {db}");
         }
     }
@@ -308,11 +319,17 @@ fn remove_released(p: &Path) -> Result<(), String> {
     }
 }
 
-const COLS: &str = "id, source_id, ext_key, channel_name, title, start, stop, status, file, error, catchup, ended, parts";
+const COLS: &str = "id, source_id, ext_key, channel_name, title, start, stop, status, file, error, catchup, ended, parts, join_error";
 
 fn rec_from_row(r: &rusqlite::Row) -> rusqlite::Result<Rec> {
     let file: Option<String> = r.get(8)?;
     let folder = file.as_ref().and_then(|f| PathBuf::from(f).parent().map(|p| p.display().to_string()));
+    let own: Option<String> = r.get(9)?;
+    let join_error: Option<String> = r.get(13)?;
+    let error = match (own, &join_error) {
+        (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+        (a, b) => a.or_else(|| b.clone()),
+    };
     Ok(Rec {
         id: r.get(0)?,
         source_id: r.get(1)?,
@@ -323,7 +340,8 @@ fn rec_from_row(r: &rusqlite::Row) -> rusqlite::Result<Rec> {
         stop: r.get(6)?,
         status: r.get(7)?,
         file,
-        error: r.get(9)?,
+        error,
+        join_error,
         catchup: r.get::<_, i64>(10)? != 0,
         ended: r.get(11)?,
         size: None,
@@ -491,11 +509,22 @@ fn release_active(app: &AppHandle, s: &AppState, status: &str, error: Option<&st
     }
 }
 
+fn part_after(base: &Path, parts: i64) -> i64 {
+    let written = std::fs::metadata(file_part(base, parts)).is_ok_and(|m| m.len() > 0);
+    if written {
+        parts + 1
+    } else {
+        parts
+    }
+}
+
 fn next_part(s: &AppState, id: i64) -> Result<(), String> {
     let r = s.db.with(|c| get(c, id))?.ok_or("recording not found")?;
     let file = r.file.ok_or("the recording has no file")?;
-    let next = r.parts + 1;
-    s.db.with(|c| c.execute("UPDATE recordings SET parts=? WHERE id=?", params![next, id]))?;
+    let next = part_after(Path::new(&file), r.parts);
+    if next != r.parts {
+        s.db.with(|c| c.execute("UPDATE recordings SET parts=? WHERE id=?", params![next, id]))?;
+    }
     let player = s.player()?;
     if let Err(e) = player.set("stream-record", &file_part(Path::new(&file), next).to_string_lossy()) {
         return Err(match player.set("stream-record", "") {
@@ -643,7 +672,7 @@ pub fn file_of(s: &AppState, id: i64) -> Res<String> {
         if Joining::running(Path::new(&f)) {
             return Err("this recording is still being joined; try again in a moment".into());
         }
-        return Err(r.error.unwrap_or_else(|| "the parts of this recording are not joined yet".into()));
+        return Err(r.join_error.unwrap_or_else(|| "the parts of this recording are not joined yet".into()));
     }
     if !PathBuf::from(&f).is_file() {
         return Err("the file is no longer on disk".into());
@@ -910,6 +939,49 @@ mod tests {
     }
 
     #[test]
+    fn parts_that_never_received_data_are_dropped_not_reported_missing() {
+        let dir = temp("trailing");
+        let base = dir.join("rec.ts");
+        std::fs::write(&base, b"one-").unwrap();
+        std::fs::write(file_part(&base, 2), b"").unwrap();
+        let db = db_with(&dir, &base, 3);
+        join_parts(&db, 1).unwrap();
+        let r = db.with(|c| get(c, 1)).unwrap().unwrap();
+        assert_eq!((r.parts, r.error, PathBuf::from(r.file.unwrap())), (1, None, base.clone()));
+        assert_eq!(std::fs::read(&base).unwrap(), b"one-");
+        assert!(!file_part(&base, 2).exists());
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_part_starts_only_after_the_current_one_has_data() {
+        let dir = temp("nextpart");
+        let base = dir.join("rec.ts");
+        assert_eq!(part_after(&base, 1), 1);
+        std::fs::write(&base, b"").unwrap();
+        assert_eq!(part_after(&base, 1), 1);
+        std::fs::write(&base, b"one-").unwrap();
+        assert_eq!(part_after(&base, 1), 2);
+        assert_eq!(part_after(&base, 2), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_join_is_shown_after_the_recordings_own_error_and_replaced_on_retry() {
+        let dir = temp("joinerr");
+        let base = dir.join("rec.ts");
+        let db = db_with(&dir, &base, 2);
+        db.with(|c| c.execute("UPDATE recordings SET error='stopped early: the connection was lost', join_error='old' WHERE id=1", [])).unwrap();
+        db.with(|c| c.execute("UPDATE recordings SET join_error='new' WHERE id=1", [])).unwrap();
+        let r = db.with(|c| get(c, 1)).unwrap().unwrap();
+        assert_eq!(r.error.as_deref(), Some("stopped early: the connection was lost; new"));
+        assert_eq!(r.join_error.as_deref(), Some("new"));
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn joining_with_no_part_on_disk_is_an_error_and_writes_nothing() {
         let dir = temp("joinnone");
         let base = dir.join("rec.ts");
@@ -966,6 +1038,7 @@ mod tests {
             status: "recording".into(),
             file: None,
             error: None,
+            join_error: None,
             catchup,
             ended: None,
             size: None,

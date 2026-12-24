@@ -27,9 +27,11 @@ struct Retry {
 const LOG_ERROR: i32 = 20;
 const LOG_WARN: i32 = 30;
 const INPUT_MODULES: [&str; 6] = ["ffmpeg", "ffmpeg/demuxer", "lavf", "demux", "stream", "cache"];
+const OUTPUT_MODULES: [&str; 7] = ["ffmpeg/video", "ffmpeg/audio", "vd", "ad", "vo", "ao", "recorder"];
 
 fn is_stream_problem(level: i32, module: &str) -> bool {
-    level <= LOG_ERROR || (level <= LOG_WARN && INPUT_MODULES.contains(&module))
+    let output = OUTPUT_MODULES.iter().any(|m| module == *m || module.strip_prefix(m).is_some_and(|rest| rest.starts_with('/')));
+    !output && (level <= LOG_ERROR || (level <= LOG_WARN && INPUT_MODULES.contains(&module)))
 }
 const END_EOF: i32 = 0;
 const END_STOP: i32 = 2;
@@ -552,5 +554,9 @@ mod tests {
         assert!(!is_stream_problem(LOG_WARN, "cplayer"));
         assert!(!is_stream_problem(LOG_WARN, "ffmpeg/video"));
         assert!(!is_stream_problem(40, "ffmpeg"));
+        assert!(!is_stream_problem(LOG_ERROR, "ffmpeg/video"));
+        assert!(!is_stream_problem(LOG_ERROR, "vo/gpu-next"));
+        assert!(!is_stream_problem(LOG_ERROR, "recorder"));
+        assert!(is_stream_problem(LOG_ERROR, "stream"));
     }
 }

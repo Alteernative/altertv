@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS track_prefs(source_id INTEGER NOT NULL, kind TEXT NOT
 CREATE TABLE IF NOT EXISTS recordings(id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, channel_id INTEGER NOT NULL,
   channel_name TEXT NOT NULL, title TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, status TEXT NOT NULL,
   file TEXT, error TEXT, catchup INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL DEFAULT (unixepoch()),
-  ended INTEGER, parts INTEGER NOT NULL DEFAULT 1, ext_key TEXT, leftovers TEXT);
+  ended INTEGER, parts INTEGER NOT NULL DEFAULT 1, ext_key TEXT, leftovers TEXT, join_error TEXT);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS channels_fts USING fts5(nn, tokenize='trigram remove_diacritics 1',
   content='channels', content_rowid='id');
@@ -69,7 +69,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS prog_fts USING fts5(title, descr, tokenize='u
 
 type Migration = fn(&Connection) -> rusqlite::Result<()>;
 
-const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations, no_m3u_catchup, searchable_group_names, recording_channel_keys, joined_recording_leftovers];
+const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations, no_m3u_catchup, searchable_group_names, recording_channel_keys, recording_joins];
 
 fn has_column(c: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
     let mut st = c.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name=?"))?;
@@ -152,8 +152,9 @@ fn recording_channel_keys(c: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-fn joined_recording_leftovers(c: &Connection) -> rusqlite::Result<()> {
+fn recording_joins(c: &Connection) -> rusqlite::Result<()> {
     add_column(c, "recordings", "leftovers", "TEXT")?;
+    add_column(c, "recordings", "join_error", "TEXT")?;
     c.execute_batch(
         "UPDATE recordings SET leftovers=substr(file, 1, length(file) - length(' (joined).ts')) || '.ts'
          WHERE file LIKE '% (joined).ts' AND leftovers IS NULL",
@@ -335,7 +336,7 @@ mod tests {
              UPDATE recordings SET leftovers=NULL;",
         )
         .unwrap();
-        joined_recording_leftovers(&c).unwrap();
+        recording_joins(&c).unwrap();
         let got: Vec<Option<String>> = c.prepare("SELECT leftovers FROM recordings ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
         assert_eq!(got, vec![Some("C:\\rec\\TF1 news.ts".to_string()), None]);
     }
