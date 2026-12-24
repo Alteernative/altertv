@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { trackPlace } from "./video";
+import { forcePlace, startTracking, stopTracking } from "./video";
 
 const KEY = "iptv-sidebar";
-const SLIDE_MS = 200;
 
 let open = read();
 const listeners = new Set<() => void>();
@@ -16,11 +15,31 @@ function apply() {
   document.documentElement.classList.toggle("rail-collapsed", !open);
 }
 
+const sliding = (rail: HTMLElement) =>
+  rail.getAnimations().some(a => a instanceof CSSTransition && a.transitionProperty === "width" && a.playState === "running");
+
+function followSlide() {
+  const rail = document.querySelector<HTMLElement>(".rail");
+  if (!rail || !sliding(rail)) {
+    forcePlace();
+    return;
+  }
+  startTracking();
+  const done = (e: TransitionEvent) => {
+    if (e.target !== rail || e.propertyName !== "width" || sliding(rail)) return;
+    rail.removeEventListener("transitionend", done);
+    rail.removeEventListener("transitioncancel", done);
+    stopTracking();
+  };
+  rail.addEventListener("transitionend", done);
+  rail.addEventListener("transitioncancel", done);
+}
+
 export function toggleSidebar() {
   open = !open;
   localStorage.setItem(KEY, open ? "open" : "closed");
   apply();
-  trackPlace(SLIDE_MS);
+  followSlide();
   listeners.forEach(f => f());
 }
 

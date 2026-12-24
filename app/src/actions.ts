@@ -804,9 +804,13 @@ export async function checkForUpdate(manual: boolean) {
 }
 
 let consBusy = false;
+let consFreshAfter = false;
 
 export async function refreshConnections(fresh: boolean) {
-  if (consBusy) return;
+  if (consBusy) {
+    if (fresh) consFreshAfter = true;
+    return;
+  }
   consBusy = true;
   try {
     set({ cons: await api.currentConnections(fresh) });
@@ -814,6 +818,10 @@ export async function refreshConnections(fresh: boolean) {
     set({ cons: null });
   } finally {
     consBusy = false;
+  }
+  if (consFreshAfter) {
+    consFreshAfter = false;
+    await refreshConnections(true);
   }
 }
 
