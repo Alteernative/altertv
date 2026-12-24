@@ -5,6 +5,7 @@ import { get, sameGroup, set, subscribe, upcomingReminders, type MenuItem, type 
 import { DEFAULT_COUNTRIES } from "./countries";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
 import { errText, fmt, latest, nowS, setClockOffset } from "./util";
+import { requestScrollToSelection } from "./scroll";
 import { forcePlace } from "./video";
 import { afterVodClose, afterVodSync, beforeVodClose, onVodEnded, onVodStats, openVodView } from "./vod";
 
@@ -697,6 +698,7 @@ async function restoreLast(): Promise<boolean> {
   if (!(await loadChannels({ kind: "group", id: c.group }, { ft: get().now }))) return false;
   const row = get().channels.findIndex(x => x.id === c.id);
   if (row < 0) return false;
+  requestScrollToSelection();
   set({ row, progId: null });
   await tune(get().channels[row]);
   return true;
@@ -708,7 +710,9 @@ async function pickStartRow() {
   await ensureEpg(channels, now, now + 1);
   if (!nav() || get().channels !== channels || get().row !== row) return;
   const first = channels.find(c => progAt(c, now));
-  if (first) set({ row: channels.indexOf(first) });
+  if (!first) return;
+  requestScrollToSelection();
+  set({ row: channels.indexOf(first) });
 }
 
 export async function syncRecordingState() {

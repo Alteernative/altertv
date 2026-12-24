@@ -3,7 +3,7 @@ import { get, set } from "./store";
 
 const CHUNK = 6 * 3600;
 const loaded = new Map<string, Prog[]>();
-const pending = new Set<string>();
+const pending = new Map<string, Promise<void>>();
 const byChannel = new Map<string, Prog[]>();
 let generation = 0;
 
@@ -45,29 +45,33 @@ export async function ensureEpg(channels: Channel[], from: number, to: number) {
   const keys = new Map<string, { sourceId: number; epg: string }>();
   for (const c of channels) if (c.epg) keys.set(epgKey(c), { sourceId: c.sourceId, epg: c.epg });
   const gen = generation;
-  const jobs: Promise<void>[] = [];
+  const jobs = new Set<Promise<void>>();
   for (const ch of chunks) {
-    const need = [...keys].filter(([k]) => !loaded.has(`${k}@${ch}`) && !pending.has(`${k}@${ch}`));
-    if (!need.length) continue;
-    need.forEach(([k]) => pending.add(`${k}@${ch}`));
-    jobs.push(
-      api.epg(need.map(([, v]) => v), ch, ch + CHUNK).then(
-        res => {
-          if (gen !== generation) return;
-          let changed = false;
-          for (const [k] of need) {
-            const list = res[k] ?? [];
-            loaded.set(`${k}@${ch}`, list);
-            pending.delete(`${k}@${ch}`);
-            if (merge(k, list)) changed = true;
-          }
-          if (changed) scheduleBump();
-        },
-        () => {
-          if (gen === generation) need.forEach(([k]) => pending.delete(`${k}@${ch}`));
-        },
-      ),
+    const missing = [...keys].filter(([k]) => {
+      if (loaded.has(`${k}@${ch}`)) return false;
+      const inFlight = pending.get(`${k}@${ch}`);
+      if (inFlight) jobs.add(inFlight);
+      return !inFlight;
+    });
+    if (!missing.length) continue;
+    const job = api.epg(missing.map(([, v]) => v), ch, ch + CHUNK).then(
+      res => {
+        if (gen !== generation) return;
+        let changed = false;
+        for (const [k] of missing) {
+          const list = res[k] ?? [];
+          loaded.set(`${k}@${ch}`, list);
+          pending.delete(`${k}@${ch}`);
+          if (merge(k, list)) changed = true;
+        }
+        if (changed) scheduleBump();
+      },
+      () => {
+        if (gen === generation) missing.forEach(([k]) => pending.delete(`${k}@${ch}`));
+      },
     );
+    missing.forEach(([k]) => pending.set(`${k}@${ch}`, job));
+    jobs.add(job);
   }
   await Promise.all(jobs);
 }
