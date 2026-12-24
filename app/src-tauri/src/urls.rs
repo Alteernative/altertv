@@ -80,7 +80,7 @@ mod tests {
         let a = SourceAddr { url: "http://h".into(), username: "me@x.fr".into(), password: "pa#s&w/rd%?é".into(), epg_url: None };
         assert_eq!(xtream_live(&a, 1, "ts"), "http://h/live/me%40x.fr/pa%23s%26w%2Frd%25%3F%C3%A9/1.ts");
         let u = url::Url::parse(&xtream_movie(&a, 2, "mkv")).unwrap();
-        let seg: Vec<String> = u.path_segments().unwrap().map(|s| percent_decode(s)).collect();
+        let seg: Vec<String> = u.path_segments().unwrap().map(percent_decode).collect();
         assert_eq!(seg, ["movie", "me@x.fr", "pa#s&w/rd%?é", "2.mkv"]);
     }
 

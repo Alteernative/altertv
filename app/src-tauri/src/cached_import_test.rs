@@ -89,3 +89,23 @@ fn a_guide_refresh_never_blocks_other_writes_for_long() {
     db.with(|c| c.execute("INSERT INTO prog_fts(prog_fts) VALUES('integrity-check')", [])).unwrap();
     assert!(worst < std::time::Duration::from_secs(1), "a write waited {worst:?}");
 }
+
+#[test]
+#[ignore]
+fn migrates_a_copy_of_a_real_database() {
+    let path = std::path::PathBuf::from(std::env::var("ALTERTV_DB_COPY").expect("set ALTERTV_DB_COPY to a copy of iptv.db"));
+    let db = Db::init(&path).unwrap();
+    db.with(|c| {
+        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let shown: i64 = c.query_row("SELECT count(*) FROM programmes p JOIN sources s ON s.id=p.source_id AND s.epg_gen=p.gen", [], |r| r.get(0))?;
+        let all: i64 = c.query_row("SELECT count(*) FROM programmes", [], |r| r.get(0))?;
+        let seq: i64 = c.query_row("SELECT seq FROM sqlite_sequence WHERE name='sources'", [], |r| r.get(0))?;
+        println!("user_version {v}, programmes shown {shown} of {all}, sources seq {seq}");
+        c.execute("INSERT INTO prog_fts(prog_fts) VALUES('integrity-check')", [])?;
+        let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+        assert_eq!(ok, "ok");
+        assert_eq!(shown, all);
+        Ok(())
+    })
+    .unwrap();
+}

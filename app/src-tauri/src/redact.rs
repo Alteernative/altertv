@@ -12,7 +12,7 @@ pub fn remember<'a>(values: impl IntoIterator<Item = &'a str>) {
             continue;
         }
         for form in [v.to_string(), crate::urls::component(v)] {
-            if !k.iter().any(|x| *x == form) {
+            if !k.contains(&form) {
                 k.push(form);
             }
         }

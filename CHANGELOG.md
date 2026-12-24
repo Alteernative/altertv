@@ -4,6 +4,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Fixed
+- Refreshing the guide no longer blocks the app: saving a favourite, a watch position or a setting during a guide
+  refresh used to fail with "database is locked". The new guide is written in small steps and switched in at once.
+- Removing a playlist can no longer leave the database in a state where later changes are lost. It is refused while
+  the playlist refreshes or one of its recordings runs; its scheduled recordings are cancelled, finished ones kept.
+- An empty or broken answer from the provider no longer wipes what was saved: an expired or rejected login fails
+  the refresh, and an empty channel list, guide or category list, or a page that is not a playlist, keeps the
+  saved data. The refresh message says what was kept.
+- Logins containing & # % ? / or spaces work (they are encoded in every provider address).
+- Channels without a known category appear in an "Uncategorised" group instead of nowhere.
+- M3U playlists no longer show a catch-up badge for catch-up that cannot play yet.
+- Search: hidden channels and hidden groups stay out of the results, group counts match the sidebar, renamed
+  groups are found by their new name, catch-up lists only shows still within each channel's catch-up window, and
+  results are no longer cut short before being ranked or filtered by country.
+- Channel logos that failed during a short network drop load again instead of staying blank until restart.
+- Database upgrades run as numbered migrations and stop with a clear message on failure instead of being ignored.
+
 ## [0.6.8] - 2026-12-23
 
 ### Added
