@@ -175,14 +175,16 @@ If you have 0.5.0 or older, install the next version once by hand.
 
 ## Build from source
 
-You need [Node.js](https://nodejs.org/) 22 and [Rust](https://rustup.rs/)
-(stable), plus libmpv:
+You need [Node.js](https://nodejs.org/) (the version in [`.nvmrc`](.nvmrc))
+and [Rust](https://rustup.rs/) (rustup installs the version in
+[`rust-toolchain.toml`](rust-toolchain.toml) on first use), plus libmpv:
 
 - **Windows:** put `libmpv-2.dll` in `app/src-tauri/vendor/`. The builds use
   the `mpv-dev-x86_64` archive from
   [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases)
-  (the exact release is pinned in
-  [`.github/workflows/build.yml`](.github/workflows/build.yml)).
+  (the exact release and the SHA-256 of the archive and of `libmpv-2.dll` are
+  pinned in
+  [`.github/actions/windows-libmpv/action.yml`](.github/actions/windows-libmpv/action.yml)).
 - **macOS:** libmpv and its libraries come from Homebrew bottles pinned by
   version and SHA-256 in
   [`.github/actions/macos-libmpv/bottles.lock`](.github/actions/macos-libmpv/bottles.lock)

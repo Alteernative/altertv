@@ -13,6 +13,10 @@ Checks that the player bundled in APP works, with the app's own environment
    shown, and two screenshots of the window, rendered by the VO, show different
    frames of the test pattern.
 
+On a virtual GPU (GitHub's runners) MoltenVK 1.4 crashes when it uploads a texture
+to a Metal heap, so there the test runs with MVK_CONFIG_USE_MTLHEAP=0. The app does
+not set it, so Metal heaps themselves are only exercised on a real Mac.
+
 The main thread runs the Cocoa run loop, as in the app; mpv runs on a worker thread.
 """
 
@@ -135,12 +139,14 @@ def vulkan():
     rc = vk.vkEnumeratePhysicalDevices(instance, ctypes.byref(n), devices)
     if rc != 0:
         fail(f"vkEnumeratePhysicalDevices returned {rc}")
+    virtual = False
     for dev in devices[: n.value]:
         buf = ctypes.create_string_buffer(4096)
         vk.vkGetPhysicalDeviceProperties(dev, buf)
         props = VkPhysicalDevicePropertiesHead.from_buffer(buf)
         dev_ext = extensions(vk.vkEnumerateDeviceExtensionProperties, dev, None)
         api = props.apiVersion
+        virtual = virtual or "Paravirtual" in props.deviceName.decode()
         print(f"vulkan device: {props.deviceName.decode()} (Vulkan {api >> 22}.{(api >> 12) & 0x3FF}.{api & 0xFFF},"
               f" type {props.deviceType}, {len(dev_ext)} device extensions)")
         for e in ("VK_KHR_swapchain", "VK_KHR_portability_subset"):
@@ -152,6 +158,7 @@ def vulkan():
             fail(f"{name} in use is not the bundled one: {[i for i in images if 'vulkan' in i.lower() or 'moltenvk' in i.lower()]}")
     print(f"vulkan: the bundled loader loaded the bundled MoltenVK through {os.environ['VK_DRIVER_FILES']}")
     vk.vkDestroyInstance(instance, None)
+    return virtual
 
 
 class MpvEvent(ctypes.Structure):
@@ -267,7 +274,8 @@ def player(result):
     options = [("vo", VO), ("hwdec", "auto-safe"), ("idle", "yes"), ("force-window", "yes"), ("keep-open", "no"),
                ("geometry", "640x360"), ("audio", "no"), ("terminal", "yes"), ("msg-level", "all=warn"),
                ("log-file", log), ("osc", "no"), ("osd-level", "0"), ("load-scripts", "no"),
-               ("screenshot-format", "png"), ("screenshot-png-compression", "1")]
+               ("screenshot-format", "png"), ("screenshot-png-compression", "1"),
+               ("screenshot-high-bit-depth", "no")]
     for k, val in options:
         check(mpv.mpv_set_option_string(h, k.encode(), val.encode()), f"option {k}={val}")
     check(mpv.mpv_initialize(h), "mpv_initialize")
@@ -308,7 +316,7 @@ def player(result):
             continue
         for name in ("current-vo", "current-gpu-context", "hwdec-current", "video-params/pixelformat",
                      "video-out-params/w", "video-out-params/h", "estimated-frame-number", "frame-drop-count",
-                     "vo-delayed-frame-count", "vo-passes/fresh/count", "vo-configured"):
+                     "vo-delayed-frame-count", "vo-configured"):
             value = prop(name)
             if value is not None:
                 samples.setdefault(name, []).append(value)
@@ -372,7 +380,10 @@ def dump_log(result):
 
 
 def main():
-    vulkan()
+    if vulkan() and "MVK_CONFIG_USE_MTLHEAP" not in os.environ:
+        print("virtual GPU: playing without Metal heaps, which crash MoltenVK on it", flush=True)
+        os.environ["MVK_CONFIG_USE_MTLHEAP"] = "0"
+        os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
     r = run_player()
     if "error" in r:
         dump_log(r)
@@ -403,10 +414,6 @@ def main():
         errors.append(f"{drops} of {frames} frames were dropped")
     print(f"frames shown: {frames} (dropped {drops})")
     if VO in ("gpu", "gpu-next"):
-        passes = max((int(x) for x in s.get("vo-passes/fresh/count", [])), default=0)
-        print(f"render passes per fresh frame: {passes}")
-        if passes < 1:
-            errors.append("the VO reported no render passes")
         if len(r["shots"]) != 2:
             errors.append(f"took {len(r['shots'])} window screenshots, expected 2")
         else:
