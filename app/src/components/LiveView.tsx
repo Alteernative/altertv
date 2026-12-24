@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Group, type GroupRef } from "../api";
-import { groupMenu, hasReminder, isPlayingCatchup, loadChannels, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, selected, stopPlayback, toast, togglePauseRecording, toggleRecord, tune } from "../actions";
+import { groupMenu, hasReminder, isPlayingCatchup, loadChannels, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, safely, selected, stopPlayback, togglePauseRecording, toggleRecord, tune } from "../actions";
 import { startRowDrag } from "../drag";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
@@ -257,7 +257,7 @@ function GroupsList() {
         const mine = shown.filter(x => x.sourceId === g.sourceId);
         const first = shown.indexOf(mine[0]);
         const at = (t > f ? t - 1 : t) - first;
-        moveGroupTo(g, Math.max(0, Math.min(mine.length - 1, at)));
+        safely(moveGroupTo, g, Math.max(0, Math.min(mine.length - 1, at)));
       },
     });
   };
@@ -273,10 +273,10 @@ function GroupsList() {
           aria-label={`Rename ${g.original}`}
           onKeyDown={e => {
             e.stopPropagation();
-            if (e.key === "Enter") renameGroup(g, e.currentTarget.value);
+            if (e.key === "Enter") safely(renameGroup, g, e.currentTarget.value);
             else if (e.key === "Escape") set({ renaming: null });
           }}
-          onBlur={e => renaming === g.id && renameGroup(g, e.currentTarget.value)}
+          onBlur={e => renaming === g.id && safely(renameGroup, g, e.currentTarget.value)}
         />
         <span className="n">{count}</span>
       </div>
@@ -289,7 +289,7 @@ function GroupsList() {
       onDragStart={e => e.preventDefault()}
       onClick={() => {
         set({ gfocus: i, zone: "grid" });
-        loadChannels(ref).catch(e => toast(errText(e)));
+        safely(loadChannels, ref);
       }}
       onContextMenu={ref.kind === "reminders" ? e => openMenu(e, reminderMenu()) : g ? e => openMenu(e, groupMenu(g)) : undefined}
       title={g && g.dn !== g.original ? `${g.dn} (${g.original})` : undefined}
