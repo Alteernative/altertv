@@ -1,4 +1,5 @@
 mod catalog;
+mod guide;
 mod recording;
 mod db;
 mod images;
@@ -230,7 +231,7 @@ fn list_sources(s: State<AppState>) -> Res<Vec<SourceInfo>> {
             "SELECT id, kind, name, url, last_refresh, last_epg, info,
                (SELECT count(*) FROM groups g WHERE g.source_id=s.id),
                (SELECT count(*) FROM channels c WHERE c.source_id=s.id),
-               (SELECT count(*) FROM programmes p WHERE p.source_id=s.id),
+               (SELECT count(*) FROM programmes p WHERE p.source_id=s.id AND p.gen=s.epg_gen),
                (SELECT count(*) FROM channels c WHERE c.source_id=s.id AND c.archive_days>0),
                (SELECT CASE WHEN count(*)=2 THEN min(CAST(v AS INTEGER)) END FROM settings
                   WHERE k IN ('vod_sync_ok_'||s.id||'_movie', 'vod_sync_ok_'||s.id||'_series'))
@@ -340,8 +341,37 @@ fn update_source(app: AppHandle, s: State<AppState>, id: i64, src: NewSource) ->
     start_refresh(&app, &s, id, true)
 }
 
+fn purge_guides(app: &AppHandle, only: Option<i64>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(st) = app.try_state::<AppState>() else { return };
+        let c = match db::open(&st.db.path) {
+            Ok(c) => c,
+            Err(e) => return eprintln!("[guide] cleanup skipped: {e}"),
+        };
+        let ids = match only {
+            Some(id) => vec![id],
+            None => match guide::sources_with_programmes(&c) {
+                Ok(v) => v,
+                Err(e) => return eprintln!("[guide] cleanup skipped: {e}"),
+            },
+        };
+        for id in ids {
+            if !st.importing.lock().map(|mut g| g.insert(id)).unwrap_or(false) {
+                continue;
+            }
+            if let Err(e) = guide::purge(&c, id) {
+                eprintln!("[guide] could not remove old programmes of source {id}: {e}");
+            }
+            if let Ok(mut g) = st.importing.lock() {
+                g.remove(&id);
+            }
+        }
+    });
+}
+
 #[tauri::command(async)]
-fn delete_source(s: State<AppState>, id: i64) -> Res<()> {
+fn delete_source(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
     if !s.importing.lock().map_err(|_| "lock")?.insert(id) {
         return Err("this playlist is refreshing; remove it when the refresh has finished".into());
     }
@@ -359,6 +389,9 @@ fn delete_source(s: State<AppState>, id: i64) -> Res<()> {
     })();
     if let Ok(mut g) = s.importing.lock() {
         g.remove(&id);
+    }
+    if r.is_ok() {
+        purge_guides(&app, Some(id));
     }
     r
 }
@@ -1100,7 +1133,7 @@ pub fn run() {
             db.with(|c| c.execute("UPDATE sources SET info=json_remove(info, '$.username', '$.password') WHERE json_valid(info) AND (json_extract(info, '$.password') IS NOT NULL OR json_extract(info, '$.username') IS NOT NULL)", []))?;
             println!("[app] database {}", db_path.display());
             let guide: Option<(i64, i64)> = db
-                .with(|c| c.query_row("SELECT min(start), max(stop) FROM programmes", [], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))))
+                .with(|c| c.query_row("SELECT min(p.start), max(p.stop) FROM programmes p JOIN sources s ON s.id=p.source_id AND s.epg_gen=p.gen", [], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))))
                 .ok()
                 .and_then(|(a, b)| a.zip(b));
             let offset = if dev.data_dir.is_some() { clock_offset(dev.clock.as_deref(), now(), guide) } else { 0 };
@@ -1156,6 +1189,7 @@ pub fn run() {
                 }
             }
             app.manage(state);
+            purge_guides(app.handle(), None);
             recording::spawn(app.handle().clone());
             vod_sync::spawn(app.handle().clone());
             let show = MenuItem::with_id(app, "show", "Show AlterTV", true, None::<&str>)?;

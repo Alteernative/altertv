@@ -6,7 +6,8 @@ pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sources(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL,
   username TEXT, password TEXT, epg_url TEXT, info TEXT,
-  last_refresh INTEGER, last_epg INTEGER, created INTEGER NOT NULL DEFAULT (unixepoch()));
+  last_refresh INTEGER, last_epg INTEGER, created INTEGER NOT NULL DEFAULT (unixepoch()),
+  epg_gen INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS groups(
   id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, ext_id TEXT NOT NULL,
   name TEXT NOT NULL, dn TEXT NOT NULL, cc TEXT NOT NULL, nn TEXT NOT NULL, sort INTEGER NOT NULL);
@@ -21,8 +22,8 @@ CREATE INDEX IF NOT EXISTS ix_ch_key ON channels(source_id, ext_key);
 CREATE INDEX IF NOT EXISTS ix_ch_num ON channels(num);
 CREATE TABLE IF NOT EXISTS programmes(
   id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, epg_id TEXT NOT NULL,
-  start INTEGER NOT NULL, stop INTEGER NOT NULL, title TEXT NOT NULL, descr TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS ix_prog ON programmes(source_id, epg_id, start);
+  start INTEGER NOT NULL, stop INTEGER NOT NULL, title TEXT NOT NULL, descr TEXT NOT NULL,
+  gen INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS favourites(source_id INTEGER NOT NULL, ext_key TEXT NOT NULL, added INTEGER NOT NULL,
   PRIMARY KEY(source_id, ext_key));
 CREATE TABLE IF NOT EXISTS recent(source_id INTEGER NOT NULL, ext_key TEXT NOT NULL, at INTEGER NOT NULL,
@@ -68,7 +69,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS prog_fts USING fts5(title, descr, tokenize='u
 
 type Migration = fn(&Connection) -> rusqlite::Result<()>;
 
-const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused];
+const MIGRATIONS: &[Migration] = &[recording_end_and_parts, source_ids_never_reused, guide_generations];
 
 fn has_column(c: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
     let mut st = c.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name=?"))?;
@@ -114,6 +115,12 @@ fn source_ids_never_reused(c: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn guide_generations(c: &Connection) -> rusqlite::Result<()> {
+    add_column(c, "sources", "epg_gen", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(c, "programmes", "gen", "INTEGER NOT NULL DEFAULT 0")?;
+    c.execute_batch("DROP INDEX IF EXISTS ix_prog; CREATE INDEX IF NOT EXISTS ix_prog_gen ON programmes(source_id, gen, epg_id, start);")
+}
+
 pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
     let tx = c.unchecked_transaction()?;
     tx.execute_batch(SCHEMA)?;
@@ -133,10 +140,32 @@ pub struct Db {
 }
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
-    let c = Connection::open(path)?;
+    let mut c = Connection::open(path)?;
     c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-65536;")?;
-    c.busy_timeout(std::time::Duration::from_secs(30))?;
+    c.busy_handler(Some(wait_for_lock))?;
     Ok(c)
+}
+
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+thread_local! {
+    static WAITING_SINCE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+fn wait_for_lock(attempt: i32) -> bool {
+    let now = std::time::Instant::now();
+    let since = WAITING_SINCE.with(|w| {
+        if attempt == 0 || w.get().is_none() {
+            w.set(Some(now));
+        }
+        w.get().unwrap_or(now)
+    });
+    if now.duration_since(since) >= LOCK_WAIT {
+        WAITING_SINCE.with(|w| w.set(None));
+        return false;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(1));
+    true
 }
 
 impl Db {

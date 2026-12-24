@@ -58,3 +58,34 @@ fn imports_cached_m3u() {
     println!("{sum:?}");
     assert!(sum.channels > 20_000);
 }
+
+#[test]
+#[ignore]
+fn a_guide_refresh_never_blocks_other_writes_for_long() {
+    let db = fresh_db("iptv-test-guide-lock.db");
+    db.with(|c| c.execute("INSERT INTO sources(kind,name,url,username,password) VALUES('xtream','t','http://h','u','p')", [])).unwrap();
+    import::refresh(&db.path, 1, true, &FileFetch { dir: research_dir() }, &|_| {}).unwrap();
+    let path = db.path.clone();
+    let t = std::thread::spawn(move || {
+        let t0 = Instant::now();
+        import::refresh(&path, 1, true, &FileFetch { dir: research_dir() }, &|_| {}).map(|sum| (sum, t0.elapsed()))
+    });
+    let probe = crate::db::open(&db.path).unwrap();
+    let mut worst = std::time::Duration::ZERO;
+    let mut writes = 0u32;
+    while !t.is_finished() {
+        let t0 = Instant::now();
+        probe.execute("INSERT INTO settings(k,v) VALUES('probe',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", [writes.to_string()]).unwrap();
+        worst = worst.max(t0.elapsed());
+        writes += 1;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let (sum, took) = t.join().unwrap().unwrap();
+    println!("second refresh {took:?}, {} programmes, {writes} writes, worst write {worst:?}", sum.programmes);
+    let shown: i64 = db.with(|c| c.query_row("SELECT count(*) FROM programmes p JOIN sources s ON s.id=p.source_id AND s.epg_gen=p.gen", [], |r| r.get(0))).unwrap();
+    let all: i64 = db.with(|c| c.query_row("SELECT count(*) FROM programmes", [], |r| r.get(0))).unwrap();
+    assert_eq!(shown, all);
+    assert_eq!(shown as u64, sum.programmes);
+    db.with(|c| c.execute("INSERT INTO prog_fts(prog_fts) VALUES('integrity-check')", [])).unwrap();
+    assert!(worst < std::time::Duration::from_secs(1), "a write waited {worst:?}");
+}

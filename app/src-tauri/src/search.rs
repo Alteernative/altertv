@@ -161,6 +161,7 @@ fn find_programmes(c: &Connection, q: &str, cc: &str, when: &str, now: i64, pref
     };
     let sql = format!(
         "SELECT p.id, p.start, p.stop, p.title, p.source_id, p.epg_id FROM prog_fts f JOIN programmes p ON p.id=f.rowid
+         JOIN sources s ON s.id=p.source_id AND s.epg_gen=p.gen
          WHERE prog_fts MATCH ?1 AND {cond} ORDER BY {order} LIMIT {PROG_SCAN}"
     );
     let mut st = c.prepare(&sql)?;
@@ -279,6 +280,7 @@ mod country_tests {
     fn db() -> Connection {
         let c = Connection::open_in_memory().unwrap();
         crate::db::migrate(&c).unwrap();
+        c.execute("INSERT INTO sources(id, kind, name, url) VALUES(1, 'xtream', 't', 'http://h')", []).unwrap();
         let groups = [("1", "AR ❖ NEWS", "AR"), ("2", "AL ❖ TV", "AL"), ("3", "FR ❖ INFO", "FR")];
         for (i, (ext, name, cc)) in groups.iter().enumerate() {
             c.execute("INSERT INTO groups(source_id,ext_id,name,dn,cc,nn,sort) VALUES(1,?,?,?,?,?,?)", rusqlite::params![ext, name, name, cc, search_norm(name), i as i64]).unwrap();

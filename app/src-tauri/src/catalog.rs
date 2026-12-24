@@ -128,7 +128,7 @@ pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
 
 pub fn delete_source(c: &Connection, id: i64) -> rusqlite::Result<()> {
     let tx = c.unchecked_transaction()?;
-    for t in ["programmes", "channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress", "group_prefs", "channel_prefs", "channel_hidden", "track_prefs"] {
+    for t in ["channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress", "group_prefs", "channel_prefs", "channel_hidden", "track_prefs"] {
         tx.execute(&format!("DELETE FROM {t} WHERE source_id=?"), [id])?;
     }
     tx.execute(
@@ -142,7 +142,7 @@ pub fn delete_source(c: &Connection, id: i64) -> rusqlite::Result<()> {
         format!("vod_sync_try_{id}_series")
     ])?;
     tx.execute("DELETE FROM sources WHERE id=?", [id])?;
-    for f in ["channels_fts", "groups_fts", "prog_fts"] {
+    for f in ["channels_fts", "groups_fts"] {
         tx.execute(&format!("INSERT INTO {f}({f}) VALUES('rebuild')"), [])?;
     }
     tx.commit()
@@ -483,7 +483,8 @@ pub struct EpgKey {
 
 pub fn epg(c: &Connection, keys: &[EpgKey], from: i64, to: i64) -> rusqlite::Result<HashMap<String, Vec<Prog>>> {
     let mut st = c.prepare_cached(
-        "SELECT id, start, stop, title FROM programmes WHERE source_id=? AND epg_id=? AND stop>? AND start<? ORDER BY start",
+        "SELECT id, start, stop, title FROM programmes
+         WHERE source_id=?1 AND gen=(SELECT epg_gen FROM sources WHERE id=?1) AND epg_id=?2 AND stop>?3 AND start<?4 ORDER BY start",
     )?;
     let mut out = HashMap::new();
     for k in keys {
@@ -514,9 +515,12 @@ pub fn programme(c: &Connection, id: i64) -> rusqlite::Result<Option<ProgDetail>
 
 pub fn now_title(c: &Connection, ch: &Channel, now: i64) -> rusqlite::Result<Option<Prog>> {
     let Some(e) = &ch.epg else { return Ok(None) };
-    c.prepare_cached("SELECT id, start, stop, title FROM programmes WHERE source_id=? AND epg_id=? AND start<=? AND stop>? LIMIT 1")?
-        .query_row(params![ch.source_id, e, now, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-        .optional()
+    c.prepare_cached(
+        "SELECT id, start, stop, title FROM programmes
+         WHERE source_id=?1 AND gen=(SELECT epg_gen FROM sources WHERE id=?1) AND epg_id=?2 AND start<=?3 AND stop>?3 LIMIT 1",
+    )?
+    .query_row(params![ch.source_id, e, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+    .optional()
 }
 
 #[derive(Serialize, Debug)]
@@ -527,7 +531,7 @@ pub struct EpgRange {
 }
 
 pub fn epg_range(c: &Connection) -> rusqlite::Result<EpgRange> {
-    c.query_row("SELECT coalesce(min(start),0), coalesce(max(stop),0) FROM programmes", [], |r| {
+    c.query_row("SELECT coalesce(min(p.start),0), coalesce(max(p.stop),0) FROM programmes p JOIN sources s ON s.id=p.source_id AND s.epg_gen=p.gen", [], |r| {
         Ok(EpgRange { from: r.get(0)?, to: r.get(1)? })
     })
 }

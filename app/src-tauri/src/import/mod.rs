@@ -250,30 +250,34 @@ fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
     }
     send("epg", 0, "Downloading guide".into());
     let src = fetch.open(&addr, Resource::Xmltv)?;
-    let tx = c.transaction().map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM programmes WHERE source_id=?", [s.id]).map_err(|e| e.to_string())?;
+    crate::guide::purge(c, s.id).map_err(|e| e.to_string())?;
+    let gen = crate::guide::staging_gen(c, s.id).map_err(|e| e.to_string())?;
     let (mut kept, mut skipped) = (0u64, 0u64);
-    {
-        let mut ins = tx
-            .prepare("INSERT INTO programmes(source_id, epg_id, start, stop, title, descr) VALUES(?,?,?,?,?,?)")
-            .map_err(|e| e.to_string())?;
-        xmltv::parse(src, |pg| {
-            if !wanted.contains(&pg.channel) {
-                skipped += 1;
-                return Ok(());
-            }
-            ins.execute(params![s.id, pg.channel, pg.start, pg.stop, pg.title, pg.desc]).map_err(|e| e.to_string())?;
-            kept += 1;
-            if kept % 50_000 == 0 {
-                send("epg", kept, format!("{kept} programmes"));
-            }
-            Ok(())
-        })?;
+    let mut batch = Vec::with_capacity(crate::guide::BATCH);
+    let staged = xmltv::parse(src, |pg| {
+        if !wanted.contains(&pg.channel) {
+            skipped += 1;
+            return Ok(());
+        }
+        batch.push(pg);
+        kept += 1;
+        if batch.len() == crate::guide::BATCH {
+            crate::guide::write(c, s.id, gen, &batch).map_err(|e| e.to_string())?;
+            batch.clear();
+        }
+        if kept % 50_000 == 0 {
+            send("epg", kept, format!("{kept} programmes"));
+        }
+        Ok(())
+    })
+    .and_then(|_| crate::guide::write(c, s.id, gen, &batch).map_err(|e| e.to_string()));
+    if let Err(e) = staged {
+        crate::guide::purge(c, s.id).map_err(|e| e.to_string())?;
+        return Err(e);
     }
-    send("index", kept, "Indexing guide for search".into());
-    tx.execute("INSERT INTO prog_fts(prog_fts) VALUES('rebuild')", []).map_err(|e| e.to_string())?;
-    tx.execute("UPDATE sources SET last_epg=unixepoch() WHERE id=?", [s.id]).map_err(|e| e.to_string())?;
-    tx.commit().map_err(|e| e.to_string())?;
+    crate::guide::publish(c, s.id, gen).map_err(|e| e.to_string())?;
+    send("index", kept, "Removing the previous guide".into());
+    crate::guide::purge(c, s.id).map_err(|e| e.to_string())?;
     Ok((kept, skipped))
 }
 
