@@ -2,18 +2,22 @@
 """Pinned Homebrew bottles for the macOS libmpv bundle.
 
   bottles.py lock                 resolve mpv from the Homebrew API, write bottles.lock
+  bottles.py verify               check that every SHA-256 in bottles.lock is the one the
+                                  formula declares at the locked homebrew-core commit
   bottles.py fetch DIR            download every locked bottle into DIR, check its SHA-256
   bottles.py bundle DIR OUT       copy libmpv, MoltenVK and the dylibs they load into OUT
 
 bottles.lock pins one bottle tag, the homebrew-core commit the formulae came from, and
 for each bottle its formula, version and SHA-256. The download URL is derived from the
 formula name and the SHA-256, so a bottle cannot change without changing the lock.
+`lock` runs the same check as `verify` before it writes the lock.
 """
 
 import hashlib
 import json
 import os
 import posixpath
+import re
 import shutil
 import struct
 import subprocess
@@ -27,6 +31,7 @@ LOCK = os.path.join(HERE, "bottles.lock")
 TAG = "arm64_sequoia"
 ROOTS = [("mpv", "lib/libmpv.2.dylib"), ("molten-vk", "lib/libMoltenVK.dylib")]
 API = "https://formulae.brew.sh/api/formula/{}.json"
+RAW = "https://raw.githubusercontent.com/Homebrew/homebrew-core/{}/{}"
 GHCR_TOKEN = "QQ=="
 
 LC_REQ_DYLD = 0x80000000
@@ -83,6 +88,28 @@ def read_lock():
     if meta.get("tag") != TAG:
         die(f"bottles.lock is for {meta.get('tag')}, expected {TAG}")
     return meta, bottles
+
+
+def formula_path(name):
+    shard = "lib" if name.startswith("lib") else name[0]
+    return f"Formula/{shard}/{name}.rb"
+
+
+def verify(head, bottles):
+    if not re.fullmatch(r"[0-9a-f]{40}", head or ""):
+        die(f"bottles.lock has no homebrew-core commit: {head!r}")
+    for name, version, sha in bottles:
+        url = RAW.format(head, formula_path(name))
+        with urllib.request.urlopen(url) as r:
+            src = r.read().decode()
+        block = re.search(r"^  bottle do\n(.*?)^  end\n", src, re.S | re.M)
+        if block is None:
+            die(f"{url} has no bottle block")
+        shas = dict(re.findall(r"\b(\w+):\s*\"([0-9a-f]{64})\"", block.group(1)))
+        want = shas.get(TAG) or shas.get("all")
+        if want != sha:
+            die(f"{name} {version}: bottles.lock has {sha}, {formula_path(name)} at {head[:12]} has {want}")
+        print(f"{sha}  {name} {version}  {formula_path(name)}@{head[:12]}")
 
 
 def bottle_file(directory, name, sha):
@@ -270,6 +297,8 @@ def cmd_lock():
         d = get(name)
         formulae[name] = d
         heads.add(d["tap_git_head"])
+        if d["ruby_source_path"] != formula_path(name):
+            die(f"{name} is at {d['ruby_source_path']}, expected {formula_path(name)}")
         for dep in d["dependencies"]:
             visit(dep)
 
@@ -299,6 +328,7 @@ def cmd_lock():
     found = walk(kegs)
     bundle_names(kegs, found)
     used = sorted({kegs.formula_of(p) for p in found})
+    verify(head, [(name, *shas[name]) for name in used])
     with open(LOCK, "w", encoding="utf-8", newline="\n") as f:
         f.write(f"# tag {TAG}\n# homebrew-core {head}\n")
         for name in used:
@@ -344,12 +374,13 @@ def cmd_bundle(directory, out):
         with open(dest, "wb") as f:
             f.write(kegs.read(path))
         os.chmod(dest, 0o644)
+        subprocess.run(["codesign", "--remove-signature", dest], check=True)
         args = ["install_name_tool", "-id", f"@loader_path/{names[path]}"]
         for ref, target in deps.items():
             args += ["-change", ref, f"@loader_path/{names[target]}"]
         for rp in dict.fromkeys(macho.rpaths):
             args += ["-delete_rpath", rp]
-        subprocess.run(args + [dest], check=True, stderr=subprocess.DEVNULL)
+        subprocess.run(args + [dest], check=True)
         print(f"{names[path]:<36} {path}")
 
     for name in os.listdir(out):
@@ -368,6 +399,9 @@ def main():
     args = sys.argv[1:]
     if args == ["lock"]:
         cmd_lock()
+    elif args == ["verify"]:
+        meta, bottles = read_lock()
+        verify(meta.get("homebrew-core"), bottles)
     elif len(args) == 2 and args[0] == "fetch":
         cmd_fetch(args[1])
     elif len(args) == 3 and args[0] == "bundle":
