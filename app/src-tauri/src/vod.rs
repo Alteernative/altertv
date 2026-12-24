@@ -109,22 +109,25 @@ pub fn has_categories(c: &Connection, source_id: i64, kind: Kind) -> rusqlite::R
 
 pub fn write_categories(c: &Connection, source_id: i64, kind: Kind, cats: &[(i64, String)]) -> rusqlite::Result<()> {
     let keep: Vec<String> = cats.iter().map(|(id, _)| id.to_string()).collect();
-    c.execute(
+    let tx = c.unchecked_transaction()?;
+    tx.execute(
         &format!(
             "DELETE FROM vod_categories WHERE source_id=? AND kind=? AND ext_id NOT IN ({})",
             if keep.is_empty() { "NULL".to_string() } else { keep.join(",") }
         ),
         params![source_id, kind.as_str()],
     )?;
-    let mut st = c.prepare(
-        "INSERT INTO vod_categories(source_id, kind, ext_id, name, dn, cc, sort) VALUES(?,?,?,?,?,?,?)
-         ON CONFLICT(source_id, kind, ext_id) DO UPDATE SET name=excluded.name, dn=excluded.dn, cc=excluded.cc, sort=excluded.sort",
-    )?;
-    for (i, (id, name)) in cats.iter().enumerate() {
-        let (cc, dn) = clean_group(name);
-        st.execute(params![source_id, kind.as_str(), id, name, dn, cc, i as i64])?;
+    {
+        let mut st = tx.prepare(
+            "INSERT INTO vod_categories(source_id, kind, ext_id, name, dn, cc, sort) VALUES(?,?,?,?,?,?,?)
+             ON CONFLICT(source_id, kind, ext_id) DO UPDATE SET name=excluded.name, dn=excluded.dn, cc=excluded.cc, sort=excluded.sort",
+        )?;
+        for (i, (id, name)) in cats.iter().enumerate() {
+            let (cc, dn) = clean_group(name);
+            st.execute(params![source_id, kind.as_str(), id, name, dn, cc, i as i64])?;
+        }
     }
-    Ok(())
+    tx.commit()
 }
 
 pub struct NewItem {

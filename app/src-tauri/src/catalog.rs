@@ -291,14 +291,18 @@ mod group_tests {
 }
 
 pub fn set_groups_hidden(c: &Connection, source_id: i64, ext_ids: &[String], hidden: bool) -> rusqlite::Result<usize> {
-    let mut st = c.prepare(
-        "INSERT INTO group_prefs(source_id, ext_id, hidden) VALUES(?,?,?)
-         ON CONFLICT(source_id, ext_id) DO UPDATE SET hidden=excluded.hidden",
-    )?;
+    let tx = c.unchecked_transaction()?;
     let mut n = 0;
-    for e in ext_ids {
-        n += st.execute(params![source_id, e, hidden as i64])?;
+    {
+        let mut st = tx.prepare(
+            "INSERT INTO group_prefs(source_id, ext_id, hidden) VALUES(?,?,?)
+             ON CONFLICT(source_id, ext_id) DO UPDATE SET hidden=excluded.hidden",
+        )?;
+        for e in ext_ids {
+            n += st.execute(params![source_id, e, hidden as i64])?;
+        }
     }
+    tx.commit()?;
     Ok(n)
 }
 
@@ -542,20 +546,23 @@ pub fn epg_range(c: &Connection) -> rusqlite::Result<EpgRange> {
 }
 
 pub fn toggle_favourite(c: &Connection, source_id: i64, key: &str) -> rusqlite::Result<bool> {
-    let n = c.execute("DELETE FROM favourites WHERE source_id=? AND ext_key=?", params![source_id, key])?;
+    let tx = c.unchecked_transaction()?;
+    let n = tx.execute("DELETE FROM favourites WHERE source_id=? AND ext_key=?", params![source_id, key])?;
     if n == 0 {
-        c.execute("INSERT INTO favourites(source_id, ext_key, added) VALUES(?,?,unixepoch('subsec')*1000)", params![source_id, key])?;
+        tx.execute("INSERT INTO favourites(source_id, ext_key, added) VALUES(?,?,unixepoch('subsec')*1000)", params![source_id, key])?;
     }
+    tx.commit()?;
     Ok(n == 0)
 }
 
 pub fn touch_recent(c: &Connection, source_id: i64, key: &str) -> rusqlite::Result<()> {
-    c.execute(
+    let tx = c.unchecked_transaction()?;
+    tx.execute(
         "INSERT INTO recent(source_id, ext_key, at) VALUES(?,?,unixepoch('subsec')*1000) ON CONFLICT DO UPDATE SET at=excluded.at",
         params![source_id, key],
     )?;
-    c.execute("DELETE FROM recent WHERE rowid NOT IN (SELECT rowid FROM recent ORDER BY at DESC LIMIT 30)", [])?;
-    Ok(())
+    tx.execute("DELETE FROM recent WHERE rowid NOT IN (SELECT rowid FROM recent ORDER BY at DESC LIMIT 30)", [])?;
+    tx.commit()
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -584,12 +591,14 @@ pub fn clear_reminders(c: &Connection, channel: Option<(i64, &str)>) -> rusqlite
 }
 
 pub fn toggle_reminder(c: &Connection, r: &Reminder) -> rusqlite::Result<bool> {
-    let n = c.execute("DELETE FROM reminders WHERE source_id=? AND ext_key=? AND start=?", params![r.source_id, r.key, r.start])?;
+    let tx = c.unchecked_transaction()?;
+    let n = tx.execute("DELETE FROM reminders WHERE source_id=? AND ext_key=? AND start=?", params![r.source_id, r.key, r.start])?;
     if n == 0 {
-        c.execute(
+        tx.execute(
             "INSERT INTO reminders(source_id, ext_key, start, stop, title) VALUES(?,?,?,?,?)",
             params![r.source_id, r.key, r.start, r.stop, r.title],
         )?;
     }
+    tx.commit()?;
     Ok(n == 0)
 }
