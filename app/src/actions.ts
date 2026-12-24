@@ -766,18 +766,19 @@ async function restoreLast(moved: () => boolean, played: () => boolean): Promise
   const ref = raw ? parseLastChannel(raw) : null;
   if (!ref) return false;
   const c = await api.channelByKey(ref.sourceId, ref.key);
-  if (!c || c.group == null || !moved()) return false;
-  if (!(await loadChannels({ kind: "group", id: c.group }, { ft: get().now, select: ref, progId: null, still: moved }))) return false;
+  const untouched = () => moved() && played();
+  if (!c || c.group == null || !untouched()) return false;
+  if (!(await loadChannels({ kind: "group", id: c.group }, { ft: get().now, select: ref, progId: null, still: untouched }))) return false;
   const picked = get().channels[get().row];
   if (!picked || picked.id !== c.id) return false;
-  if (played()) await tune(picked);
+  await tune(picked);
   return true;
 }
 
-async function pickStartRow(moved: () => boolean) {
+async function pickStartRow(untouched: () => boolean) {
   const { channels, row, now } = get();
   await ensureEpg(channels, now, now + 1);
-  if (!moved() || get().channels !== channels || get().row !== row) return;
+  if (!untouched() || get().channels !== channels || get().row !== row) return;
   const first = channels.find(c => progAt(c, now));
   if (!first) return;
   requestScrollToSelection("row");
@@ -898,17 +899,22 @@ export async function checkForUpdate(manual: boolean) {
 
 let consBusy = false;
 let consFreshAfter = false;
+let consAsked = false;
 
-export async function refreshConnections(fresh: boolean) {
+export async function refreshConnections(fresh: boolean, asked = false) {
+  if (asked) consAsked = true;
   if (consBusy) {
     if (fresh) consFreshAfter = true;
     return;
   }
   consBusy = true;
+  const report = consAsked;
+  consAsked = false;
   try {
     set({ cons: await api.currentConnections(fresh) });
   } catch (e) {
-    console.error("the connections in use could not be checked", e);
+    if (report) toast(`Couldn't check the connections in use: ${errText(e)}`);
+    else console.error("the connections in use could not be checked", e);
     set({ cons: null });
   } finally {
     consBusy = false;
@@ -1057,7 +1063,7 @@ export async function init() {
   for (const src of sources) {
     if (!src.lastRefresh && !src.importing) api.refreshSource(src.id, true).catch(e => toast(errText(e)));
   }
-  if (!restored) await pickStartRow(moved);
+  if (!restored) await pickStartRow(() => moved() && played());
 }
 
 export { ensureEpg };

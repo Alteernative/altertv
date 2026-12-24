@@ -156,7 +156,7 @@ function ConnectionCounter() {
     <button
       className={cx("cons-pill", full && !cons.thisDevice && !cons.recentOwn && "full")}
       title="Connections in use on your account, according to your provider; it can take a minute to update. Click to check again."
-      onClick={() => refreshConnections(true)}
+      onClick={() => refreshConnections(true, true)}
     >
       <b>{cons.active} / {cons.max}</b> Connections in use{who}
     </button>
