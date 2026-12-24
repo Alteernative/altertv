@@ -10,8 +10,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - Removing a playlist can no longer leave the database in a state where later changes are lost. It is refused while
   the playlist refreshes or one of its recordings runs; its scheduled recordings are cancelled, finished ones kept.
 - An empty or broken answer from the provider no longer wipes what was saved: an expired or rejected login fails
-  the refresh, and an empty channel list, guide or category list, or a page that is not a playlist, keeps the
-  saved data. The refresh message says what was kept.
+  the refresh, and an empty channel list, guide or category list (live, movies or series), or a page that is not
+  a playlist, keeps the saved data. The refresh message says what was kept.
 - Logins containing & # % ? / or spaces work (they are encoded in every provider address).
 - Channels without a known category appear in an "Uncategorised" group instead of nowhere.
 - M3U playlists no longer show a catch-up badge for catch-up that cannot play yet.
@@ -31,8 +31,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   - older recordings stay listed and usable however many there are, and a slow recordings drive no longer slows
     the app;
   - stopping or cancelling a recording only says so when it worked, and errors are shown instead of dropped;
-  - a scheduled recording that starts while a movie or episode plays no longer overwrites its resume position.
+  - a scheduled recording that starts while a movie or episode plays no longer overwrites its resume position;
+  - the size of a running recording grows as it records, and a recording whose parts could not be joined says
+    why and can still be shown in its folder.
 - Picture in picture only reports that it is on once it is, and leaving it always brings the window back.
+- Moving through groups or channels quickly no longer lets a slow, older answer replace the newer one (channel
+  list, guide, programme details, movie and series pages and categories).
+- After a list reloads (for example Recently watched after tuning), the same channel stays selected instead of
+  whichever channel took its place.
+- Start-up keeps the last channel selected with the guide on the current time, and a damaged saved channel no
+  longer stops the app from starting.
+- Esc, closing the player or hiding to the tray cancels a pending number-key or arrow zap.
+- Menu and keyboard actions that fail now say so instead of doing nothing.
+- Posters and logos that fail to load show their placeholder without breaking the page.
+- The guide lands on the right row the first time at every density; the player's top bar no longer draws a line
+  across the video; Stream info's uptime counts from when the stream started.
+- Recordings, playlists and reminder counts update from the app's own events instead of checking every few
+  seconds; playlist cards show when a refresh or a catalogue update starts and ends.
+- A requested connections check is no longer dropped while another one runs; the sidebar follows its real slide
+  (including with animations off); the recording countdown no longer shows "0 s" for a moment.
 
 ## [0.6.8] - 2026-12-23
 
