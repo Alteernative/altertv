@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { imgSrc } from "../util";
 
 const PATHS: Record<string, string> = {
@@ -46,11 +46,17 @@ export function Icon({ id, sm, fill, className }: { id: keyof typeof PATHS | str
   );
 }
 
-export function Logo({ c, className = "logo" }: { c: { ini: string; logo: string | null }; className?: string }) {
+export function Img({ src, fallback, className, lazy }: { src: string | null | undefined; fallback: ReactNode; className?: string; lazy?: boolean }) {
+  const url = imgSrc(src);
   const [failed, setFailed] = useState<string | null>(null);
+  if (!url || url === failed) return fallback;
+  return <img className={className} loading={lazy ? "lazy" : undefined} src={url} alt="" onError={() => setFailed(url)} />;
+}
+
+export function Logo({ c, className = "logo" }: { c: { ini: string; logo: string | null }; className?: string }) {
   return (
     <span className={className} data-i={c.ini}>
-      {c.logo && c.logo !== failed ? <img loading="lazy" src={imgSrc(c.logo)} alt="" onError={() => setFailed(c.logo)} /> : null}
+      <Img src={c.logo} lazy fallback={null} />
     </span>
   );
 }

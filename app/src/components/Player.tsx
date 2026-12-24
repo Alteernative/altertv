@@ -6,8 +6,8 @@ import { playNext } from "../vod";
 import { nextAfter, progAt } from "../epg";
 import { pokePlayerUI } from "../keys";
 import { useStore, type PlayerUI } from "../store";
-import { cx, errText, fmt, hms, imgSrc, IS_MAC } from "../util";
-import { Icon, Logo } from "./Icon";
+import { cx, errText, fmt, hms, IS_MAC } from "../util";
+import { Icon, Img, Logo } from "./Icon";
 
 const CODEC: Record<string, string> = {
   h264: "H.264", hevc: "HEVC", av1: "AV1", mpeg2video: "MPEG-2", aac: "AAC", ac3: "AC3", eac3: "E-AC3", truehd: "TrueHD",
@@ -274,7 +274,7 @@ function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
   const paused = st?.props.pause === "yes";
   return (
     <div className="bar vod-bar" onClick={e => e.stopPropagation()}>
-      {v.poster ? <img className="thumb" src={imgSrc(v.poster)} alt="" onError={e => e.currentTarget.remove()} /> : <span className="thumb" />}
+      <Img className="thumb" src={v.poster} fallback={<span className="thumb" />} />
       <div style={{ minWidth: 0 }}>
         <div className="chn">
           <span className="badge q">{v.kind === "movie" ? "Movie" : "Episode"}</span>

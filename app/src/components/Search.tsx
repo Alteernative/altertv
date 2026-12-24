@@ -4,8 +4,8 @@ import { loadChannels, openSettingsAt, setView, tune } from "../actions";
 import { openDetail, openVodView } from "../vod";
 import { requestScrollToSelection } from "../scroll";
 import { get, set, useStore } from "../store";
-import { cx, errText, fmt, fmtDay, fold, imgSrc } from "../util";
-import { Icon, Logo } from "./Icon";
+import { cx, errText, fmt, fmtDay, fold } from "../util";
+import { Icon, Img, Logo } from "./Icon";
 
 const TITLES: Record<string, string> = { channels: "Channels", groups: "Groups", now: "On now", upcoming: "Upcoming", catchup: "Catchup" };
 
@@ -28,6 +28,13 @@ function Hl({ text, q }: { text: string; q: string }) {
 }
 
 type SHit = Hit | { type: "vod"; item: VodItem };
+
+function hitKey(h: SHit) {
+  if (h.type === "vod") return `vod:${h.item.kind}:${h.item.sourceId}:${h.item.id}`;
+  if (h.type === "group") return `group:${h.id}`;
+  if (h.type === "channel") return `channel:${h.channel.id}`;
+  return `programme:${h.channel.id}:${h.prog[0]}`;
+}
 
 async function openHit(h: SHit) {
   set({ search: false });
@@ -177,7 +184,7 @@ export function Search() {
               </h5>
               {s.items.map(h => {
                 const i = idx++;
-                return <Row key={i} h={h} kf={i === kf} q={q} now={now} onOpen={() => openHit(h)} />;
+                return <Row key={hitKey(h)} h={h} kf={i === kf} q={q} now={now} onOpen={() => openHit(h)} />;
               })}
             </div>
           ))}
@@ -198,7 +205,7 @@ function Row({ h, kf, q, now, onOpen }: { h: SHit; kf: boolean; q: string; now: 
     const it = h.item;
     return (
       <button className={cx("sr vod-sr", kf && "kf")} onClick={onOpen}>
-        {it.poster ? <img className="logo" src={imgSrc(it.poster)} alt="" onError={e => (e.currentTarget.style.visibility = "hidden")} /> : <span className="gi"><Icon id={it.kind === "movie" ? "film" : "layers"} sm /></span>}
+        <Img className="logo" src={it.poster} fallback={<span className="gi"><Icon id={it.kind === "movie" ? "film" : "layers"} sm /></span>} />
         <span style={{ minWidth: 0 }}><b><Hl text={it.title} q={q} /></b><small>{[it.kind === "movie" ? "Movie" : "Series", it.year, it.genre?.split(",")[0]].filter(Boolean).join(" · ")}</small></span>
         <span className="r">{it.quality && <span className="badge q">{it.quality}</span>}{it.cc && <span className="flag">{it.cc}</span>}</span>
       </button>
