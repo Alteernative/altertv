@@ -4,6 +4,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Changed
+- Updates: AlterTV now checks that your macOS is recent enough before offering a new version, and says which one is
+  needed. This version still runs on macOS 11 or newer; the next ones will need macOS 15. Older copies of AlterTV
+  update to this version first.
+
 ### Fixed
 - Refreshing the guide no longer blocks the app: saving a favourite, a watch position or a setting during a guide
   refresh used to fail with "database is locked". The new guide is written in small steps and switched in at once.
@@ -24,7 +29,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   - a short network drop no longer ends a live recording: it carries on into a new part when the stream
     reconnects, and the parts are joined at the end;
   - a catch-up recording counts as done only when the whole show came through, and says how far it got
-    otherwise;
+    otherwise; a stream that never played is marked as failed instead of saved;
+  - pressing a channel number or arrow just before a scheduled recording starts no longer stops that recording,
+    and neither does pressing Enter on the show being recorded;
   - joining the parts of a paused or reconnected recording is safe if the app or the PC stops halfway, and it is
     finished at the next start; quitting during a recording no longer leaves parts that cannot be played;
   - scheduled recordings keep recording the right channel after a playlist refresh;
@@ -33,7 +40,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   - stopping or cancelling a recording only says so when it worked, and errors are shown instead of dropped;
   - a scheduled recording that starts while a movie or episode plays no longer overwrites its resume position;
   - the size of a running recording grows as it records, and a recording whose parts could not be joined says
-    why and can still be shown in its folder.
+    why, can still be shown in its folder, and is joined again when you play it.
 - Picture in picture only reports that it is on once it is, and leaving it always brings the window back.
 - Windows: the video stays behind the app's controls even when its window is slow to appear (the app no longer
   searches for it and gives up after 2 seconds).
@@ -44,7 +51,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 - Start-up keeps the last channel selected with the guide on the current time, and a damaged saved channel no
   longer stops the app from starting.
 - Esc, closing the player or hiding to the tray cancels a pending number-key or arrow zap.
-- Menu and keyboard actions that fail now say so instead of doing nothing.
+- Actions that fail now say so instead of doing nothing, whether they come from a button, a menu or a key. If a
+  stream could not be stopped, the player says so instead of looking stopped.
 - Posters and logos that fail to load show their placeholder without breaking the page.
 - The guide lands on the right row the first time at every density; the player's top bar no longer draws a line
   across the video; Stream info's uptime counts from when the stream started.
