@@ -99,7 +99,7 @@ function Preview() {
             )}
             {catchup && <div className="cu-prog" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>}
             <div className="ov">
-              {catchup ? <span className="badge cu">↺ Catch-up</span> : <span className="badge live">Live</span>}
+              {catchup ? <span className="badge cu">↺ Catch-up</span> : playState !== "error" && <span className="badge live">Live</span>}
               <b>
                 {playing.num} {playing.dn}
               </b>

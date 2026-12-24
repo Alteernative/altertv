@@ -443,7 +443,7 @@ export function Player() {
                   <span className="badge catch">
                     <Icon id="catchup" sm /> Catchup
                   </span>
-                ) : (
+                ) : playState !== "error" && (
                   <span className="badge live">Live</span>
                 )}
                 {activeRec != null && <span className={cx("badge rec", recPaused && "paused")}>{recPaused ? "Paused" : "REC"}</span>}
