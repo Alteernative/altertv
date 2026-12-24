@@ -14,10 +14,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
   covering the volume button.
 - Settings › Groups & channels: the handle to move a row is larger and always visible.
 - Updates: AlterTV now checks that your macOS is recent enough before offering a new version, and says which one is
-  needed. This version can still be installed on macOS 11 or newer, but video may not play before macOS 15, which
-  the next ones will need. Older copies of AlterTV update to this version first.
-
-### Fixed
+  needed. This version still installs on macOS 11 or newer, but its video libraries are built for macOS 26, so video
+  may not play on an older macOS. The next versions will need macOS 15 or newer. Older copies of AlterTV update to
+  this version first.
 - Refreshing the guide no longer blocks the app: saving a favourite, a watch position or a setting during a guide
   refresh used to fail with "database is locked". The new guide is written in small steps and switched in at once.
 - Removing a playlist can no longer leave the database in a state where later changes are lost. It is refused while
