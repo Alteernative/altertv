@@ -1049,7 +1049,7 @@ export async function init() {
   on.playerStats(st => {
     if (!isShown(st.request)) return;
     const pt = netPoint(st);
-    set(s => ({ stats: st, net: [...(s.stats ? s.net : []), pt].slice(-NET_KEEP) }));
+    set(s => ({ stats: st, statsAt: Date.now(), net: [...(s.stats ? s.net : []), pt].slice(-NET_KEEP) }));
     onVodStats(st);
   });
   window.setInterval(() => {

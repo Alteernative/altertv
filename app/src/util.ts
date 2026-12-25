@@ -18,6 +18,12 @@ export const fmt = (t: number) =>
 export const fmtDay = (t: number) =>
   new Date(t * 1000).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 
+const CODEC: Record<string, string> = {
+  h264: "H.264", hevc: "HEVC", av1: "AV1", mpeg2video: "MPEG-2", aac: "AAC", ac3: "AC3", eac3: "E-AC3", truehd: "TrueHD",
+  dts: "DTS", mp2: "MP2", mp3: "MP3", opus: "Opus", hdmv_pgs_subtitle: "PGS", ass: "ASS", subrip: "SRT", dvb_subtitle: "DVB", dvb_teletext: "Teletext",
+};
+export const codecName = (c?: string) => (c ? CODEC[c] ?? c.toUpperCase() : "");
+
 export const mins = (s: number) => Math.round(s / 60);
 
 export const hms = (s: number) => {

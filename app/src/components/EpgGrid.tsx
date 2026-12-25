@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Channel, Prog } from "../api";
 import { activate } from "../keys";
 import { channelMenu, hasReminder, moveChannel, NO_PROG, openMenu, reminderMenu, rowProgs, safely, selected, tune, userMoved, windowRange } from "../actions";
@@ -50,12 +50,11 @@ export function EpgGrid() {
   const X = useCallback((t: number) => ((Math.max(W0, Math.min(W1, t)) - W0) / 60) * PPM, [W0, W1]);
   const width = ((W1 - W0) / 60) * PPM;
 
-  useLayoutEffect(() => {
-    setDims(d => {
-      const n = readDims();
-      return n.rowH === d.rowH && n.chanW === d.chanW && n.head === d.head && n.gap === d.gap ? d : n;
-    });
-  }, [density]);
+  const [measuredFor, setMeasuredFor] = useState(density);
+  if (measuredFor !== density) {
+    setMeasuredFor(density);
+    setDims(readDims());
+  }
 
   useEffect(() => {
     const el = ref.current;
@@ -66,13 +65,14 @@ export function EpgGrid() {
   }, []);
 
   const groupKey = `${JSON.stringify(group)}|${W0}`;
-  useLayoutEffect(() => {
+  const showSelection = useEffectEvent(() => {
     const el = ref.current;
     if (!el) return;
     el.scrollTop = Math.max(0, row * dims.rowH - (el.clientHeight - dims.head) / 3);
     el.scrollLeft = Math.max(0, X(get().ft) - NOW_LEAD);
     setVp(measure(el));
-  }, [groupKey]);
+  });
+  useLayoutEffect(() => showSelection(), [groupKey]);
 
   const r0 = vp ? Math.max(0, Math.floor((vp.top - dims.head) / dims.rowH) - OVERSCAN_ROWS) : 0;
   const r1 = vp ? Math.min(channels.length, Math.ceil((vp.top + vp.h) / dims.rowH) + OVERSCAN_ROWS) : 0;

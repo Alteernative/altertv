@@ -2,12 +2,11 @@ import { useEffect, useRef } from "react";
 import type { ContinueItem, Episode, MovieDetail, Resume, SeriesDetail, Tech, VodItem } from "../api";
 import { openMenu, safely } from "../actions";
 import { useStore } from "../store";
-import { cx, hms, imgSrc } from "../util";
+import { codecName, cx, hms, imgSrc } from "../util";
 import {
   refreshContinue, closeDetail, epCode, openDetail, playEpisode, playMovie, resumeEpisode, selectCategory, setSeason, setSort, showMore, SORTS, toggleWatched,
 } from "../vod";
 import { Icon, Img } from "./Icon";
-import { codecName } from "./Player";
 
 const resLabel = (t: Tech) => {
   const w = t.width ?? 0, h = t.height ?? 0;
