@@ -207,7 +207,7 @@ disk. There are no accounts and no telemetry.
 
 ## Status
 
-AlterTV is young (version 0.5) and developed by one person. Windows is the
+AlterTV is young and developed by one person. Windows is the
 main platform; the macOS build is newer and less tested. Known shortcuts and
 limitations are listed in [`app/README.md`](app/README.md#shortcuts-taken-must-be-replaced-or-hardened),
 and changes in [`CHANGELOG.md`](CHANGELOG.md).
