@@ -6,17 +6,12 @@ import { playNext } from "../vod";
 import { nextAfter, progAt } from "../epg";
 import { pokePlayerUI } from "../keys";
 import { useStore, type PlayerUI } from "../store";
-import { cx, errText, fmt, hms, IS_MAC } from "../util";
+import { codecName, cx, errText, fmt, hms, IS_MAC } from "../util";
 import { Icon, Img, Logo } from "./Icon";
 
-const CODEC: Record<string, string> = {
-  h264: "H.264", hevc: "HEVC", av1: "AV1", mpeg2video: "MPEG-2", aac: "AAC", ac3: "AC3", eac3: "E-AC3", truehd: "TrueHD",
-  dts: "DTS", mp2: "MP2", mp3: "MP3", opus: "Opus", hdmv_pgs_subtitle: "PGS", ass: "ASS", subrip: "SRT", dvb_subtitle: "DVB", dvb_teletext: "Teletext",
-};
 const LANG: Record<string, string> = { fra: "Français", fre: "Français", fr: "Français", eng: "English", en: "English", ger: "Deutsch", deu: "Deutsch", spa: "Español", ita: "Italiano", ara: "العربية" };
 const chTxt = (n?: number) => (n ? ({ 1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1" } as Record<number, string>)[n] ?? `${n} ch` : "");
 const num = (v: unknown) => (v == null || v === "" ? NaN : Number(v));
-export const codecName = (c?: string) => (c ? CODEC[c] ?? c.toUpperCase() : "");
 const trackLabel = (t: Track) =>
   [t.title || (t.lang ? LANG[t.lang] ?? t.lang : `Track ${t.id}`), codecName(t.codec), t.type === "audio" ? chTxt(t["demux-channel-count"]) : ""]
     .filter(Boolean)
@@ -94,6 +89,7 @@ function NetChart() {
 
 function Stats({ st }: { st: PlayerStats | null }) {
   const start = useStore(s => s.playStart);
+  const statsAt = useStore(s => s.statsAt);
   const detail = useStore(s => s.playDetail);
   const p = st?.props ?? {};
   const tracks = st?.props["track-list"] ?? [];
@@ -159,7 +155,7 @@ function Stats({ st }: { st: PlayerStats | null }) {
         </>)}
         {sec("Source", <>
           {row("Container", String(p["file-format"] ?? ""))}
-          {row("Uptime", start == null ? "" : hms((Date.now() - start) / 1000))}
+          {row("Uptime", start == null || statsAt == null ? "" : hms((statsAt - start) / 1000))}
           {row("Last error", detail ?? "", "live")}
         </>)}
       </div>
@@ -361,6 +357,7 @@ function Ended({ P }: { P: PlayerUI }) {
 
 export function Player() {
   const P = useStore(s => s.player);
+  const open = P != null;
   const st = useStore(s => s.stats);
   const now = useStore(s => s.now);
   const channels = useStore(s => s.channels);
@@ -374,8 +371,8 @@ export function Player() {
     if (P?.list) listRef.current?.querySelector(".ci.kf")?.scrollIntoView({ block: "nearest" });
   }, [P?.list, P?.lf]);
   useEffect(() => {
-    if (P) pokePlayerUI();
-  }, [!!P]);
+    if (open) pokePlayerUI();
+  }, [open]);
   if (!P) return null;
   const c = P.channel;
   const list = P.mode === "live" ? channels : [];
@@ -496,7 +493,7 @@ export function Player() {
                   <Icon id="list" />
                 </button>
               )}
-{IS_MAC && (
+              {IS_MAC && (
                 <button className="icon-btn" onClick={() => togglePip()} aria-label="Picture in picture (W)" title="Picture in picture (W)">
                   <Icon id="pip" />
                 </button>

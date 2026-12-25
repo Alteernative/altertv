@@ -117,7 +117,7 @@ export function Search() {
           setVodErr(errText(e));
         },
       );
-      api.search(q, cc, now).then(
+      api.search(q, cc, get().now).then(
         r => {
           if (id === seq.current) {
             setRes(r);
@@ -146,6 +146,7 @@ export function Search() {
     ].filter(s => s.items.length);
   }, [q, res, recent, favs, vodHits]);
   const flat = sections.flatMap(s => s.items);
+  const starts = sections.map((_, i) => sections.slice(0, i).reduce((n, s) => n + s.items.length, 0));
 
   useEffect(() => {
     box.current?.querySelector(".sr.kf")?.scrollIntoView({ block: "nearest" });
@@ -165,12 +166,6 @@ export function Search() {
       setKf(k => Math.max(0, k - 1));
     } else if (e.key === "Tab") {
       e.preventDefault();
-      let i = 0;
-      const starts = sections.map(s => {
-        const st = i;
-        i += s.items.length;
-        return st;
-      });
       setKf(k => starts.find(s => s > k) ?? starts[0] ?? 0);
     } else if (e.key === "Enter") {
       e.preventDefault();
@@ -178,7 +173,6 @@ export function Search() {
     }
   };
 
-  let idx = 0;
   return (
     <div className="search" onMouseDown={e => e.target === e.currentTarget && set({ search: false })}>
       <div className="sbox" role="dialog" aria-label="Search" ref={box}>
@@ -201,16 +195,15 @@ export function Search() {
           {err && <div className="empty-s">{err}</div>}
           {vodErr && q.trim() && <div className="empty-s">Movies &amp; series: {vodErr}</div>}
           {!err && q.trim() && res && !sections.length && <div className="empty-s">No results for “{q}”</div>}
-          {sections.map(s => (
+          {sections.map((s, section) => (
             <div key={s.title}>
               <h5>
                 {s.title}
                 {s.total > s.items.length && <span>· {s.more ? `${s.total}+` : s.total} results</span>}
               </h5>
-              {s.items.map(h => {
-                const i = idx++;
-                return <Row key={hitKey(h)} h={h} kf={i === kf} q={q} now={now} onOpen={() => safely(openHit, h)} />;
-              })}
+              {s.items.map((h, i) => (
+                <Row key={hitKey(h)} h={h} kf={starts[section] + i === kf} q={q} now={now} onOpen={() => safely(openHit, h)} />
+              ))}
             </div>
           ))}
         </div>

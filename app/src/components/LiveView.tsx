@@ -13,26 +13,18 @@ import { Icon, Logo } from "./Icon";
 const descCache = new Map<number, string>();
 
 function useDescription(id: number | undefined) {
-  const [text, setText] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<{ id: number; text: string } | null>(null);
   useEffect(() => {
-    if (id == null || id === NO_PROG) {
-      setText(null);
-      return;
-    }
-    if (descCache.has(id)) {
-      setText(descCache.get(id)!);
-      return;
-    }
-    setText(null);
+    if (id == null || id === NO_PROG || descCache.has(id)) return;
     let live = true;
     const t = window.setTimeout(() => {
       api.programme(id).then(
         d => {
           descCache.set(id, d?.descr ?? "");
-          if (live) setText(d?.descr ?? "");
+          if (live) setLoaded({ id, text: d?.descr ?? "" });
         },
         e => {
-          if (live) setText(`Couldn't load the description: ${errText(e)}`);
+          if (live) setLoaded({ id, text: `Couldn't load the description: ${errText(e)}` });
         },
       );
     }, 90);
@@ -41,7 +33,8 @@ function useDescription(id: number | undefined) {
       clearTimeout(t);
     };
   }, [id]);
-  return text;
+  if (id == null || id === NO_PROG) return null;
+  return descCache.get(id) ?? (loaded?.id === id ? loaded.text : null);
 }
 
 function Preview() {

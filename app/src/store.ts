@@ -129,6 +129,7 @@ export interface State {
   epgGeneration: number;
   toast: { text: string; id: number } | null;
   stats: PlayerStats | null;
+  statsAt: number | null;
   net: NetPoint[];
   now: number;
   cons: Connections | null;
@@ -182,6 +183,7 @@ let state: State = {
   epgGeneration: 0,
   toast: null,
   stats: null,
+  statsAt: null,
   net: [],
   now: nowS(),
   cons: null,
