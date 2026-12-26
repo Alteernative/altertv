@@ -4,6 +4,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.10] - 2026-12-26
+
+### Changed
+- The channel list in the player opens and scrolls much faster in large groups: only the rows on screen are drawn.
+  Rows without a programme are now as tall as rows with one.
+
+### Fixed
+- The channel list in the player shows what is on for every channel that has guide data, not only for channels the
+  guide behind it had already loaded.
+- After a playlist refresh, the channel you are watching stays marked in the player's list and Up/Down carry on from
+  it. Channels no longer get new internal numbers when the provider adds or removes channels.
+- The guide no longer goes blank for a moment when a refresh finishes, and keeps the same time and channel in view
+  when the new guide starts on another day.
+
 ## [0.6.9] - 2026-12-24
 
 ### Added
