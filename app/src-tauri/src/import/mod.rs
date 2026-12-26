@@ -8,7 +8,7 @@ use fetch::{Fetch, FetchError, Resource, SourceAddr};
 use rusqlite::{params, Connection, Transaction};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 #[derive(Serialize, Clone, Debug)]
@@ -85,31 +85,62 @@ struct NewChannel {
 const UNCATEGORISED: &str = "Uncategorised";
 const UNCATEGORISED_EXT: &str = "";
 
+fn saved_ids<K: std::hash::Hash + Eq>(rows: impl Iterator<Item = (K, i64)>) -> HashMap<K, VecDeque<i64>> {
+    let mut m: HashMap<K, VecDeque<i64>> = HashMap::new();
+    for (k, id) in rows {
+        m.entry(k).or_default().push_back(id);
+    }
+    m
+}
+
 fn write_channels(tx: &Transaction, source_id: i64, groups: &[(String, String)], chans: &[NewChannel]) -> rusqlite::Result<(u64, u64)> {
-    tx.execute("DELETE FROM channels WHERE source_id=?", [source_id])?;
-    tx.execute("DELETE FROM groups WHERE source_id=?", [source_id])?;
+    let old_groups: Vec<(String, i64)> = tx
+        .prepare("SELECT ext_id, id FROM groups WHERE source_id=? ORDER BY sort, id")?
+        .query_map([source_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut free_groups = saved_ids(old_groups.iter().cloned());
     let mut gid = HashMap::new();
     {
-        let mut ins = tx.prepare("INSERT INTO groups(source_id, ext_id, name, dn, cc, nn, sort) VALUES(?,?,?,?,?,?,?)")?;
+        let mut put = tx.prepare("INSERT OR REPLACE INTO groups(id, source_id, ext_id, name, dn, cc, nn, sort) VALUES(?,?,?,?,?,?,?,?)")?;
+        let mut put_group = |ext: &str, name: &str, dn: &str, cc: &str, sort: usize| -> rusqlite::Result<()> {
+            let id = free_groups.get_mut(ext).and_then(VecDeque::pop_front);
+            put.execute(params![id, source_id, ext, name, dn, cc, search_norm(name), sort as i64])?;
+            gid.insert(ext.to_string(), tx.last_insert_rowid());
+            Ok(())
+        };
         for (i, (ext, name)) in groups.iter().enumerate() {
             let (cc, dn) = clean_group(name);
-            ins.execute(params![source_id, ext, name, dn, cc, search_norm(name), i as i64])?;
-            gid.insert(ext.clone(), tx.last_insert_rowid());
+            put_group(ext, name, &dn, &cc, i)?;
         }
-        if !gid.contains_key(UNCATEGORISED_EXT) && chans.iter().any(|ch| !gid.contains_key(&ch.group_ext)) {
-            ins.execute(params![source_id, UNCATEGORISED_EXT, UNCATEGORISED, UNCATEGORISED, "", search_norm(UNCATEGORISED), groups.len() as i64])?;
-            gid.insert(UNCATEGORISED_EXT.to_string(), tx.last_insert_rowid());
+        let known: HashSet<&str> = groups.iter().map(|(e, _)| e.as_str()).collect();
+        if !known.contains(UNCATEGORISED_EXT) && chans.iter().any(|ch| !known.contains(ch.group_ext.as_str())) {
+            put_group(UNCATEGORISED_EXT, UNCATEGORISED, UNCATEGORISED, "", groups.len())?;
         }
     }
-    let mut ins = tx.prepare(
-        "INSERT INTO channels(source_id, group_id, ext_key, stream_id, num, name, dn, cc, quality, ini, logo, epg_id, archive_days, url, nn, sort, catchup_url, catchup_correction)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    let group_of = |ch: &NewChannel| gid.get(&ch.group_ext).or_else(|| gid.get(UNCATEGORISED_EXT)).copied();
+    let old: Vec<(i64, String, Option<i64>)> = tx
+        .prepare("SELECT id, ext_key, group_id FROM channels WHERE source_id=? ORDER BY sort, id")?
+        .query_map([source_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut same_group = saved_ids(old.iter().map(|(id, k, g)| ((k.as_str(), *g), *id)));
+    let mut ids: Vec<Option<i64>> = chans.iter().map(|ch| same_group.get_mut(&(ch.ext_key.as_str(), group_of(ch))).and_then(VecDeque::pop_front)).collect();
+    let claimed: HashSet<i64> = ids.iter().flatten().copied().collect();
+    let mut any_group = saved_ids(old.iter().filter(|(id, _, _)| !claimed.contains(id)).map(|(id, k, _)| (k.as_str(), *id)));
+    for (id, ch) in ids.iter_mut().zip(chans) {
+        if id.is_none() {
+            *id = any_group.get_mut(ch.ext_key.as_str()).and_then(VecDeque::pop_front);
+        }
+    }
+    let mut put = tx.prepare(
+        "INSERT OR REPLACE INTO channels(id, source_id, group_id, ext_key, stream_id, num, name, dn, cc, quality, ini, logo, epg_id, archive_days, url, nn, sort, catchup_url, catchup_correction)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     )?;
-    for (i, ch) in chans.iter().enumerate() {
+    for (i, (ch, id)) in chans.iter().zip(&ids).enumerate() {
         let c = clean_channel(&ch.name);
-        ins.execute(params![
+        put.execute(params![
+            id,
             source_id,
-            gid.get(&ch.group_ext).or_else(|| gid.get(UNCATEGORISED_EXT)),
+            group_of(ch),
             ch.ext_key,
             ch.stream_id,
             ch.num,
@@ -127,6 +158,15 @@ fn write_channels(tx: &Transaction, source_id: i64, groups: &[(String, String)],
             ch.catchup.as_ref().map(|c| &c.template),
             ch.catchup.as_ref().map_or(0, |c| c.correction)
         ])?;
+    }
+    let kept: HashSet<i64> = ids.iter().flatten().copied().collect();
+    let mut del = tx.prepare("DELETE FROM channels WHERE id=?")?;
+    for (id, _, _) in old.iter().filter(|(id, _, _)| !kept.contains(id)) {
+        del.execute([id])?;
+    }
+    let mut del = tx.prepare("DELETE FROM groups WHERE id=?")?;
+    for id in free_groups.values().flatten() {
+        del.execute([id])?;
     }
     tx.execute("INSERT INTO channels_fts(channels_fts) VALUES('rebuild')", [])?;
     tx.execute("INSERT INTO groups_fts(groups_fts) VALUES('rebuild')", [])?;
@@ -590,5 +630,120 @@ mod keep_tests {
         let f = xtream();
         f.set("LiveStreams", "[]");
         assert_eq!(refresh(&p, 1, false, &f, &|_| {}).unwrap().channels, 0);
+    }
+
+    fn streams(list: &[(i64, &str, &str)]) -> String {
+        let v: Vec<_> = list
+            .iter()
+            .map(|(id, name, cat)| serde_json::json!({"stream_id": id, "name": name, "category_id": cat, "epg_channel_id": format!("{name}.fr"), "stream_icon": format!("http://h/{id}.png")}))
+            .collect();
+        serde_json::to_string(&v).unwrap()
+    }
+
+    const CATS: &str = r#"[{"category_id":"1","category_name":"FR | NEWS"},{"category_id":"2","category_name":"FR | SPORT"}]"#;
+
+    fn ids(p: &std::path::Path) -> Vec<(String, i64)> {
+        let c = crate::db::open(p).unwrap();
+        let mut st = c.prepare("SELECT name, id FROM channels WHERE source_id=1 ORDER BY sort").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    fn id_of(p: &std::path::Path, name: &str) -> i64 {
+        ids(p).into_iter().find(|(n, _)| n == name).unwrap().1
+    }
+
+    fn rows(p: &std::path::Path) -> Vec<String> {
+        let c = crate::db::open(p).unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT c.ext_key, c.stream_id, c.num, c.name, c.dn, c.cc, c.quality, c.ini, c.logo, c.epg_id, c.archive_days, c.url, c.nn, c.sort,
+                        c.catchup_url, c.catchup_correction, g.ext_id, g.name, g.dn, g.cc, g.nn, g.sort
+                 FROM channels c JOIN groups g ON g.id=c.group_id WHERE c.source_id=1 ORDER BY c.sort",
+            )
+            .unwrap();
+        let n = st.column_count();
+        st.query_map([], |r| Ok((0..n).map(|i| format!("{:?}", r.get_ref(i).unwrap())).collect::<Vec<_>>().join("|"))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    fn live(list: &[(i64, &str, &str)]) -> Canned {
+        let f = xtream();
+        f.set("LiveCategories", CATS);
+        f.set("LiveStreams", &streams(list));
+        f
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_ids_of_unchanged_channels_and_groups() {
+        let p = db("same", "xtream");
+        let list = [(10, "TF1", "1"), (11, "M6", "1"), (12, "BEIN", "2")];
+        refresh(&p, 1, false, &live(&list), &|_| {}).unwrap();
+        let (before, groups) = (ids(&p), count(&p, "SELECT sum(id * 1000 + sort) FROM groups"));
+        refresh(&p, 1, false, &live(&list), &|_| {}).unwrap();
+        assert_eq!(ids(&p), before);
+        assert_eq!(count(&p, "SELECT sum(id * 1000 + sort) FROM groups"), groups);
+    }
+
+    #[test]
+    fn a_changed_list_keeps_ids_and_matches_a_fresh_import() {
+        let p = db("changed", "xtream");
+        refresh(&p, 1, false, &live(&[(10, "TF1", "1"), (11, "M6", "1"), (12, "BEIN", "2"), (13, "ARTE", "1")]), &|_| {}).unwrap();
+        let (tf1, m6, bein) = (id_of(&p, "TF1"), id_of(&p, "M6"), id_of(&p, "BEIN"));
+        let next = [(20, "NEW", "2"), (10, "TF1", "1"), (11, "NOVELAS", "1"), (12, "BEIN", "1")];
+        refresh(&p, 1, false, &live(&next), &|_| {}).unwrap();
+        assert_eq!(id_of(&p, "TF1"), tf1);
+        assert_eq!(id_of(&p, "NOVELAS"), m6);
+        assert_eq!(id_of(&p, "BEIN"), bein);
+        assert_eq!(count(&p, "SELECT count(*) FROM channels WHERE name='ARTE'"), 0);
+        let fresh = db("fresh", "xtream");
+        refresh(&fresh, 1, false, &live(&next), &|_| {}).unwrap();
+        assert_eq!(rows(&p), rows(&fresh));
+        let c = crate::db::open(&p).unwrap();
+        let found = |q: &str| -> i64 { c.query_row("SELECT count(*) FROM channels_fts WHERE channels_fts MATCH ?", [q], |r| r.get(0)).unwrap() };
+        assert_eq!(found("novelas"), 1);
+        assert_eq!(found("arte"), 0);
+        c.execute("INSERT INTO channels_fts(channels_fts) VALUES('integrity-check')", []).unwrap();
+        c.execute("INSERT INTO groups_fts(groups_fts) VALUES('integrity-check')", []).unwrap();
+    }
+
+    #[test]
+    fn the_same_key_in_two_groups_or_twice_in_one_keeps_each_id() {
+        let p = db("dups", "xtream");
+        let list = [(10, "TF1", "1"), (10, "TF1", "2"), (11, "M6", "1"), (11, "M6", "1")];
+        refresh(&p, 1, false, &live(&list), &|_| {}).unwrap();
+        let c = crate::db::open(&p).unwrap();
+        let by_group = |c: &Connection| -> Vec<(String, String, i64)> {
+            let mut st = c.prepare("SELECT c.name, g.ext_id, c.id FROM channels c JOIN groups g ON g.id=c.group_id ORDER BY c.sort").unwrap();
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        let before = by_group(&c);
+        refresh(&p, 1, false, &live(&[(10, "TF1", "2"), (11, "M6", "1"), (10, "TF1", "1"), (11, "M6", "1")]), &|_| {}).unwrap();
+        let after = by_group(&c);
+        let id = |v: &[(String, String, i64)], n: &str, g: &str| v.iter().filter(|x| x.0 == n && x.1 == g).map(|x| x.2).collect::<Vec<_>>();
+        assert_eq!(id(&after, "TF1", "1"), id(&before, "TF1", "1"));
+        assert_eq!(id(&after, "TF1", "2"), id(&before, "TF1", "2"));
+        assert_eq!(id(&after, "M6", "1"), id(&before, "M6", "1"));
+    }
+
+    #[test]
+    fn a_removed_channel_id_is_not_given_to_a_new_channel() {
+        let p = db("reuse", "xtream");
+        refresh(&p, 1, false, &live(&[(10, "TF1", "1"), (11, "M6", "1")]), &|_| {}).unwrap();
+        let m6 = id_of(&p, "M6");
+        refresh(&p, 1, false, &live(&[(10, "TF1", "1"), (12, "ARTE", "1")]), &|_| {}).unwrap();
+        assert_ne!(id_of(&p, "ARTE"), m6);
+    }
+
+    #[test]
+    fn another_source_is_left_alone() {
+        let p = db("two", "xtream");
+        crate::db::open(&p).unwrap().execute("INSERT INTO sources(id, kind, name, url) VALUES(2, 'm3u', 'b', 'http://x')", []).unwrap();
+        let other = Canned::new(&[("Playlist", "#EXTM3U\n#EXTINF:-1 group-title=\"News\",TF1\nhttp://h/1.ts\n")]);
+        refresh(&p, 2, false, &other, &|_| {}).unwrap();
+        let theirs = count(&p, "SELECT sum(id) * 1000 + count(*) FROM channels WHERE source_id=2");
+        let groups = count(&p, "SELECT sum(id) * 1000 + count(*) FROM groups WHERE source_id=2");
+        refresh(&p, 1, false, &live(&[(10, "TF1", "1")]), &|_| {}).unwrap();
+        refresh(&p, 1, false, &live(&[(11, "M6", "2")]), &|_| {}).unwrap();
+        assert_eq!(count(&p, "SELECT sum(id) * 1000 + count(*) FROM channels WHERE source_id=2"), theirs);
+        assert_eq!(count(&p, "SELECT sum(id) * 1000 + count(*) FROM groups WHERE source_id=2"), groups);
     }
 }
