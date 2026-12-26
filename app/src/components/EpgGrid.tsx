@@ -6,7 +6,7 @@ import { catchupOk, ensureEpg } from "../epg";
 import { get, set, useStore } from "../store";
 import { startRowDrag } from "../drag";
 import { NOW_EVENT, takeScrollRequest } from "../scroll";
-import { cx, fmt, fmtDay } from "../util";
+import { cssPx, cx, fmt, fmtDay } from "../util";
 import { Icon, Logo } from "./Icon";
 
 export const PPM = 6.4;
@@ -14,8 +14,6 @@ const NOW_LEAD = 2.2 * 30 * PPM;
 const OVERSCAN_ROWS = 6;
 const TIME_MARGIN = 2 * 3600;
 
-
-const cssPx = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
 
 const readDims = () => ({ rowH: cssPx("--row"), chanW: cssPx("--chan"), head: cssPx("--epg-head"), gap: cssPx("--epg-gap") });
 

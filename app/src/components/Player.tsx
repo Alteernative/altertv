@@ -1,12 +1,12 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type PlayerStats, type Track } from "../api";
 import { closePlayer, openLive, safely, showOf, patchPlayer, setVolume, toast, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
 import { remember as rememberTrack } from "../tracks";
 import { playNext } from "../vod";
-import { nextAfter, progAt } from "../epg";
+import { ensureEpg, nextAfter, progAt } from "../epg";
 import { pokePlayerUI } from "../keys";
 import { useStore, type PlayerUI } from "../store";
-import { codecName, cx, errText, fmt, hms, IS_MAC } from "../util";
+import { codecName, cssPx, cx, errText, fmt, hms, IS_MAC } from "../util";
 import { Icon, Img, Logo } from "./Icon";
 
 const LANG: Record<string, string> = { fra: "Français", fre: "Français", fr: "Français", eng: "English", en: "English", ger: "Deutsch", deu: "Deutsch", spa: "Español", ita: "Italiano", ara: "العربية" };
@@ -355,6 +355,91 @@ function Ended({ P }: { P: PlayerUI }) {
   );
 }
 
+const OVERSCAN_ROWS = 6;
+const EPG_BLOCK = 30;
+
+const ChannelList = memo(function ChannelList() {
+  const open = useStore(s => s.player?.list ?? false);
+  const lf = useStore(s => s.player?.lf ?? 0);
+  const current = useStore(s => s.player?.channel?.id);
+  const channels = useStore(s => s.channels);
+  const now = useStore(s => s.now);
+  const density = useStore(s => s.density);
+  useStore(s => s.epgVersion);
+  const generation = useStore(s => s.epgGeneration);
+  const ref = useRef<HTMLDivElement>(null);
+  const [vp, setVp] = useState<{ top: number; h: number } | null>(null);
+  const [rowH, setRowH] = useState(() => cssPx("--ci"));
+  const [measuredFor, setMeasuredFor] = useState(density);
+  if (measuredFor !== density) {
+    setMeasuredFor(density);
+    setRowH(cssPx("--ci"));
+  }
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setVp({ top: el.scrollTop, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !open) return;
+    const top = lf * rowH;
+    if (top < el.scrollTop) el.scrollTop = top;
+    else if (top + rowH > el.scrollTop + el.clientHeight) el.scrollTop = top + rowH - el.clientHeight;
+    setVp({ top: el.scrollTop, h: el.clientHeight });
+  }, [open, lf, rowH]);
+
+  const r0 = vp ? Math.max(0, Math.floor(vp.top / rowH) - OVERSCAN_ROWS) : 0;
+  const r1 = vp ? Math.min(channels.length, Math.ceil((vp.top + vp.h) / rowH) + OVERSCAN_ROWS) : 0;
+  const rows = open ? channels.slice(r0, r1) : [];
+  const hour = Math.floor(now / 3600) * 3600;
+  const b0 = Math.floor(r0 / EPG_BLOCK) * EPG_BLOCK;
+  const b1 = Math.ceil(r1 / EPG_BLOCK) * EPG_BLOCK;
+  useEffect(() => {
+    const vis = open ? channels.slice(b0, b1) : [];
+    if (vis.length) ensureEpg(vis, hour, hour + 3600);
+  }, [open, channels, b0, b1, hour, generation]);
+
+  return (
+    <div className={cx("clist", open && "open")} onClick={e => e.stopPropagation()}>
+      <header>
+        <Icon id="list" /> Channels<small>{channels.length} channels</small>
+      </header>
+      <div className="items" ref={ref} onScroll={e => setVp({ top: e.currentTarget.scrollTop, h: e.currentTarget.clientHeight })}>
+        {open && (
+          <>
+            <div style={{ height: r0 * rowH }} />
+            {rows.map((x, j) => {
+              const i = r0 + j;
+              const xp = progAt(x, now);
+              return (
+                <button key={x.id} className={cx("ci", x.id === current && "on", i === lf && "kf")} onClick={() => { patchPlayer({ list: false }); safely(zapTo, x); }}>
+                  <span className="num">{x.num}</span>
+                  <Logo c={x} />
+                  <span style={{ minWidth: 0 }}>
+                    <b>{x.dn}</b>
+                    <small>{xp ? xp[3] : "No information"}</small>
+                    {xp && (
+                      <div className="pb">
+                        <i style={{ width: `${(((now - xp[1]) / (xp[2] - xp[1])) * 100).toFixed(0)}%` }} />
+                      </div>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+            <div style={{ height: (channels.length - r0 - rows.length) * rowH }} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export function Player() {
   const P = useStore(s => s.player);
   const open = P != null;
@@ -366,10 +451,6 @@ export function Player() {
   useStore(s => s.epgVersion);
   const activeRec = useStore(s => s.activeRec);
   const recPaused = useStore(s => s.recPaused);
-  const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (P?.list) listRef.current?.querySelector(".ci.kf")?.scrollIntoView({ block: "nearest" });
-  }, [P?.list, P?.lf]);
   useEffect(() => {
     if (open) pokePlayerUI();
   }, [open]);
@@ -509,34 +590,7 @@ export function Player() {
         ) : null}
       </div>
       {P.zap && <div className="zap">{P.zap}</div>}
-      {list.length > 0 && c && (
-        <div className={cx("clist", P.list && "open")} onClick={e => e.stopPropagation()}>
-          <header>
-            <Icon id="list" /> Channels<small>{list.length} channels</small>
-          </header>
-          <div className="items" ref={listRef}>
-            {P.list &&
-              list.map((x, i) => {
-                const xp = progAt(x, now);
-                return (
-                  <button key={x.id} className={cx("ci", x.id === c.id && "on", i === P.lf && "kf")} onClick={() => { patchPlayer({ list: false }); safely(zapTo, x); }}>
-                    <span className="num">{x.num}</span>
-                    <Logo c={x} />
-                    <span style={{ minWidth: 0 }}>
-                      <b>{x.dn}</b>
-                      <small>{xp ? xp[3] : "No information"}</small>
-                      {xp && (
-                        <div className="pb">
-                          <i style={{ width: `${(((now - xp[1]) / (xp[2] - xp[1])) * 100).toFixed(0)}%` }} />
-                        </div>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-          </div>
-        </div>
-      )}
+      {list.length > 0 && c && <ChannelList />}
       {P.menu && <Menu st={st} />}
       {P.stats && <Stats st={st} />}
     </div>

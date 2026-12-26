@@ -36,6 +36,8 @@ export const fold = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").to
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
+export const cssPx = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+
 export function latest() {
   let n = 0;
   return {
