@@ -3,7 +3,7 @@ import { api, type PlayerStats, type Track } from "../api";
 import { closePlayer, openLive, safely, showOf, patchPlayer, setVolume, toast, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
 import { remember as rememberTrack } from "../tracks";
 import { playNext } from "../vod";
-import { nextAfter, progAt } from "../epg";
+import { ensureEpg, nextAfter, progAt } from "../epg";
 import { pokePlayerUI } from "../keys";
 import { useStore, type PlayerUI } from "../store";
 import { codecName, cssPx, cx, errText, fmt, hms, IS_MAC } from "../util";
@@ -365,6 +365,7 @@ const ChannelList = memo(function ChannelList() {
   const now = useStore(s => s.now);
   const density = useStore(s => s.density);
   useStore(s => s.epgVersion);
+  const generation = useStore(s => s.epgGeneration);
   const ref = useRef<HTMLDivElement>(null);
   const [vp, setVp] = useState<{ top: number; h: number } | null>(null);
   const [rowH, setRowH] = useState(() => cssPx("--ci"));
@@ -394,6 +395,11 @@ const ChannelList = memo(function ChannelList() {
   const r0 = vp ? Math.max(0, Math.floor(vp.top / rowH) - OVERSCAN_ROWS) : 0;
   const r1 = vp ? Math.min(channels.length, Math.ceil((vp.top + vp.h) / rowH) + OVERSCAN_ROWS) : 0;
   const rows = open ? channels.slice(r0, r1) : [];
+  const hour = Math.floor(now / 3600) * 3600;
+  useEffect(() => {
+    const vis = open ? channels.slice(r0, r1) : [];
+    if (vis.length) ensureEpg(vis, hour, hour + 3600);
+  }, [open, channels, r0, r1, hour, generation]);
 
   return (
     <div className={cx("clist", open && "open")} onClick={e => e.stopPropagation()}>
