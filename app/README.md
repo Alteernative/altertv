@@ -74,7 +74,7 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S6 | `lib.rs` | `IPTV_DEV_DATA` / `IPTV_DEV_STREAM` apply to *all* sources and *all* playback | Offline development without touching the provider | Fine for dev; never set in release |
 | S7 | `urls.rs` | Catchup time is formatted in UTC | Provider timezone is UTC (Africa/Dakar) | Convert with `server_info.timezone` |
 | S8 | `import/m3u.rs` | M3U: movies and series are skipped by URL pattern (`/movie/`, `/series/`); they need Xtream | Live only so far | Import M3U VOD into the `vod` table |
-| S9 | `import/mod.rs` | Each refresh deletes and reinserts the source's channels and groups and rebuilds their FTS indexes (the guide is written in small steps, `guide.rs`) | Simple and fast enough | Diff by `ext_key`, incremental FTS |
+| S9 | `import/mod.rs` | Each refresh rewrites every channel and group row of the source (ids are kept) and rebuilds their FTS indexes (the guide is written in small steps, `guide.rs`) | Simple and fast enough (about 0.5 s for 22,000 channels) | Write only changed rows, incremental FTS |
 | S10 | `search.rs` | Programme scan capped at 400 per section (UI shows "400+") | Bounded latency | Paging when a section is expanded |
 | S11 | `search.rs` | Fuzzy fallback loads all channels and runs Levenshtein each time | Only runs when nothing matched | Cache normalised names in memory |
 | S13 | `src/epg.ts`, `src/components/LiveView.tsx` | Guide cache (6 h chunks) is emptied only when the guide reloads; the description cache never is | Simple | LRU by chunk |

@@ -62,7 +62,8 @@ export function EpgGrid() {
     return () => ro.disconnect();
   }, []);
 
-  const groupKey = `${JSON.stringify(group)}|${W0}`;
+  const groupKey = JSON.stringify(group);
+  const shownAt = useRef<{ group: string; W0: number } | null>(null);
   const showSelection = useEffectEvent(() => {
     const el = ref.current;
     if (!el) return;
@@ -70,7 +71,18 @@ export function EpgGrid() {
     el.scrollLeft = Math.max(0, X(get().ft) - NOW_LEAD);
     setVp(measure(el));
   });
-  useLayoutEffect(() => showSelection(), [groupKey]);
+  const keepPlace = useEffectEvent((from: number) => {
+    const el = ref.current;
+    if (!el) return;
+    el.scrollLeft = Math.max(0, el.scrollLeft + ((from - W0) / 60) * PPM);
+    setVp(measure(el));
+  });
+  useLayoutEffect(() => {
+    const before = shownAt.current;
+    shownAt.current = { group: groupKey, W0 };
+    if (before?.group === groupKey) keepPlace(before.W0);
+    else showSelection();
+  }, [groupKey, W0]);
 
   const r0 = vp ? Math.max(0, Math.floor((vp.top - dims.head) / dims.rowH) - OVERSCAN_ROWS) : 0;
   const r1 = vp ? Math.min(channels.length, Math.ceil((vp.top + vp.h) / dims.rowH) + OVERSCAN_ROWS) : 0;

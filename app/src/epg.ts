@@ -5,12 +5,29 @@ const CHUNK = 6 * 3600;
 const loaded = new Map<string, Prog[]>();
 const pending = new Map<string, Promise<void>>();
 const byChannel = new Map<string, Prog[]>();
+const previous = new Map<string, Prog[]>();
+const waiting = new Map<string, number>();
 let generation = 0;
 
 const chunkOf = (t: number) => Math.floor(t / CHUNK) * CHUNK;
 
 export function progsOf(c: Channel): Prog[] {
-  return (c.epg && byChannel.get(epgKey(c))) || [];
+  if (!c.epg) return [];
+  const k = epgKey(c);
+  return previous.get(k) ?? byChannel.get(k) ?? [];
+}
+
+function settle(keys: string[], ok: boolean) {
+  let shown = false;
+  for (const k of keys) {
+    const n = (waiting.get(k) ?? 1) - 1;
+    if (n > 0) waiting.set(k, n);
+    else {
+      waiting.delete(k);
+      if (ok && previous.delete(k)) shown = true;
+    }
+  }
+  return shown;
 }
 
 export function progAt(c: Channel, t: number): Prog | undefined {
@@ -64,14 +81,20 @@ export async function ensureEpg(channels: Channel[], from: number, to: number) {
           pending.delete(`${k}@${ch}`);
           if (merge(k, list)) changed = true;
         }
+        if (settle(missing.map(([k]) => k), true)) changed = true;
         if (changed) scheduleBump();
       },
       e => {
         console.error("guide data could not be loaded", e);
-        if (gen === generation) missing.forEach(([k]) => pending.delete(`${k}@${ch}`));
+        if (gen !== generation) return;
+        missing.forEach(([k]) => pending.delete(`${k}@${ch}`));
+        settle(missing.map(([k]) => k), false);
       },
     );
-    missing.forEach(([k]) => pending.set(`${k}@${ch}`, job));
+    missing.forEach(([k]) => {
+      pending.set(`${k}@${ch}`, job);
+      waiting.set(k, (waiting.get(k) ?? 0) + 1);
+    });
     jobs.add(job);
   }
   await Promise.all(jobs);
@@ -79,8 +102,10 @@ export async function ensureEpg(channels: Channel[], from: number, to: number) {
 
 export function clearEpg() {
   generation++;
+  for (const [k, v] of byChannel) if (!previous.has(k)) previous.set(k, v);
   loaded.clear();
   pending.clear();
+  waiting.clear();
   byChannel.clear();
   set(s => ({ epgVersion: s.epgVersion + 1, epgGeneration: s.epgGeneration + 1 }));
 }
