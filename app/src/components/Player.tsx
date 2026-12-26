@@ -356,6 +356,7 @@ function Ended({ P }: { P: PlayerUI }) {
 }
 
 const OVERSCAN_ROWS = 6;
+const EPG_BLOCK = 30;
 
 const ChannelList = memo(function ChannelList() {
   const open = useStore(s => s.player?.list ?? false);
@@ -396,10 +397,12 @@ const ChannelList = memo(function ChannelList() {
   const r1 = vp ? Math.min(channels.length, Math.ceil((vp.top + vp.h) / rowH) + OVERSCAN_ROWS) : 0;
   const rows = open ? channels.slice(r0, r1) : [];
   const hour = Math.floor(now / 3600) * 3600;
+  const b0 = Math.floor(r0 / EPG_BLOCK) * EPG_BLOCK;
+  const b1 = Math.ceil(r1 / EPG_BLOCK) * EPG_BLOCK;
   useEffect(() => {
-    const vis = open ? channels.slice(r0, r1) : [];
+    const vis = open ? channels.slice(b0, b1) : [];
     if (vis.length) ensureEpg(vis, hour, hour + 3600);
-  }, [open, channels, r0, r1, hour, generation]);
+  }, [open, channels, b0, b1, hour, generation]);
 
   return (
     <div className={cx("clist", open && "open")} onClick={e => e.stopPropagation()}>
