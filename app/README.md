@@ -78,7 +78,6 @@ Code is comment-free by convention; every workaround is listed here instead.
 | S10 | `search.rs` | Programme scan capped at 400 per section (UI shows "400+") | Bounded latency | Paging when a section is expanded |
 | S11 | `search.rs` | Fuzzy fallback loads all channels and runs Levenshtein each time | Only runs when nothing matched | Cache normalised names in memory |
 | S13 | `src/epg.ts`, `src/components/LiveView.tsx` | Guide cache (6 h chunks) is emptied only when the guide reloads; the description cache never is | Simple | LRU by chunk |
-| S14 | `src/components/Player.tsx` | Channel list in the player renders the whole group (up to ~1000 rows) | Simple | Virtualise like the grid |
 | S15 | `src/styles/app.css` | Video hole = a 200vmax box-shadow around the preview, clipped by `.top { overflow: hidden }` | No CSS way to punch a hole in a parent background | Keep; document the constraint for layout changes |
 | S16 | `src/components/Settings.tsx` | Read-ahead applies after restart; "Single connection" is display-only (always on) | mpv option set at init | Set `demuxer-max-bytes` at runtime |
 | S17 | `src/actions.ts` | Reminders: toast only, checked every 15 s while the app runs | Phase 2 feature | Windows toast notifications |
