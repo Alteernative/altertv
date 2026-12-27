@@ -320,7 +320,7 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; }
   display: grid; grid-template-columns: auto 1fr auto; gap: 20px; align-items: center;
 }
 .player .bar .logo { width: 64px; height: 64px; max-width: none; max-height: none; border-radius: var(--r-lg); }
-.player .bar .chn { display: flex; align-items: center; gap: 10px; color: var(--tx2); font-size: 13px; }
+.player .bar .chn { display: flex; align-items: center; gap: 10px; min-height: 26px; color: var(--tx2); font-size: 13px; }
 .player .bar .chn .num { font: 700 15px/1 var(--f-ui); color: var(--tx); }
 .player .bar h2 { margin: 4px 0 6px; font: 700 22px/1.15 var(--f-ui); letter-spacing: -.01em; }
 .player .bar .tm { display: flex; gap: 12px; align-items: center; font-size: 13px; color: var(--tx2); }

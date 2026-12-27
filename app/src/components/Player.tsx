@@ -566,7 +566,7 @@ export function Player() {
                 </button>
               )}
               {activeRec == null && <button className="icon-btn recbtn" onClick={() => safely(toggleRecord)} aria-label="Record (R)" title="Record (R)">
-                <span className="rec-dot-sm" />
+                <span className="recbtn-dot" />
               </button>}
               <Volume />
               {list.length > 0 && (
