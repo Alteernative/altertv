@@ -4,6 +4,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.11] - 2026-12-27
+
+### Fixed
+- The Record button in full screen no longer blinks when nothing is being recorded (seen on macOS and wherever
+  animations are on). Only real recordings blink.
+- The full-screen controls keep the same height when a recording starts or stops.
+
 ## [0.6.10] - 2026-12-26
 
 ### Changed
