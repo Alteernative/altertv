@@ -6,7 +6,7 @@ let last = "";
 let raf = 0;
 let busy = false;
 let again = false;
-let trackUntil = 0;
+let tracking = false;
 let trackRaf = 0;
 
 function place() {
@@ -42,12 +42,12 @@ function place() {
     });
 }
 
-export function trackPlace(ms: number) {
-  trackUntil = performance.now() + ms + 60;
+export function startTracking() {
+  tracking = true;
   if (trackRaf) return;
   const step = () => {
     place();
-    if (performance.now() < trackUntil) {
+    if (tracking) {
       trackRaf = requestAnimationFrame(step);
     } else {
       trackRaf = 0;
@@ -55,6 +55,10 @@ export function trackPlace(ms: number) {
     }
   };
   trackRaf = requestAnimationFrame(step);
+}
+
+export function stopTracking() {
+  tracking = false;
 }
 
 export function forcePlace() {

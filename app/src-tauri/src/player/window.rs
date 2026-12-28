@@ -1,51 +1,16 @@
 #[cfg(windows)]
-use std::time::Duration;
-#[cfg(windows)]
 use windows_sys::Win32::Foundation::HWND;
 #[cfg(windows)]
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, SetWindowPos, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE};
 
 #[cfg(windows)]
-const MPV_WINDOW_CLASS: &str = "mpv";
-
-#[cfg(windows)]
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-#[cfg(windows)]
-fn push_bottom(parent: isize) -> bool {
-    let class = wide(MPV_WINDOW_CLASS);
-    unsafe {
-        let h = FindWindowExW(parent as HWND, std::ptr::null_mut(), class.as_ptr(), std::ptr::null());
-        if h.is_null() {
-            return false;
-        }
-        SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        true
+pub fn keep_video_below(_parent: isize, video: isize) -> Result<(), String> {
+    let moved = unsafe { SetWindowPos(video as HWND, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    if moved == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
     }
+    Ok(())
 }
-
-#[cfg(windows)]
-pub fn keep_video_below(parent: isize) {
-    if push_bottom(parent) {
-        return;
-    }
-    std::thread::spawn(move || {
-        for _ in 0..40 {
-            std::thread::sleep(Duration::from_millis(50));
-            if push_bottom(parent) {
-                return;
-            }
-        }
-        eprintln!("[player] mpv video window (class \"{MPV_WINDOW_CLASS}\") not found; video may cover the UI");
-    });
-}
-
-#[cfg(target_os = "macos")]
-pub const MPV_WINDOW_TITLE: &str = "AlterTV Video";
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -66,6 +31,7 @@ mod mac {
     const PIP_WIDTH: f64 = 480.0;
     const PIP_MARGIN: f64 = 20.0;
 
+    pub static VIDEO: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
     pub static PIP: AtomicBool = AtomicBool::new(false);
     static SAVED: Mutex<Option<(usize, usize, isize)>> = Mutex::new(None);
 
@@ -130,13 +96,16 @@ mod mac {
         unsafe { dispatch_async_f(std::ptr::addr_of!(_dispatch_main_q), ctx, run::<F>) };
     }
 
-    unsafe fn has_title(w: *mut AnyObject, want: &str) -> bool {
-        let t: *mut AnyObject = msg_send![w, title];
-        if t.is_null() {
-            return false;
+    pub fn on_main_sync<T: Send + 'static, F: FnOnce() -> T + Send + 'static>(f: F) -> Result<T, String> {
+        let main: bool = unsafe { msg_send![class!(NSThread), isMainThread] };
+        if main {
+            return Ok(f());
         }
-        let s: *const c_char = msg_send![t, UTF8String];
-        !s.is_null() && CStr::from_ptr(s).to_bytes() == want.as_bytes()
+        let (tx, rx) = std::sync::mpsc::channel();
+        on_main(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv().map_err(|_| "the main thread did not answer".to_string())
     }
 
     unsafe fn windows_of(view: isize) -> Option<(*mut AnyObject, *mut AnyObject)> {
@@ -150,19 +119,24 @@ mod mac {
         let n: usize = msg_send![windows, count];
         for i in 0..n {
             let w: *mut AnyObject = msg_send![windows, objectAtIndex: i];
-            if w != parent && has_title(w, super::MPV_WINDOW_TITLE) {
+            if w != parent && w as isize == VIDEO.load(Ordering::SeqCst) {
                 return Some((parent, w));
             }
         }
         None
     }
 
-    pub fn enter_pip(view: isize, aspect: f64) -> bool {
+    pub fn enter_pip(view: isize, aspect: f64) -> Result<(), String> {
         if PIP.load(Ordering::SeqCst) {
-            return true;
+            return Ok(());
         }
         unsafe {
-            let Some((parent, video)) = windows_of(view) else { return false };
+            let (parent, video) = windows_of(view).ok_or("the video window was not found")?;
+            let own: *mut AnyObject = msg_send![parent, screen];
+            let screen: *mut AnyObject = if own.is_null() { msg_send![class!(NSScreen), mainScreen] } else { own };
+            if screen.is_null() {
+                return Err("no screen to show the video on".into());
+            }
             let style: usize = msg_send![video, styleMask];
             let behavior: usize = msg_send![video, collectionBehavior];
             let level: isize = msg_send![video, level];
@@ -180,12 +154,7 @@ mod mac {
             let aspect = if aspect.is_finite() && aspect > 0.2 && aspect < 5.0 { aspect } else { 16.0 / 9.0 };
             let size = NSSize::new(PIP_WIDTH, (PIP_WIDTH / aspect).round());
             let _: () = msg_send![video, setContentAspectRatio: size];
-            let screen: *mut AnyObject = msg_send![parent, screen];
-            let area: NSRect = if screen.is_null() {
-                NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1280.0, 800.0))
-            } else {
-                msg_send![screen, visibleFrame]
-            };
+            let area: NSRect = msg_send![screen, visibleFrame];
             let origin = NSPoint::new(
                 area.origin.x + area.size.width - size.width - PIP_MARGIN,
                 area.origin.y + PIP_MARGIN,
@@ -194,7 +163,7 @@ mod mac {
             let _: () = msg_send![video, setFrameOrigin: origin];
             let _: () = msg_send![video, orderFrontRegardless];
             let _: () = msg_send![parent, orderOut: std::ptr::null::<AnyObject>()];
-            true
+            Ok(())
         }
     }
 
@@ -203,15 +172,20 @@ mod mac {
             return;
         }
         unsafe {
-            let Some((parent, video)) = windows_of(view) else { return };
-            if let Some((style, behavior, level)) = SAVED.lock().ok().and_then(|mut s| s.take()) {
-                let _: () = msg_send![video, setStyleMask: style];
-                let _: () = msg_send![video, setCollectionBehavior: behavior];
-                let _: () = msg_send![video, setLevel: level];
+            let saved = SAVED.lock().ok().and_then(|mut s| s.take());
+            if let Some((_, video)) = windows_of(view) {
+                if let Some((style, behavior, level)) = saved {
+                    let _: () = msg_send![video, setStyleMask: style];
+                    let _: () = msg_send![video, setCollectionBehavior: behavior];
+                    let _: () = msg_send![video, setLevel: level];
+                }
+                let _: () = msg_send![video, setMovableByWindowBackground: false];
+                let _: () = msg_send![video, setContentResizeIncrements: NSSize::new(1.0, 1.0)];
             }
-            let _: () = msg_send![video, setMovableByWindowBackground: false];
-            let _: () = msg_send![video, setContentResizeIncrements: NSSize::new(1.0, 1.0)];
-            let _: () = msg_send![parent, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+            let parent: *mut AnyObject = msg_send![view as *mut AnyObject, window];
+            if !parent.is_null() {
+                let _: () = msg_send![parent, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+            }
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let _: () = msg_send![app, activateIgnoringOtherApps: true];
         }
@@ -280,20 +254,21 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-fn attach_with_retry(parent: isize, tries_left: u32) {
+pub fn attach(parent: isize) {
     mac::on_main(move || {
-        if mac::attach(parent) {
-            return;
-        }
-        if tries_left == 0 {
-            eprintln!("[player] mpv video window not found; video may show in its own window");
-            return;
-        }
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            attach_with_retry(parent, tries_left - 1);
-        });
+        mac::attach(parent);
     });
+}
+
+#[cfg(target_os = "macos")]
+pub fn keep_video_below(parent: isize, video: isize) -> Result<(), String> {
+    mac::VIDEO.store(video, std::sync::atomic::Ordering::SeqCst);
+    mac::on_main(move || {
+        if !mac::attach(parent) {
+            eprintln!("[player] the video window reported by mpv is not open");
+        }
+    });
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -303,14 +278,6 @@ pub fn set_viewport(_w: f64, h: f64) {
 
 #[cfg(not(target_os = "macos"))]
 pub fn set_viewport(_w: f64, _h: f64) {}
-
-#[cfg(target_os = "macos")]
-pub fn keep_video_below(parent: isize) {
-    attach_with_retry(parent, 40);
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-pub fn keep_video_below(_parent: isize) {}
 
 #[cfg(target_os = "macos")]
 pub fn pip_active() -> bool {
@@ -323,17 +290,18 @@ pub fn pip_active() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub fn set_pip(parent: isize, on: bool, aspect: f64) {
-    mac::on_main(move || {
+pub fn set_pip(parent: isize, on: bool, aspect: f64) -> Result<(), String> {
+    mac::on_main_sync(move || {
         if on {
-            if !mac::enter_pip(parent, aspect) {
-                eprintln!("[player] picture in picture: mpv video window not found");
-            }
+            mac::enter_pip(parent, aspect)
         } else {
             mac::exit_pip(parent);
+            Ok(())
         }
-    });
+    })?
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn set_pip(_parent: isize, _on: bool, _aspect: f64) {}
+pub fn set_pip(_parent: isize, _on: bool, _aspect: f64) -> Result<(), String> {
+    Err("picture in picture is only available on macOS".into())
+}

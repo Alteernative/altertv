@@ -31,7 +31,7 @@ FFmpeg themselves (please report those upstream).
   user account. Keeping them in the system keychain is planned.
 - The app talks only to your provider (playlist, guide, streams), to the hosts
   your provider lists for channel logos and posters, and to GitHub, where it
-  reads `latest.json` from this repository's releases to check for updates. It
+  reads `update.json` from this repository's releases to check for updates. It
   has no accounts and no telemetry.
 - Updates are signed with the project's updater key (minisign, Ed25519). The app
   verifies the signature and the version it was signed for before installing, and

@@ -30,6 +30,13 @@ runs:
         MACOSX_DEPLOYMENT_TARGET: ${{ steps.libmpv.outputs.minimum-system-version }}
       run: npx tauri build --bundles app -- --locked
 
+    - name: Run the Rust tests
+      shell: bash
+      working-directory: app/src-tauri
+      env:
+        MACOSX_DEPLOYMENT_TARGET: ${{ steps.libmpv.outputs.minimum-system-version }}
+      run: cargo test --lib --locked
+
     - uses: ./.github/actions/macos-check-app
       with:
         app: app/src-tauri/target/release/bundle/macos/AlterTV.app

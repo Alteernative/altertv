@@ -74,6 +74,10 @@ pub struct TreeChannel {
     pub hidden: bool,
 }
 
+pub fn shown_count(group: &str) -> String {
+    format!("(SELECT count(*) FROM channels c WHERE c.group_id={group}.id AND {NOT_HIDDEN})")
+}
+
 pub const GROUP_ORDER: &str = "g.source_id, (p.pos IS NULL), p.pos, g.sort";
 pub const GROUP_JOIN: &str = "LEFT JOIN group_prefs p ON p.source_id=g.source_id AND p.ext_id=g.ext_id";
 
@@ -82,7 +86,6 @@ pub const GROUP_JOIN: &str = "LEFT JOIN group_prefs p ON p.source_id=g.source_id
 pub struct Library {
     pub favourites: i64,
     pub recent: i64,
-    pub reminders: i64,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -92,12 +95,13 @@ pub struct Groups {
     pub groups: Vec<Group>,
 }
 
-pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
+pub fn groups(c: &Connection) -> rusqlite::Result<Groups> {
     let mut st = c.prepare(&format!(
         "SELECT g.id, g.source_id, g.ext_id, g.name, coalesce(p.name, g.dn), g.dn, g.cc,
-           (SELECT count(*) FROM channels c WHERE c.group_id=g.id AND {NOT_HIDDEN}), coalesce(p.hidden, 0),
+           {}, coalesce(p.hidden, 0),
            (SELECT count(*) FROM channels c WHERE c.group_id=g.id)
-         FROM groups g {GROUP_JOIN} ORDER BY {GROUP_ORDER}"
+         FROM groups g {GROUP_JOIN} ORDER BY {GROUP_ORDER}",
+        shown_count("g")
     ))?;
     let groups = st
         .query_map([], |r| {
@@ -120,10 +124,31 @@ pub fn groups(c: &Connection, now: i64) -> rusqlite::Result<Groups> {
         library: Library {
             favourites: count("SELECT count(*) FROM favourites")?,
             recent: count("SELECT count(*) FROM recent")?,
-            reminders: c.query_row("SELECT count(*) FROM reminders WHERE start > ?", [now], |r| r.get(0))?,
         },
         groups,
     })
+}
+
+pub fn delete_source(c: &Connection, id: i64) -> rusqlite::Result<()> {
+    let tx = c.unchecked_transaction()?;
+    for t in ["channels", "groups", "favourites", "recent", "reminders", "vod_categories", "vod", "vod_info", "progress", "group_prefs", "channel_prefs", "channel_hidden", "track_prefs"] {
+        tx.execute(&format!("DELETE FROM {t} WHERE source_id=?"), [id])?;
+    }
+    tx.execute(
+        "UPDATE recordings SET status='cancelled', error='the playlist was removed' WHERE source_id=? AND status IN ('scheduled','queued')",
+        [id],
+    )?;
+    tx.execute("DELETE FROM settings WHERE k IN (?1, ?2, ?3, ?4)", params![
+        format!("vod_sync_ok_{id}_movie"),
+        format!("vod_sync_ok_{id}_series"),
+        format!("vod_sync_try_{id}_movie"),
+        format!("vod_sync_try_{id}_series")
+    ])?;
+    tx.execute("DELETE FROM sources WHERE id=?", [id])?;
+    for f in ["channels_fts", "groups_fts"] {
+        tx.execute(&format!("INSERT INTO {f}({f}) VALUES('rebuild')"), [])?;
+    }
+    tx.commit()
 }
 
 #[cfg(test)]
@@ -150,9 +175,44 @@ mod channel_order_tests {
     }
 
     #[test]
+    fn deleting_a_source_removes_its_data_and_cancels_only_its_pending_recordings() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute_batch(
+            "INSERT INTO sources(id, kind, name, url) VALUES(1, 'm3u', 'a', 'x'), (2, 'm3u', 'b', 'y');
+             INSERT INTO favourites VALUES(1, 'k', 0), (2, 'k', 0);
+             INSERT INTO settings VALUES('vod_sync_ok_1_movie', '1'), ('vod_sync_try_1_series', '1'), ('vod_sync_ok_2_movie', '1');
+             INSERT INTO recordings(id, source_id, channel_id, channel_name, title, start, stop, status, file)
+               VALUES(1, 1, 1, 'x', 'done one', 0, 1, 'done', 'a.ts'), (2, 1, 1, 'x', 'later', 5, 6, 'scheduled', NULL),
+                     (3, 2, 1, 'x', 'other', 5, 6, 'scheduled', NULL);",
+        )
+        .unwrap();
+        delete_source(&c, 1).unwrap();
+        let count = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT count(*) FROM sources"), 1);
+        assert_eq!(count("SELECT count(*) FROM favourites WHERE source_id=1"), 0);
+        assert_eq!(count("SELECT count(*) FROM settings WHERE k LIKE 'vod_sync_%_1_%'"), 0);
+        assert_eq!(count("SELECT count(*) FROM settings"), 1);
+        let st = |id: i64| c.query_row("SELECT status FROM recordings WHERE id=?", [id], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!((st(1).as_str(), st(2).as_str(), st(3).as_str()), ("done", "cancelled", "scheduled"));
+        assert!(c.is_autocommit());
+    }
+
+    #[test]
+    fn a_failed_delete_rolls_back_and_leaves_no_open_transaction() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute_batch("INSERT INTO sources(id, kind, name, url) VALUES(1, 'm3u', 'a', 'x'); INSERT INTO favourites VALUES(1, 'k', 0); DROP TABLE track_prefs;").unwrap();
+        assert!(delete_source(&c, 1).is_err());
+        assert!(c.is_autocommit());
+        let favs: i64 = c.query_row("SELECT count(*) FROM favourites", [], |r| r.get(0)).unwrap();
+        assert_eq!(favs, 1);
+    }
+
+    #[test]
     fn order_survives_reimport() {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
         let gid = import(&c, &["a", "b", "c"]);
         set_channel_order(&c, 1, "g", &["c".into(), "a".into(), "b".into()]).unwrap();
         assert_eq!(order(&c, gid), ["c", "a", "b"]);
@@ -170,13 +230,13 @@ mod channel_order_tests {
     #[test]
     fn hidden_channels_survive_reimport_and_reset() {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
         let gid = import(&c, &["a", "b", "c"]);
         set_channels_hidden(&c, 1, "g", &["b".into()], true).unwrap();
         assert_eq!(order(&c, gid), ["a", "c"]);
         let gid = import(&c, &["c", "b", "a", "d"]);
         assert_eq!(order(&c, gid), ["c", "a", "d"]);
-        let g = groups(&c, 0).unwrap().groups.into_iter().find(|g| g.id == gid).unwrap();
+        let g = groups(&c).unwrap().groups.into_iter().find(|g| g.id == gid).unwrap();
         assert_eq!((g.count, g.total), (3, 4));
         let tree = tree_channels(&c, gid).unwrap();
         assert_eq!(tree.iter().filter(|t| t.hidden).map(|t| t.key.as_str()).collect::<Vec<_>>(), ["b"]);
@@ -199,7 +259,7 @@ mod group_tests {
 
     fn db() -> Connection {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
         for (i, (ext, dn)) in [("10", "A"), ("11", "B"), ("12", "C")].iter().enumerate() {
             c.execute("INSERT INTO groups(source_id,ext_id,name,dn,cc,nn,sort) VALUES(1,?,?,?,'FR','',?)", params![ext, dn, dn, i as i64]).unwrap();
         }
@@ -207,7 +267,7 @@ mod group_tests {
     }
 
     fn names(c: &Connection) -> Vec<(String, bool)> {
-        groups(c, 0).unwrap().groups.into_iter().map(|g| (g.dn, g.hidden)).collect()
+        groups(c).unwrap().groups.into_iter().map(|g| (g.dn, g.hidden)).collect()
     }
 
     #[test]
@@ -229,23 +289,27 @@ mod group_tests {
 }
 
 pub fn set_groups_hidden(c: &Connection, source_id: i64, ext_ids: &[String], hidden: bool) -> rusqlite::Result<usize> {
-    let mut st = c.prepare(
-        "INSERT INTO group_prefs(source_id, ext_id, hidden) VALUES(?,?,?)
-         ON CONFLICT(source_id, ext_id) DO UPDATE SET hidden=excluded.hidden",
-    )?;
+    let tx = c.unchecked_transaction()?;
     let mut n = 0;
-    for e in ext_ids {
-        n += st.execute(params![source_id, e, hidden as i64])?;
+    {
+        let mut st = tx.prepare(
+            "INSERT INTO group_prefs(source_id, ext_id, hidden) VALUES(?,?,?)
+             ON CONFLICT(source_id, ext_id) DO UPDATE SET hidden=excluded.hidden",
+        )?;
+        for e in ext_ids {
+            n += st.execute(params![source_id, e, hidden as i64])?;
+        }
     }
+    tx.commit()?;
     Ok(n)
 }
 
 pub fn rename_group(c: &Connection, source_id: i64, ext_id: &str, name: Option<&str>) -> rusqlite::Result<()> {
     let name = name.map(str::trim).filter(|n| !n.is_empty());
     c.execute(
-        "INSERT INTO group_prefs(source_id, ext_id, name) VALUES(?,?,?)
-         ON CONFLICT(source_id, ext_id) DO UPDATE SET name=excluded.name",
-        params![source_id, ext_id, name],
+        "INSERT INTO group_prefs(source_id, ext_id, name, nn) VALUES(?,?,?,?)
+         ON CONFLICT(source_id, ext_id) DO UPDATE SET name=excluded.name, nn=excluded.nn",
+        params![source_id, ext_id, name, name.map(crate::names::search_norm)],
     )?;
     Ok(())
 }
@@ -426,7 +490,8 @@ pub struct EpgKey {
 
 pub fn epg(c: &Connection, keys: &[EpgKey], from: i64, to: i64) -> rusqlite::Result<HashMap<String, Vec<Prog>>> {
     let mut st = c.prepare_cached(
-        "SELECT id, start, stop, title FROM programmes WHERE source_id=? AND epg_id=? AND stop>? AND start<? ORDER BY start",
+        "SELECT id, start, stop, title FROM programmes
+         WHERE source_id=?1 AND gen=(SELECT epg_gen FROM sources WHERE id=?1) AND epg_id=?2 AND stop>?3 AND start<?4 ORDER BY start",
     )?;
     let mut out = HashMap::new();
     for k in keys {
@@ -457,9 +522,12 @@ pub fn programme(c: &Connection, id: i64) -> rusqlite::Result<Option<ProgDetail>
 
 pub fn now_title(c: &Connection, ch: &Channel, now: i64) -> rusqlite::Result<Option<Prog>> {
     let Some(e) = &ch.epg else { return Ok(None) };
-    c.prepare_cached("SELECT id, start, stop, title FROM programmes WHERE source_id=? AND epg_id=? AND start<=? AND stop>? LIMIT 1")?
-        .query_row(params![ch.source_id, e, now, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-        .optional()
+    c.prepare_cached(
+        "SELECT id, start, stop, title FROM programmes
+         WHERE source_id=?1 AND gen=(SELECT epg_gen FROM sources WHERE id=?1) AND epg_id=?2 AND start<=?3 AND stop>?3 LIMIT 1",
+    )?
+    .query_row(params![ch.source_id, e, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+    .optional()
 }
 
 #[derive(Serialize, Debug)]
@@ -470,26 +538,29 @@ pub struct EpgRange {
 }
 
 pub fn epg_range(c: &Connection) -> rusqlite::Result<EpgRange> {
-    c.query_row("SELECT coalesce(min(start),0), coalesce(max(stop),0) FROM programmes", [], |r| {
+    c.query_row("SELECT coalesce(min(p.start),0), coalesce(max(p.stop),0) FROM programmes p JOIN sources s ON s.id=p.source_id AND s.epg_gen=p.gen", [], |r| {
         Ok(EpgRange { from: r.get(0)?, to: r.get(1)? })
     })
 }
 
 pub fn toggle_favourite(c: &Connection, source_id: i64, key: &str) -> rusqlite::Result<bool> {
-    let n = c.execute("DELETE FROM favourites WHERE source_id=? AND ext_key=?", params![source_id, key])?;
+    let tx = c.unchecked_transaction()?;
+    let n = tx.execute("DELETE FROM favourites WHERE source_id=? AND ext_key=?", params![source_id, key])?;
     if n == 0 {
-        c.execute("INSERT INTO favourites(source_id, ext_key, added) VALUES(?,?,unixepoch('subsec')*1000)", params![source_id, key])?;
+        tx.execute("INSERT INTO favourites(source_id, ext_key, added) VALUES(?,?,unixepoch('subsec')*1000)", params![source_id, key])?;
     }
+    tx.commit()?;
     Ok(n == 0)
 }
 
 pub fn touch_recent(c: &Connection, source_id: i64, key: &str) -> rusqlite::Result<()> {
-    c.execute(
+    let tx = c.unchecked_transaction()?;
+    tx.execute(
         "INSERT INTO recent(source_id, ext_key, at) VALUES(?,?,unixepoch('subsec')*1000) ON CONFLICT DO UPDATE SET at=excluded.at",
         params![source_id, key],
     )?;
-    c.execute("DELETE FROM recent WHERE rowid NOT IN (SELECT rowid FROM recent ORDER BY at DESC LIMIT 30)", [])?;
-    Ok(())
+    tx.execute("DELETE FROM recent WHERE rowid NOT IN (SELECT rowid FROM recent ORDER BY at DESC LIMIT 30)", [])?;
+    tx.commit()
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -518,12 +589,14 @@ pub fn clear_reminders(c: &Connection, channel: Option<(i64, &str)>) -> rusqlite
 }
 
 pub fn toggle_reminder(c: &Connection, r: &Reminder) -> rusqlite::Result<bool> {
-    let n = c.execute("DELETE FROM reminders WHERE source_id=? AND ext_key=? AND start=?", params![r.source_id, r.key, r.start])?;
+    let tx = c.unchecked_transaction()?;
+    let n = tx.execute("DELETE FROM reminders WHERE source_id=? AND ext_key=? AND start=?", params![r.source_id, r.key, r.start])?;
     if n == 0 {
-        c.execute(
+        tx.execute(
             "INSERT INTO reminders(source_id, ext_key, start, stop, title) VALUES(?,?,?,?,?)",
             params![r.source_id, r.key, r.start, r.stop, r.title],
         )?;
     }
+    tx.commit()?;
     Ok(n == 0)
 }

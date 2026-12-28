@@ -1,22 +1,18 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type PlayerStats, type Track } from "../api";
-import { closePlayer, openLive, patchPlayer, setVolume, toast, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
+import { cancelWaiting, closePlayer, openLive, safely, showOf, patchPlayer, setVolume, toast, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
 import { remember as rememberTrack } from "../tracks";
+import { BusyWait } from "./BusyWait";
 import { playNext } from "../vod";
-import { nextAfter, progAt } from "../epg";
+import { ensureEpg, nextAfter, progAt } from "../epg";
 import { pokePlayerUI } from "../keys";
 import { useStore, type PlayerUI } from "../store";
-import { cx, errText, fmt, hms, imgSrc, IS_MAC } from "../util";
-import { Icon, Logo } from "./Icon";
+import { codecName, cssPx, cx, errText, fmt, hms, IS_MAC } from "../util";
+import { Icon, Img, Logo } from "./Icon";
 
-const CODEC: Record<string, string> = {
-  h264: "H.264", hevc: "HEVC", av1: "AV1", mpeg2video: "MPEG-2", aac: "AAC", ac3: "AC3", eac3: "E-AC3", truehd: "TrueHD",
-  dts: "DTS", mp2: "MP2", mp3: "MP3", opus: "Opus", hdmv_pgs_subtitle: "PGS", ass: "ASS", subrip: "SRT", dvb_subtitle: "DVB", dvb_teletext: "Teletext",
-};
 const LANG: Record<string, string> = { fra: "Français", fre: "Français", fr: "Français", eng: "English", en: "English", ger: "Deutsch", deu: "Deutsch", spa: "Español", ita: "Italiano", ara: "العربية" };
 const chTxt = (n?: number) => (n ? ({ 1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1" } as Record<number, string>)[n] ?? `${n} ch` : "");
 const num = (v: unknown) => (v == null || v === "" ? NaN : Number(v));
-export const codecName = (c?: string) => (c ? CODEC[c] ?? c.toUpperCase() : "");
 const trackLabel = (t: Track) =>
   [t.title || (t.lang ? LANG[t.lang] ?? t.lang : `Track ${t.id}`), codecName(t.codec), t.type === "audio" ? chTxt(t["demux-channel-count"]) : ""]
     .filter(Boolean)
@@ -93,7 +89,8 @@ function NetChart() {
 }
 
 function Stats({ st }: { st: PlayerStats | null }) {
-  const startRef = useRef(Date.now());
+  const start = useStore(s => s.playStart);
+  const statsAt = useStore(s => s.statsAt);
   const detail = useStore(s => s.playDetail);
   const p = st?.props ?? {};
   const tracks = st?.props["track-list"] ?? [];
@@ -159,7 +156,7 @@ function Stats({ st }: { st: PlayerStats | null }) {
         </>)}
         {sec("Source", <>
           {row("Container", String(p["file-format"] ?? ""))}
-          {row("Uptime", hms((Date.now() - startRef.current) / 1000))}
+          {row("Uptime", start == null || statsAt == null ? "" : hms((statsAt - start) / 1000))}
           {row("Last error", detail ?? "", "live")}
         </>)}
       </div>
@@ -263,7 +260,7 @@ function seekTo(e: React.MouseEvent<HTMLDivElement>, total: number) {
   if (!total) return;
   const b = e.currentTarget.getBoundingClientRect();
   const f = Math.max(0, Math.min(1, (e.clientX - b.left) / b.width));
-  api.command("seek", String(Math.floor(f * total)), "absolute").catch(() => undefined);
+  safely(api.command, "seek", String(Math.floor(f * total)), "absolute");
 }
 
 function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
@@ -274,8 +271,8 @@ function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
   const paused = st?.props.pause === "yes";
   return (
     <div className="bar vod-bar" onClick={e => e.stopPropagation()}>
-      {v.poster ? <img className="thumb" src={imgSrc(v.poster)} alt="" onError={e => e.currentTarget.remove()} /> : <span className="thumb" />}
-      <div style={{ minWidth: 0 }}>
+      <Img className="thumb" src={v.poster} fallback={<span className="thumb" />} />
+      <div className="lines">
         <div className="chn">
           <span className="badge q">{v.kind === "movie" ? "Movie" : "Episode"}</span>
           <span>{v.sub}</span>
@@ -296,18 +293,18 @@ function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
         )}
       </div>
       <div className="ctrls">
-        <button className="icon-btn" onClick={() => api.command("seek", "-10").catch(() => undefined)} aria-label="Back 10 seconds">
+        <button className="icon-btn" onClick={() => safely(api.command, "seek", "-10")} aria-label="Back 10 seconds">
           <span className="skip">-10</span>
         </button>
-        <button className="icon-btn" onClick={() => api.command("cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
+        <button className="icon-btn" onClick={() => safely(api.command, "cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
           <Icon id={paused ? "play" : "pause"} />
         </button>
-        <button className="icon-btn" onClick={() => api.command("seek", "30").catch(() => undefined)} aria-label="Forward 30 seconds">
+        <button className="icon-btn" onClick={() => safely(api.command, "seek", "30")} aria-label="Forward 30 seconds">
           <span className="skip">+30</span>
         </button>
         <Volume />
         {v.next && (
-          <button className="icon-btn" onClick={() => playNext()} aria-label="Next episode" title="Next episode (N)">
+          <button className="icon-btn" onClick={() => safely(playNext)} aria-label="Next episode" title="Next episode (N)">
             <Icon id="next" />
           </button>
         )}
@@ -319,7 +316,7 @@ function VodBar({ P, st }: { P: PlayerUI; st: PlayerStats | null }) {
         <button className="icon-btn" onClick={() => patchPlayer({ menu: !P.menu })} aria-label="Audio and subtitles">
           <Icon id="cc" />
         </button>
-        <button className="icon-btn" onClick={() => closePlayer()} aria-label="Close player">
+        <button className="icon-btn" onClick={() => safely(closePlayer)} aria-label="Close player">
           <Icon id="x" />
         </button>
       </div>
@@ -336,10 +333,10 @@ function Ended({ P }: { P: PlayerUI }) {
           <small>Up next</small>
           <b>{`S${v.next.season} E${v.next.num} · ${v.next.title}`}</b>
           <div className="btns">
-            <button className="btn pri" autoFocus onClick={() => playNext()}>
+            <button className="btn pri" autoFocus onClick={() => safely(playNext)}>
               <Icon id="play" sm /> Play next <kbd>Enter</kbd>
             </button>
-            <button className="btn" onClick={() => closePlayer()}>
+            <button className="btn" onClick={() => safely(closePlayer)}>
               Close <kbd>Esc</kbd>
             </button>
           </div>
@@ -349,7 +346,7 @@ function Ended({ P }: { P: PlayerUI }) {
           <small>Finished</small>
           <b>{v.title}</b>
           <div className="btns">
-            <button className="btn" autoFocus onClick={() => closePlayer()}>
+            <button className="btn" autoFocus onClick={() => safely(closePlayer)}>
               Close <kbd>Esc</kbd>
             </button>
           </div>
@@ -359,8 +356,94 @@ function Ended({ P }: { P: PlayerUI }) {
   );
 }
 
+const OVERSCAN_ROWS = 6;
+const EPG_BLOCK = 30;
+
+const ChannelList = memo(function ChannelList() {
+  const open = useStore(s => s.player?.list ?? false);
+  const lf = useStore(s => s.player?.lf ?? 0);
+  const current = useStore(s => s.player?.channel?.id);
+  const channels = useStore(s => s.channels);
+  const now = useStore(s => s.now);
+  const density = useStore(s => s.density);
+  useStore(s => s.epgVersion);
+  const generation = useStore(s => s.epgGeneration);
+  const ref = useRef<HTMLDivElement>(null);
+  const [vp, setVp] = useState<{ top: number; h: number } | null>(null);
+  const [rowH, setRowH] = useState(() => cssPx("--ci"));
+  const [measuredFor, setMeasuredFor] = useState(density);
+  if (measuredFor !== density) {
+    setMeasuredFor(density);
+    setRowH(cssPx("--ci"));
+  }
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setVp({ top: el.scrollTop, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !open) return;
+    const top = lf * rowH;
+    if (top < el.scrollTop) el.scrollTop = top;
+    else if (top + rowH > el.scrollTop + el.clientHeight) el.scrollTop = top + rowH - el.clientHeight;
+    setVp({ top: el.scrollTop, h: el.clientHeight });
+  }, [open, lf, rowH]);
+
+  const r0 = vp ? Math.max(0, Math.floor(vp.top / rowH) - OVERSCAN_ROWS) : 0;
+  const r1 = vp ? Math.min(channels.length, Math.ceil((vp.top + vp.h) / rowH) + OVERSCAN_ROWS) : 0;
+  const rows = open ? channels.slice(r0, r1) : [];
+  const hour = Math.floor(now / 3600) * 3600;
+  const b0 = Math.floor(r0 / EPG_BLOCK) * EPG_BLOCK;
+  const b1 = Math.ceil(r1 / EPG_BLOCK) * EPG_BLOCK;
+  useEffect(() => {
+    const vis = open ? channels.slice(b0, b1) : [];
+    if (vis.length) ensureEpg(vis, hour, hour + 3600);
+  }, [open, channels, b0, b1, hour, generation]);
+
+  return (
+    <div className={cx("clist", open && "open")} onClick={e => e.stopPropagation()}>
+      <header>
+        <Icon id="list" /> Channels<small>{channels.length} channels</small>
+      </header>
+      <div className="items" ref={ref} onScroll={e => setVp({ top: e.currentTarget.scrollTop, h: e.currentTarget.clientHeight })}>
+        {open && (
+          <>
+            <div style={{ height: r0 * rowH }} />
+            {rows.map((x, j) => {
+              const i = r0 + j;
+              const xp = progAt(x, now);
+              return (
+                <button key={x.id} className={cx("ci", x.id === current && "on", i === lf && "kf")} onClick={() => { patchPlayer({ list: false }); safely(zapTo, x); }}>
+                  <span className="num">{x.num}</span>
+                  <Logo c={x} />
+                  <span style={{ minWidth: 0 }}>
+                    <b>{x.dn}</b>
+                    <small>{xp ? xp[3] : "No information"}</small>
+                    {xp && (
+                      <div className="pb">
+                        <i style={{ width: `${(((now - xp[1]) / (xp[2] - xp[1])) * 100).toFixed(0)}%` }} />
+                      </div>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+            <div style={{ height: (channels.length - r0 - rows.length) * rowH }} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export function Player() {
   const P = useStore(s => s.player);
+  const open = P != null;
   const st = useStore(s => s.stats);
   const now = useStore(s => s.now);
   const channels = useStore(s => s.channels);
@@ -369,31 +452,28 @@ export function Player() {
   useStore(s => s.epgVersion);
   const activeRec = useStore(s => s.activeRec);
   const recPaused = useStore(s => s.recPaused);
-  const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (P?.list) listRef.current?.querySelector(".ci.kf")?.scrollIntoView({ block: "nearest" });
-  }, [P?.list, P?.lf]);
-  useEffect(() => {
-    if (P) pokePlayerUI();
-  }, [!!P]);
+    if (open) pokePlayerUI();
+  }, [open]);
   if (!P) return null;
   const c = P.channel;
   const list = P.mode === "live" ? channels : [];
-  const p = !c ? undefined : P.mode === "catchup" ? P.prog ?? undefined : progAt(c, now);
+  const live = c && P.mode !== "catchup" ? progAt(c, now) : undefined;
+  const p = P.mode === "catchup" ? P.show : live ? showOf(live) : null;
   const pos = num(st?.props["time-pos"]);
   const dur = num(st?.props.duration);
   let pct = 0, l = "", r = "", total = 0;
   if (P.mode === "catchup" && p) {
-    total = dur || p[2] - p[1];
+    total = dur || p.stop - p.start;
     pct = pos && total ? pos / total : 0;
-    l = fmt(p[1] + (pos || 0));
-    r = fmt(p[2]);
+    l = fmt(p.start + (pos || 0));
+    r = fmt(p.stop);
   } else if (p) {
-    pct = (now - p[1]) / (p[2] - p[1]);
-    l = fmt(p[1]);
-    r = fmt(p[2]);
+    pct = (now - p.start) / (p.stop - p.start);
+    l = fmt(p.start);
+    r = fmt(p.stop);
   }
-  const nx = c && p ? nextAfter(c, p[2]) : undefined;
+  const nx = c && p ? nextAfter(c, p.stop) : undefined;
   const bs = badges(st);
   const paused = st?.props.pause === "yes";
   return (
@@ -407,7 +487,7 @@ export function Player() {
       onClick={() => {
         if (P.list || P.menu) patchPlayer({ list: false, menu: false });
       }}
-      onDoubleClick={() => closePlayer()}
+      onDoubleClick={() => safely(closePlayer)}
       onWheel={e => {
         if ((e.target as HTMLElement).closest(".clist, .menu, .stats")) return;
         volumeStep(e.deltaY < 0 ? 1 : -1);
@@ -416,10 +496,11 @@ export function Player() {
       <VolumeOsd />
       {playState === "opening" && <div className="state">{P.vod ? "Opening…" : "Opening stream…"}</div>}
       {playState === "reconnecting" && <div className="state">{playError}</div>}
+      {playState === "waiting" && <BusyWait onCancel={cancelWaiting} />}
       {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
       {P.ended && P.vod && <Ended P={P} />}
       <div className="ui-layer">
-        <div className="topbar">
+        <div className="player-top">
           {bs.map(b => (
             <span key={b} className={cx("badge q", /HDR|HLG/.test(b) && "hdr")}>
               {b}
@@ -434,7 +515,7 @@ export function Player() {
         ) : c ? (
           <div className="bar" onClick={e => e.stopPropagation()}>
             <Logo c={c} />
-            <div style={{ minWidth: 0 }}>
+            <div className="lines">
               <div className="chn">
                 <span className="num">{c.num}</span>
                 <span>{c.dn}</span>
@@ -442,24 +523,26 @@ export function Player() {
                   <span className="badge catch">
                     <Icon id="catchup" sm /> Catchup
                   </span>
-                ) : (
+                ) : playState === "waiting" ? (
+                  <span className="badge wait">Waiting</span>
+                ) : playState !== "error" && (
                   <span className="badge live">Live</span>
                 )}
                 {activeRec != null && <span className={cx("badge rec", recPaused && "paused")}>{recPaused ? "Paused" : "REC"}</span>}
                 {activeRec != null && (
                   <span className="recctl">
-                    <button className="recbtn-ctl" onClick={() => togglePauseRecording()} aria-label={recPaused ? "Resume recording (P)" : "Pause recording (P)"} title={recPaused ? "Resume recording (P). The feed keeps playing either way" : "Pause the recording only. The feed keeps playing (P)"}>
+                    <button className="recbtn-ctl" onClick={() => safely(togglePauseRecording)} aria-label={recPaused ? "Resume recording (P)" : "Pause recording (P)"} title={recPaused ? "Resume recording (P). The feed keeps playing either way" : "Pause the recording only. The feed keeps playing (P)"}>
                       <Icon id={recPaused ? "play" : "pause"} sm />
                       <span>{recPaused ? "Resume rec" : "Pause rec"}</span>
                     </button>
-                    <button className="recbtn-ctl" onClick={() => toggleRecord()} aria-label="Stop recording (R)" title="Stop the recording only. The feed keeps playing (R)">
+                    <button className="recbtn-ctl" onClick={() => safely(toggleRecord)} aria-label="Stop recording (R)" title="Stop the recording only. The feed keeps playing (R)">
                       <Icon id="stop" sm />
                       <span>Stop rec</span>
                     </button>
                   </span>
                 )}
               </div>
-              <h2>{p ? p[3] : "No programme information"}</h2>
+              <h2>{p ? p.title : "No programme information"}</h2>
               <div className="tm">
                 <span>{l}</span>
                 <div className={cx("track", P.mode === "catchup" && "seekable")} onClick={P.mode === "catchup" ? e => seekTo(e, total) : undefined}>
@@ -476,18 +559,18 @@ export function Player() {
             </div>
             <div className="ctrls">
               {P.mode === "catchup" && c && (
-                <button className="icon-btn golive" onClick={() => openLive(c)} aria-label="Go to live (L)" title="Go to live (L)">
+                <button className="icon-btn golive" onClick={() => safely(openLive, c)} aria-label="Go to live (L)" title="Go to live (L)">
                   <span className="live-dot" />
                   <span className="lbl">Live</span>
                 </button>
               )}
               {P.mode !== "live" && (
-                <button className="icon-btn" onClick={() => api.command("cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
+                <button className="icon-btn" onClick={() => safely(api.command, "cycle", "pause")} aria-label={paused ? "Play" : "Pause"}>
                   <Icon id={paused ? "play" : "pause"} />
                 </button>
               )}
-              {activeRec == null && <button className={cx("icon-btn recbtn", activeRec != null && "on")} onClick={() => toggleRecord()} aria-label={activeRec != null ? "Stop recording (R)" : "Record (R)"} title={activeRec != null ? "Stop recording (R)" : "Record (R)"}>
-                <span className="rec-dot-sm" />
+              {activeRec == null && <button className="icon-btn recbtn" onClick={() => safely(toggleRecord)} aria-label="Record (R)" title="Record (R)">
+                <span className="recbtn-dot" />
               </button>}
               <Volume />
               {list.length > 0 && (
@@ -495,7 +578,7 @@ export function Player() {
                   <Icon id="list" />
                 </button>
               )}
-{IS_MAC && (
+              {IS_MAC && (
                 <button className="icon-btn" onClick={() => togglePip()} aria-label="Picture in picture (W)" title="Picture in picture (W)">
                   <Icon id="pip" />
                 </button>
@@ -503,7 +586,7 @@ export function Player() {
               <button className="icon-btn" onClick={() => patchPlayer({ menu: !P.menu })} aria-label="Audio and subtitles">
                 <Icon id="cc" />
               </button>
-              <button className="icon-btn" onClick={() => closePlayer()} aria-label="Stop and close (Esc)">
+              <button className="icon-btn" onClick={() => safely(closePlayer)} aria-label="Stop and close (Esc)">
                 <Icon id="x" />
               </button>
             </div>
@@ -511,34 +594,7 @@ export function Player() {
         ) : null}
       </div>
       {P.zap && <div className="zap">{P.zap}</div>}
-      {list.length > 0 && c && (
-        <div className={cx("clist", P.list && "open")} onClick={e => e.stopPropagation()}>
-          <header>
-            <Icon id="list" /> Channels<small>{list.length} channels</small>
-          </header>
-          <div className="items" ref={listRef}>
-            {P.list &&
-              list.map((x, i) => {
-                const xp = progAt(x, now);
-                return (
-                  <button key={x.id} className={cx("ci", x.id === c.id && "on", i === P.lf && "kf")} onClick={() => { patchPlayer({ list: false }); zapTo(x); }}>
-                    <span className="num">{x.num}</span>
-                    <Logo c={x} />
-                    <span style={{ minWidth: 0 }}>
-                      <b>{x.dn}</b>
-                      <small>{xp ? xp[3] : "No information"}</small>
-                      {xp && (
-                        <div className="pb">
-                          <i style={{ width: `${(((now - xp[1]) / (xp[2] - xp[1])) * 100).toFixed(0)}%` }} />
-                        </div>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-          </div>
-        </div>
-      )}
+      {list.length > 0 && c && <ChannelList />}
       {P.menu && <Menu st={st} />}
       {P.stats && <Stats st={st} />}
     </div>

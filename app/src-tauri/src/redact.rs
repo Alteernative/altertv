@@ -8,8 +8,13 @@ pub fn remember<'a>(values: impl IntoIterator<Item = &'a str>) {
     let Ok(mut k) = KNOWN.write() else { return };
     for v in values {
         let v = v.trim();
-        if v.chars().count() >= 3 && v != MASK && !k.iter().any(|x| x == v) {
-            k.push(v.to_string());
+        if v.chars().count() < 3 || v == MASK {
+            continue;
+        }
+        for form in [v.to_string(), crate::urls::component(v)] {
+            if !k.contains(&form) {
+                k.push(form);
+            }
         }
     }
     k.sort_by_key(|x| std::cmp::Reverse(x.len()));
@@ -126,6 +131,8 @@ mod tests {
         remember_url("http://h.example/get.php?username=m3uuser&password=m3upass&type=m3u_plus");
         assert_eq!(redact("Opening http://cdn.example/alterdemo/Pa55word!/1234.ts"), "Opening http://cdn.example/***/***/1234.ts");
         assert_eq!(redact("[ffmpeg] http://x/m3uuser/m3upass/9 403 Forbidden"), "[ffmpeg] http://x/***/***/9 403 Forbidden");
+        remember(["pa#ss/w0rd"]);
+        assert_eq!(redact("[ffmpeg] cdn.example/pa%23ss%2Fw0rd/9 403"), "[ffmpeg] cdn.example/***/9 403");
         remember(["ab", "  "]);
         assert_eq!(redact("ab cd"), "ab cd");
     }

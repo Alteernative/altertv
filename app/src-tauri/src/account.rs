@@ -80,7 +80,9 @@ pub fn check(s: &AppState, source_id: i64, fresh: bool) -> Res<Option<Connection
         u.remove("username");
         u.remove("password");
         let info = Value::Object(u.clone()).to_string();
-        let _ = s.db.with(|c| c.execute("UPDATE sources SET info=? WHERE id=?", rusqlite::params![info, source_id]));
+        if let Err(e) = s.db.write(|c| c.execute("UPDATE sources SET info=? WHERE id=?", rusqlite::params![info, source_id])) {
+            eprintln!("[account] could not save the account details: {e}");
+        }
     }
     let c = Connections { active, max, this_device, recent_own };
     if let Ok(mut g) = CACHE.lock() {

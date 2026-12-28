@@ -150,6 +150,10 @@ jobs:
       - name: Build the installer
         run: npx tauri build -- --locked
 
+      - name: Run the Rust tests
+        working-directory: app/src-tauri
+        run: cargo test --lib --locked
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: AlterTV-windows-x64
