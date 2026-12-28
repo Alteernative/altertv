@@ -1,7 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type PlayerStats, type Track } from "../api";
-import { closePlayer, openLive, safely, showOf, patchPlayer, setVolume, toast, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
+import { cancelWaiting, closePlayer, openLive, safely, showOf, patchPlayer, setVolume, toast, toggleMute, togglePip, toggleRecord, togglePauseRecording, volumeStep, zapTo } from "../actions";
 import { remember as rememberTrack } from "../tracks";
+import { BusyWait } from "./BusyWait";
 import { playNext } from "../vod";
 import { ensureEpg, nextAfter, progAt } from "../epg";
 import { pokePlayerUI } from "../keys";
@@ -495,6 +496,7 @@ export function Player() {
       <VolumeOsd />
       {playState === "opening" && <div className="state">{P.vod ? "Opening…" : "Opening stream…"}</div>}
       {playState === "reconnecting" && <div className="state">{playError}</div>}
+      {playState === "waiting" && <BusyWait onCancel={cancelWaiting} />}
       {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
       {P.ended && P.vod && <Ended P={P} />}
       <div className="ui-layer">
@@ -521,6 +523,8 @@ export function Player() {
                   <span className="badge catch">
                     <Icon id="catchup" sm /> Catchup
                   </span>
+                ) : playState === "waiting" ? (
+                  <span className="badge wait">Waiting</span>
                 ) : playState !== "error" && (
                   <span className="badge live">Live</span>
                 )}

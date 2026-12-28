@@ -1,7 +1,7 @@
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { api, on, type Channel, type Group, type GroupRef, type Groups, type PlayerStats, type Prog, type RecordingItem, type RecordingStarted } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
-import { isShown, newRequest, playback, showRequest, shownRequest, stopWith, untilStopped } from "./playback";
+import { isShown, newRequest, playback, showRequest, shownRequest, stopWith, untilStopped, type Shown } from "./playback";
 import { get, sameGroup, set, subscribe, upcomingReminders, type MenuItem, type PlayerUI, type Show, type State, type View } from "./store";
 import { DEFAULT_COUNTRIES } from "./countries";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
@@ -13,6 +13,9 @@ import { afterVodClose, afterVodSync, beforeVodClose, onVodEnded, onVodStats, op
 export const NO_PROG = -1;
 const END_EOF = 0;
 const END_ERROR = 4;
+export const WAIT_S = 120;
+const RETRY_MS = 3000;
+let retryTimer = 0;
 
 let toastTimer = 0;
 export function toast(text: string) {
@@ -934,13 +937,49 @@ export async function installUpdate() {
   }
 }
 
-async function explainFailure(sourceId: number, request: number | null) {
+async function explainFailure(sourceId: number, request: number | null, wait = false) {
   const why = await api.explainStreamFailure(sourceId).catch(e => {
     console.error("the stream failure could not be explained", e);
     return null;
   });
   if (!why || !isShown(request) || get().playState !== "error") return;
-  set({ playError: why.charAt(0).toUpperCase() + why.slice(1) });
+  const text = why.charAt(0).toUpperCase() + why.slice(1);
+  if (wait) waitForConnection(text);
+  else set({ playError: text });
+}
+
+function waitForConnection(why: string) {
+  set({ playState: "waiting", playError: why, playDetail: null, waitUntil: Date.now() + WAIT_S * 1000 });
+  scheduleRetry(RETRY_MS);
+}
+
+function scheduleRetry(ms: number) {
+  clearTimeout(retryTimer);
+  const request = shownRequest();
+  retryTimer = window.setTimeout(() => void retryConnection(request), ms);
+}
+
+async function retryConnection(waitingOn: Shown) {
+  const s = get();
+  const c = s.playing;
+  if (shownRequest() !== waitingOn || s.playState !== "waiting" || !c) return;
+  const request = newRequest();
+  try {
+    if (s.playingCatchup && s.catchupShow) await api.playCatchup(c.id, s.catchupShow.start, s.catchupShow.stop, request);
+    else await api.playChannel(c.id, request);
+  } catch (e) {
+    if (isShown(request)) set({ playState: "error", playError: errText(e), waitUntil: null });
+  }
+}
+
+export async function cancelWaiting() {
+  if (await stopPlayback()) await closePlayer();
+}
+
+export function retryConnectionNow() {
+  if (get().playState !== "waiting") return;
+  clearTimeout(retryTimer);
+  void retryConnection(shownRequest());
 }
 
 let started = false;
@@ -1028,9 +1067,12 @@ export async function init() {
       }
       return;
     }
-    if (e.reason === END_ERROR && s.playState !== "idle") {
+    if (e.reason === END_ERROR && s.playState === "waiting") {
+      if (Date.now() < (s.waitUntil ?? 0)) scheduleRetry(RETRY_MS);
+      else set({ playState: "error", waitUntil: null });
+    } else if (e.reason === END_ERROR && s.playState !== "idle") {
       set({ playState: "error", playError: "Stream could not be opened", playDetail: e.detail });
-      if (s.playing) void explainFailure(s.playing.sourceId, e.request);
+      if (s.playing) void explainFailure(s.playing.sourceId, e.request, s.playStart == null);
     } else if (e.reason === END_EOF && s.playing) {
       set({ playState: "error", playError: s.playingCatchup ? "This show has ended · press Live or L to go back to live" : "Stream ended", playDetail: e.detail });
     }
