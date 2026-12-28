@@ -4,6 +4,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.12] - 2026-12-28
+
+### Added
+- When your account is in use on another device, AlterTV now waits and starts the channel by itself as soon as
+  the provider lets it in (it asks again every 3 s for up to 2 minutes). The preview and full screen show the time
+  left, Cancel and Try now. Other errors are shown at once, as before.
+
 ## [0.6.11] - 2026-12-27
 
 ### Fixed
