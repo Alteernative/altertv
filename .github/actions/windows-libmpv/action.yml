@@ -1,0 +1,56 @@
+name: Windows libmpv
+description: >-
+  Puts libmpv-2.dll into app/src-tauri/vendor from the pinned shinchiro/mpv-winbuild-cmake
+  release, checking the SHA-256 of the archive when it is downloaded and of the DLL on
+  every run, including when it comes from the cache.
+
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      env:
+        MPV_WIN_RELEASE: "20261210"
+        MPV_WIN_ASSET: mpv-dev-x86_64-20261210-git-afd386480c.7z
+        MPV_WIN_SHA256: 9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5
+        LIBMPV_DLL_SHA256: 0cdea144d82472c0fa7b74e6184d30cbea123d2bcad9f4f8dec9bded4fccb62a
+      run: |
+        {
+          echo "url=https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/$MPV_WIN_RELEASE/$MPV_WIN_ASSET"
+          echo "archive-sha256=$MPV_WIN_SHA256"
+          echo "dll-sha256=$LIBMPV_DLL_SHA256"
+        } >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: app/src-tauri/vendor/libmpv-2.dll
+        key: libmpv-win-${{ steps.pin.outputs.dll-sha256 }}
+
+    - name: Download libmpv unless the cached DLL matches its SHA-256
+      shell: bash
+      env:
+        URL: ${{ steps.pin.outputs.url }}
+        ARCHIVE_SHA256: ${{ steps.pin.outputs.archive-sha256 }}
+        DLL_SHA256: ${{ steps.pin.outputs.dll-sha256 }}
+      run: |
+        DLL=app/src-tauri/vendor/libmpv-2.dll
+        if [ -f "$DLL" ]; then
+          if echo "$DLL_SHA256  $DLL" | sha256sum -c -; then
+            echo "Using the cached libmpv-2.dll"
+            exit 0
+          fi
+          echo "::warning::The cached libmpv-2.dll does not match its SHA-256; downloading it again"
+          rm -f "$DLL"
+        fi
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/mpv.7z" "$URL"
+        echo "$ARCHIVE_SHA256  $RUNNER_TEMP/mpv.7z" | sha256sum -c -
+        mkdir -p app/src-tauri/vendor
+        7z e -y "$RUNNER_TEMP/mpv.7z" -o"app/src-tauri/vendor" libmpv-2.dll
+
+    - name: Check the SHA-256 of libmpv-2.dll
+      shell: bash
+      env:
+        DLL_SHA256: ${{ steps.pin.outputs.dll-sha256 }}
+      run: |
+        echo "$DLL_SHA256  app/src-tauri/vendor/libmpv-2.dll" | sha256sum -c -
+        ls -la app/src-tauri/vendor

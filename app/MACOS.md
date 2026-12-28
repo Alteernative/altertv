@@ -9,14 +9,19 @@ Status: the build and the player are **not verified yet**. Treat each step below
 - Workflow: `.github/workflows/build.yml`, job **macOS** (runs on a GitHub `macos-26` Apple Silicon runner)
 - Output: `AlterTV-<version>-macos-arm64.dmg`, uploaded as the artifact `AlterTV-macos-arm64`
 - Architecture: Apple Silicon (M1 or later). Intel Macs are not built yet.
+- Minimum macOS: 15 Sequoia (`minimumSystemVersion` in `app/src-tauri/tauri.macos.conf.json`). The libraries come from Homebrew's `arm64_sequoia` bottles, which are built for macOS 15; Homebrew has no older arm64 bottles of mpv and FFmpeg.
 
-The workflow does this:
+The workflow does this (shared with the Release workflow through `.github/actions/macos-libmpv` and `.github/actions/macos-check-app`):
 
-1. Installs `mpv` and `dylibbundler` with Homebrew.
-2. Copies `libmpv.2.dylib` and its dependencies into `app/src-tauri/vendor-macos/`, rewriting their paths to `@loader_path`.
+1. Downloads the Homebrew bottles listed in `.github/actions/macos-libmpv/bottles.lock` (mpv, MoltenVK and every library they load, each pinned by version and SHA-256) and checks each checksum. Homebrew itself is not used.
+2. Copies `libmpv.2.dylib`, `libMoltenVK.dylib` and the libraries they load into `app/src-tauri/vendor-macos/`, rewriting their paths to `@loader_path`.
 3. Ad-hoc signs the dylibs (`codesign -s -`). Apple Silicon refuses unsigned code.
-4. Runs `npx tauri build --bundles app`.
-5. Ad-hoc signs the `.app` bundle, verifies it, and packages it into a DMG.
+4. Checks that no dylib needs a newer macOS (`minos`) than the app's minimum.
+5. Runs `npx tauri build --bundles app` with `MACOSX_DEPLOYMENT_TARGET` set to that minimum.
+6. Checks the `minos` of every binary in the built app, then loads the bundled libmpv, initialises an idle player with the app's video options (`vo=gpu-next`, `gpu-context=macvk`), runs a Lua script in it, and loads the bundled Vulkan loader and MoltenVK. No video is played in CI.
+7. Ad-hoc signs the `.app` bundle, verifies it, and packages it into a DMG.
+
+To update the libraries, run `python3 .github/actions/macos-libmpv/bottles.py lock` (any OS with Python 3 and curl). It resolves mpv from Homebrew's current formulae, downloads the bottles, follows the libraries libmpv and MoltenVK actually load, and rewrites `bottles.lock`. Commit the new lock; CI checks the rest.
 
 ## 2. Start a build
 
