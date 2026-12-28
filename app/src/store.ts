@@ -111,7 +111,8 @@ export interface State {
   playingCatchup: boolean;
   catchupShow: Show | null;
   prevPlaying: Channel | null;
-  playState: "idle" | "opening" | "playing" | "reconnecting" | "error";
+  playState: "idle" | "opening" | "playing" | "reconnecting" | "waiting" | "error";
+  waitUntil: number | null;
   playError: string | null;
   playDetail: string | null;
   playStart: number | null;
@@ -168,6 +169,7 @@ let state: State = {
   catchupShow: null,
   prevPlaying: null,
   playState: "idle",
+  waitUntil: null,
   playError: null,
   playDetail: null,
   playStart: null,

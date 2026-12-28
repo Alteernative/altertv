@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Group, type GroupRef } from "../api";
+import { BusyWait } from "./BusyWait";
 import { groupMenu, hasReminder, isPlayingCatchup, loadChannels, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, safely, selected, showOf, stopPlayback, togglePauseRecording, toggleRecord, tune, userMoved } from "../actions";
 import { startRowDrag } from "../drag";
 import { nextAfter, progAt } from "../epg";
@@ -72,6 +73,7 @@ function Preview() {
           <>
             {playState === "opening" && <div className="state">Opening stream…</div>}
             {playState === "reconnecting" && <div className="state">{playError}</div>}
+            {playState === "waiting" && <BusyWait onCancel={stopPlayback} />}
             {playState === "error" && <div className="state">{playError ?? "Playback failed"}</div>}
             <div className="pbar" onDoubleClick={e => e.stopPropagation()}>
               <div className="pbtns">
@@ -91,7 +93,7 @@ function Preview() {
             </div>
             {catchup && <div className="cu-prog" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>}
             <div className="ov">
-              {catchup ? <span className="badge cu">↺ Catch-up</span> : playState !== "error" && <span className="badge live">Live</span>}
+              {catchup ? <span className="badge cu">↺ Catch-up</span> : playState === "waiting" ? <span className="badge wait">Waiting</span> : playState !== "error" && <span className="badge live">Live</span>}
               <b>
                 {playing.num} {playing.dn}
               </b>
