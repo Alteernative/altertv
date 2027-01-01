@@ -1,6 +1,7 @@
+use crate::net::{Meter, Metered};
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,14 +53,18 @@ impl From<FetchError> for String {
 
 pub trait Fetch: Send + Sync {
     fn open(&self, src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, FetchError>;
+
+    fn open_metered(&self, src: &SourceAddr, what: Resource, _meter: Arc<dyn Meter>) -> Result<Box<dyn Read + Send>, FetchError> {
+        self.open(src, what)
+    }
 }
 
 pub struct FileFetch {
     pub dir: PathBuf,
 }
 
-impl Fetch for FileFetch {
-    fn open(&self, _src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, FetchError> {
+impl FileFetch {
+    fn file(&self, what: Resource) -> Result<(std::fs::File, u64), FetchError> {
         let name = match what {
             Resource::Account => "auth.json".to_string(),
             Resource::LiveCategories => "get_live_categories.json".into(),
@@ -93,7 +98,20 @@ impl Fetch for FileFetch {
             }
         }
         let f = std::fs::File::open(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        Ok((f, len))
+    }
+}
+
+impl Fetch for FileFetch {
+    fn open(&self, _src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, FetchError> {
+        let (f, _) = self.file(what)?;
         Ok(Box::new(std::io::BufReader::with_capacity(1 << 20, f)))
+    }
+
+    fn open_metered(&self, _src: &SourceAddr, what: Resource, meter: Arc<dyn Meter>) -> Result<Box<dyn Read + Send>, FetchError> {
+        let (f, len) = self.file(what)?;
+        Ok(Box::new(std::io::BufReader::with_capacity(1 << 20, Metered::new(f, meter, Some(len)))))
     }
 }
 
@@ -166,8 +184,8 @@ impl HttpFetch {
     }
 }
 
-impl Fetch for HttpFetch {
-    fn open(&self, src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, FetchError> {
+impl HttpFetch {
+    fn get(&self, src: &SourceAddr, what: Resource, meter: Option<Arc<dyn Meter>>) -> Result<Box<dyn Read + Send>, FetchError> {
         let quick = matches!(what, Resource::Account);
         if !quick {
             self.pace(self.gap_for(what));
@@ -188,7 +206,16 @@ impl Fetch for HttpFetch {
                 _ => FetchError::Other(text),
             }
         })?;
-        Ok(Box::new(resp.into_body().into_with_config().limit(max_bytes(what)).reader()))
+        Ok(crate::net::body(resp, max_bytes(what), meter))
+    }
+}
+
+impl Fetch for HttpFetch {
+    fn open(&self, src: &SourceAddr, what: Resource) -> Result<Box<dyn Read + Send>, FetchError> {
+        self.get(src, what, None)
     }
 
+    fn open_metered(&self, src: &SourceAddr, what: Resource, meter: Arc<dyn Meter>) -> Result<Box<dyn Read + Send>, FetchError> {
+        self.get(src, what, Some(meter))
+    }
 }

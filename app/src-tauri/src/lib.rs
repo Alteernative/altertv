@@ -18,6 +18,8 @@ mod net;
 mod tracks;
 mod ts;
 mod account;
+mod transfer;
+mod auto_refresh;
 #[cfg(test)]
 mod cached_import_test;
 
@@ -27,7 +29,7 @@ use import::fetch::{Fetch, FileFetch, HttpFetch};
 use player::{Player, PlayerConfig};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::menu::{Menu, MenuItem};
@@ -42,6 +44,7 @@ struct DevConfig {
     vod_override: Option<String>,
     allow_network: bool,
     clock: Option<String>,
+    auto_refresh: bool,
 }
 
 impl DevConfig {
@@ -53,6 +56,7 @@ impl DevConfig {
             vod_override: p("IPTV_DEV_VOD_STREAM"),
             clock: p("IPTV_DEV_CLOCK"),
             allow_network: !cfg!(debug_assertions) || p("IPTV_ALLOW_NETWORK").as_deref() == Some("1"),
+            auto_refresh: p("IPTV_DEV_AUTO_REFRESH").as_deref() == Some("1"),
         }
     }
 }
@@ -66,6 +70,7 @@ pub(crate) struct AppState {
     pub(crate) stream_source: Mutex<[Option<i64>; 2]>,
     dev: DevConfig,
     importing: Mutex<HashSet<i64>>,
+    transfers: Mutex<HashMap<i64, Arc<transfer::Transfer>>>,
     http: OnceLock<Arc<HttpFetch>>,
     vod_fetch: Mutex<()>,
     vod_want: Mutex<Option<(i64, &'static str, i64)>>,
@@ -108,6 +113,17 @@ impl AppState {
             return Err("network access is disabled in dev builds (set IPTV_DEV_DATA, or IPTV_ALLOW_NETWORK=1)".into());
         }
         Ok(self.http.get_or_init(|| Arc::new(HttpFetch::new(USER_AGENT))).clone())
+    }
+
+    pub(crate) fn auto_refresh_allowed(&self) -> bool {
+        match &self.dev.data_dir {
+            Some(_) => self.dev.auto_refresh,
+            None => self.dev.allow_network,
+        }
+    }
+
+    fn transfer(&self, id: i64) -> Option<Arc<transfer::Transfer>> {
+        self.transfers.lock().ok()?.get(&id).cloned()
     }
 
     pub(crate) fn offline_streams(&self) -> bool {
@@ -209,6 +225,9 @@ struct SourceInfo {
     programmes: i64,
     catchup: i64,
     importing: bool,
+    paused: bool,
+    guide_until: Option<i64>,
+    auto: auto_refresh::Schedule,
 }
 
 fn host_of(url: &str) -> String {
@@ -244,6 +263,7 @@ fn remember_secrets(db: &Db) {
 #[tauri::command(async)]
 fn list_sources(s: State<AppState>) -> Res<Vec<SourceInfo>> {
     let busy = s.importing.lock().map(|g| g.clone()).unwrap_or_default();
+    let paused: HashSet<i64> = s.transfers.lock().map(|g| g.iter().filter(|(_, t)| t.paused()).map(|(id, _)| *id).collect()).unwrap_or_default();
     s.db.with(|c| {
         let mut st = c.prepare(
             "SELECT id, kind, name, url, last_refresh, last_epg, info,
@@ -279,10 +299,18 @@ fn list_sources(s: State<AppState>) -> Res<Vec<SourceInfo>> {
                     programmes: r.get(9)?,
                     catchup: r.get(10)?,
                     importing: busy.contains(&id),
+                    paused: paused.contains(&id),
+                    guide_until: None,
+                    auto: auto_refresh::Schedule::default(),
                 })
             })?
-            .collect();
-        v
+            .collect::<rusqlite::Result<Vec<SourceInfo>>>();
+        let mut v = v?;
+        for src in &mut v {
+            src.guide_until = auto_refresh::guide_until(c, src.id)?;
+            src.auto = auto_refresh::schedule(c, src.id, now())?;
+        }
+        Ok(v)
     })
 }
 
@@ -406,34 +434,124 @@ fn delete_source(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
     r
 }
 
-fn start_refresh(app: &AppHandle, s: &AppState, id: i64, with_epg: bool) -> Res<()> {
-    if !s.claim(app, id) {
-        return Err("this source is already refreshing".into());
+fn playback(app: &AppHandle) -> transfer::Playback {
+    let Some(s) = app.try_state::<AppState>() else { return transfer::Playback::default() };
+    let Ok(p) = s.player() else { return transfer::Playback::default() };
+    let recording = s.active_rec.lock().map(|g| g.is_some()).unwrap_or(false);
+    let playing = recording || p.get("idle-active").as_deref() == Some("no");
+    transfer::Playback {
+        playing,
+        stalled: playing && p.get("paused-for-cache").as_deref() == Some("yes"),
+        cache_secs: p.get("demuxer-cache-duration").and_then(|v| v.parse().ok()),
     }
+}
+
+pub(crate) fn run_refresh(app: &AppHandle, id: i64, parts: import::Parts, auto: bool) {
+    let Some(s) = app.try_state::<AppState>() else { return };
     let fetch = match s.fetcher() {
         Ok(f) => f,
         Err(e) => {
             s.release(app, id);
-            return Err(e);
+            let _ = app.emit("import-done", serde_json::json!({ "sourceId": id, "ok": false, "error": e, "auto": auto }));
+            return;
         }
     };
-    let path = s.db.path.clone();
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let emit = |p: import::Progress| {
-            let _ = app.emit("import-progress", p);
-        };
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| import::refresh(&path, id, with_epg, fetch.as_ref(), &emit)))
-            .unwrap_or_else(|_| Err("the import stopped unexpectedly".into()));
-        if let Some(st) = app.try_state::<AppState>() {
-            st.release(&app, id);
-        }
-        let payload = match r {
-            Ok(sum) => serde_json::json!({ "sourceId": id, "ok": true, "summary": sum }),
-            Err(e) => serde_json::json!({ "sourceId": id, "ok": false, "error": e }),
-        };
-        let _ = app.emit("import-done", payload);
+    let h = app.clone();
+    let t = transfer::Transfer::new(move || playback(&h));
+    if let Ok(mut g) = s.transfers.lock() {
+        g.insert(id, t.clone());
+    }
+    let last: Arc<Mutex<Option<import::Progress>>> = Arc::new(Mutex::new(None));
+    let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let ticker = {
+        let (app, t, last, running) = (app.clone(), t.clone(), last.clone(), running.clone());
+        std::thread::spawn(move || {
+            while running.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                let mut g = last.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(p) = g.as_mut().filter(|p| p.download && p.done != t.bytes()) {
+                    let size = t.size();
+                    p.done = t.bytes();
+                    p.total = size.map(|s| s.0);
+                    p.estimated = size.is_some_and(|s| s.1);
+                    let _ = app.emit("import-progress", p.clone());
+                }
+            }
+        })
+    };
+    let emit = |p: import::Progress| {
+        *last.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
+        let _ = app.emit("import-progress", p);
+    };
+    let once = || {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| import::refresh_parts(&s.db.path, id, parts, fetch.as_ref(), &emit, Some(&t))))
+            .unwrap_or_else(|_| Err("the import stopped unexpectedly".into()))
+    };
+    let mut r = once();
+    if r.is_err() && t.was_paused() {
+        t.forget_pause();
+        r = once();
+    }
+    running.store(false, std::sync::atomic::Ordering::SeqCst);
+    let _ = ticker.join();
+    if let Ok(mut g) = s.transfers.lock() {
+        g.remove(&id);
+    }
+    let after = match &r {
+        Ok(_) => s.db.write(|c| auto_refresh::succeeded(c, id, parts)).map(|_| None),
+        Err(e) if auto => s.db.write(|c| auto_refresh::failed(c, id, e)).map(Some),
+        Err(_) => Ok(None),
+    };
+    let retry_at = after.unwrap_or_else(|e| {
+        eprintln!("[refresh] could not save the schedule of source {id}: {e}");
+        None
     });
+    s.release(app, id);
+    let payload = match r {
+        Ok(sum) => serde_json::json!({ "sourceId": id, "ok": true, "summary": sum, "auto": auto }),
+        Err(e) => serde_json::json!({ "sourceId": id, "ok": false, "error": e, "auto": auto, "retryAt": retry_at }),
+    };
+    let _ = app.emit("import-done", payload);
+}
+
+fn start_parts(app: &AppHandle, s: &AppState, id: i64, parts: import::Parts, auto: bool) -> Res<()> {
+    if !s.claim(app, id) {
+        return Err("this source is already refreshing".into());
+    }
+    if let Err(e) = s.fetcher() {
+        s.release(app, id);
+        return Err(e);
+    }
+    let app = app.clone();
+    std::thread::spawn(move || run_refresh(&app, id, parts, auto));
+    Ok(())
+}
+
+fn start_refresh(app: &AppHandle, s: &AppState, id: i64, with_epg: bool) -> Res<()> {
+    start_parts(app, s, id, import::Parts { channels: true, guide: with_epg, catalogue: with_epg }, false)
+}
+
+#[tauri::command(async)]
+fn update_now(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
+    let f = s.db.with(|c| auto_refresh::facts(c, id, now()))?;
+    let channels = auto_refresh::due(&auto_refresh::Facts { retry_at: None, ..f }).is_some_and(|p| p.channels) || !f.has_guide;
+    start_parts(&app, &s, id, import::Parts { channels, guide: f.has_guide, catalogue: false }, true)
+}
+
+#[tauri::command(async)]
+fn pause_refresh(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
+    let t = s.transfer(id).ok_or("nothing is downloading for this playlist")?;
+    t.pause();
+    let _ = app.emit("sources-changed", id);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn resume_refresh(app: AppHandle, s: State<AppState>, id: i64) -> Res<()> {
+    if let Some(t) = s.transfer(id) {
+        t.resume();
+    }
+    let _ = app.emit("sources-changed", id);
     Ok(())
 }
 
@@ -632,9 +750,10 @@ fn get_setting(s: State<AppState>, key: String) -> Res<Option<String>> {
 
 #[tauri::command(async)]
 fn set_setting(s: State<AppState>, key: String, value: String) -> Res<()> {
-    const KEYS: [&str; 12] = [
+    const KEYS: [&str; 13] = [
         "last_channel", "search_countries", "muted", "volume", "preferred_country", "audio_order",
         "close_to_tray", "live_format", "read_ahead_mib", "vod_cat_movie", "vod_cat_series", recording::DIR_KEY,
+        auto_refresh::SETTING,
     ];
     if !KEYS.contains(&key.as_str()) {
         return Err(format!("unknown setting: {key}"));
@@ -1163,6 +1282,7 @@ pub fn run() {
                 player: OnceLock::new(),
                 dev,
                 importing: Mutex::new(HashSet::new()),
+                transfers: Mutex::new(HashMap::new()),
                 http: OnceLock::new(),
                 vod_fetch: Mutex::new(()),
                 vod_want: Mutex::new(None),
@@ -1202,6 +1322,7 @@ pub fn run() {
             recording::recover(app.handle());
             recording::spawn(app.handle().clone());
             vod_sync::spawn(app.handle().clone());
+            auto_refresh::spawn(app.handle().clone());
             let show = MenuItem::with_id(app, "show", "Show AlterTV", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit AlterTV", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
@@ -1232,7 +1353,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            app_info, list_sources, add_source, get_source_for_edit, update_source, delete_source, refresh_source,
+            app_info, list_sources, add_source, get_source_for_edit, update_source, delete_source, refresh_source, update_now, pause_refresh, resume_refresh,
             schedule_recording, list_recordings, cancel_recording, delete_recording, record_now, stop_recording, pause_recording, resume_recording, recording_state, play_recording, show_recording_in_folder,
             get_groups, set_groups_hidden, channel_by_key, rename_group, set_group_order, reset_groups, set_channel_order, reset_channel_order, group_tree_channels, group_tree_search, set_channels_hidden, show_group_channels, get_channels, channel_by_num, get_epg, get_programme, epg_range, search,
             toggle_favourite, list_reminders, toggle_reminder, clear_reminders, get_setting, set_setting,

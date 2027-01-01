@@ -23,7 +23,8 @@ libloading = "0.9"
 rusqlite = { version = "0.44", features = ["bundled"] }
 quick-xml = "0.43"
 unicode-normalization = "0.1"
-ureq = "3"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+flate2 = "1"
 tauri-plugin-dialog = "2"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 tauri-plugin-single-instance = "2"

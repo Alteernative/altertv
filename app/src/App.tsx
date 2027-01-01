@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { cancelRecordingWarning, init, openUpdates, refreshConnections, safely, setView, toast } from "./actions";
+import { cancelRecordingWarning, init, jobAmount, jobFraction, openUpdates, refreshConnections, refreshJob, safely, setView, toast, togglePauseRefresh, updateNow } from "./actions";
 import { Icon } from "./components/Icon";
 import { LiveView } from "./components/LiveView";
 import { Player } from "./components/Player";
@@ -11,7 +11,7 @@ import { Detail, VodView } from "./components/VodView";
 import { onKeyDown } from "./keys";
 import { toggleSidebar, useSidebarOpen } from "./sidebar";
 import { set, subscribe, get, updatePending, updatePercent, useStore, type State, type UpdateUI, type View } from "./store";
-import { cx, errText } from "./util";
+import { cx, errText, fmt } from "./util";
 import { useVideoPlacement } from "./video";
 
 // The keys (L, M, S, D, /, ,) are listed in Settings › Keyboard shortcuts, not in the sidebar.
@@ -57,6 +57,7 @@ function TopBar() {
         {crumb ? <span>{VIEW_LABEL[view]}</span> : <b>{VIEW_LABEL[view]}</b>}
         {crumb && <><i aria-hidden="true">›</i><b>{crumb}</b></>}
       </nav>
+      <RefreshStatus />
       <ConnectionCounter />
     </header>
   );
@@ -118,6 +119,48 @@ function Rail() {
       </button>
     </nav>
   );
+}
+
+function RefreshStatus() {
+  const sources = useStore(s => s.sources);
+  const importing = useStore(s => s.importing);
+  const job = refreshJob({ sources, importing });
+  if (job) {
+    const text = job.p?.message ?? "Starting the update";
+    const frac = jobFraction(job.p);
+    const amount = jobAmount(job.p);
+    return (
+      <div className="refresh-st" role="status">
+        <div className={cx("rs-box", job.paused && "paused")}>
+          <span className="rs-l1">
+            <span className="rs-t">{job.paused ? `Paused · ${text}` : text}</span>
+            {amount && <span className="rs-n">{amount}</span>}
+          </span>
+          {frac !== null && <span className="rs-bar"><i style={{ width: `${(frac * 100).toFixed(1)}%` }} /></span>}
+        </div>
+        {(job.paused || job.p?.download) && (
+          <button className="rs-btn" onClick={() => safely(togglePauseRefresh, job)} aria-label={job.paused ? "Resume the download" : "Pause the download"} title={job.paused ? "Resume the download" : "Pause the download"}>
+            <Icon id={job.paused ? "play" : "pause"} sm />
+          </button>
+        )}
+      </div>
+    );
+  }
+  const failed = sources.find(x => x.auto.error && x.auto.retryAt);
+  if (failed) {
+    return (
+      <div className="refresh-st" role="status">
+        <div className="rs-box bad" title={failed.auto.error ?? ""}>
+          <span className="rs-l1">
+            <span className="rs-t">Update failed</span>
+            <span className="rs-n">next try {fmt(failed.auto.retryAt ?? 0)}</span>
+          </span>
+        </div>
+        <button className="rs-act" onClick={() => safely(updateNow, failed.id)}>Try again</button>
+      </div>
+    );
+  }
+  return null;
 }
 
 const CONS_EVERY_MS = 5 * 60 * 1000;

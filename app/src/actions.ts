@@ -1,11 +1,11 @@
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-import { api, on, type Channel, type Group, type GroupRef, type Groups, type PlayerStats, type Prog, type RecordingItem, type RecordingStarted } from "./api";
+import { api, on, type Channel, type Group, type GroupRef, type Groups, type ImportProgress, type PlayerStats, type Prog, type RecordingItem, type RecordingStarted, type SourceInfo } from "./api";
 import { clearEpg, ensureEpg, progAt, progsOf } from "./epg";
 import { isShown, newRequest, playback, showRequest, shownRequest, stopWith, untilStopped, type Shown } from "./playback";
 import { get, sameGroup, set, subscribe, upcomingReminders, type MenuItem, type PlayerUI, type Show, type State, type View } from "./store";
 import { DEFAULT_COUNTRIES } from "./countries";
 import { applyLook, THEMES, type Density, type ThemeId } from "./themes";
-import { errText, fmt, latest, nowS, setClockOffset } from "./util";
+import { errText, fmt, fmtDay, latest, nowS, setClockOffset } from "./util";
 import { requestScrollToSelection, type ScrollRequest } from "./scroll";
 import { forcePlace } from "./video";
 import { afterVodClose, afterVodSync, beforeVodClose, onVodEnded, onVodStats, openVodView } from "./vod";
@@ -38,7 +38,7 @@ export function windowRange() {
 export function rowProgs(c: Channel): Prog[] {
   const { W0, W1 } = windowRange();
   const ps = progsOf(c).filter(p => p[2] > W0 && p[1] < W1);
-  return ps.length ? ps : [[NO_PROG, W0, W1, "No programme information"]];
+  return ps.length ? ps : [[NO_PROG, W0, W1, guideRanOut(sourceOf(c), get().now) === null ? "No programme information" : ""]];
 }
 
 export function selected(): { c: Channel | undefined; p: Prog | undefined } {
@@ -70,6 +70,48 @@ export const OPENING: Pick<State, "playState" | "playError" | "playDetail" | "st
   stats: null,
   playStart: null,
 };
+
+export function guideRanOut(src: SourceInfo | undefined, now: number): number | null {
+  return src?.guideUntil != null && src.guideUntil <= now ? src.guideUntil : null;
+}
+
+export function sourceOf(c: Channel | undefined): SourceInfo | undefined {
+  return c && get().sources.find(x => x.id === c.sourceId);
+}
+
+export interface RefreshJob {
+  src: SourceInfo;
+  p: ImportProgress | undefined;
+  paused: boolean;
+}
+
+export function refreshJob(s: Pick<State, "sources" | "importing">): RefreshJob | null {
+  const src = s.sources.find(x => x.importing || s.importing[x.id]);
+  return src ? { src, p: s.importing[src.id], paused: src.paused } : null;
+}
+
+export const MB = (b: number) => (b / (1 << 20)).toFixed(b < 10 << 20 ? 1 : 0);
+
+export function jobAmount(p: ImportProgress | undefined): string {
+  if (!p?.download || !p.done) return "";
+  if (!p.total) return `${MB(p.done)} MB`;
+  return `${MB(p.done)} of ${p.estimated ? "about " : ""}${MB(Math.max(p.total, p.done))} MB`;
+}
+
+export function jobFraction(p: ImportProgress | undefined): number | null {
+  return p?.download && p.total ? Math.min(1, p.done / p.total) : null;
+}
+
+export async function togglePauseRefresh(j: RefreshJob) {
+  await (j.paused ? api.resumeRefresh(j.src.id) : api.pauseRefresh(j.src.id));
+  await loadSources();
+}
+
+export async function updateNow(id: number) {
+  await api.updateNow(id);
+}
+
+export const ranOutText = (t: number) => `The guide ran out on ${fmtDay(t)}`;
 
 export async function loadSources() {
   const current = sourcesReq.begin();
@@ -1004,12 +1046,13 @@ export async function init() {
     set(s => {
       const im = { ...s.importing };
       delete im[d.sourceId];
-      return { importing: im };
+      return { importing: im, sources: s.sources.map(x => (x.id === d.sourceId ? { ...x, importing: false, paused: false } : x)) };
     });
     const titles = d.summary?.titles ? `, ${d.summary.titles.toLocaleString()} movies & series` : "";
     const odd = d.summary?.unsupported ? ` · ${d.summary.unsupported.toLocaleString()} entries skipped (only http and https addresses are supported)` : "";
     const warn = d.summary?.warnings?.length ? ` · ${d.summary.warnings.join(" · ")}` : "";
-    toast(d.ok ? `Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes${titles}${odd}${warn}` : `Refresh failed: ${d.error}`);
+    if (!d.ok) toast(d.auto ? `Update failed: ${d.error}${d.retryAt ? `. AlterTV tries again at ${fmt(d.retryAt)}` : ""}` : `Refresh failed: ${d.error}`);
+    else if (!d.auto) toast(`Playlist updated · ${d.summary?.channels} channels, ${d.summary?.programmes} programmes${titles}${odd}${warn}`);
     try {
       await reloadCatalogue();
     } catch (e) {

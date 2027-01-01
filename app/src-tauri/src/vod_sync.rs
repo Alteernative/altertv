@@ -53,7 +53,7 @@ fn run_due(app: &AppHandle) {
             }
             first = false;
             let _ = s.db.set_setting(&try_key, &now().to_string());
-            let _ = app.emit("import-progress", Progress { source_id: id, stage: "vod", done: 0, message: label(kind) });
+            let _ = app.emit("import-progress", Progress::step(id, "vod", 0, label(kind)));
             let r = sync(&s, id, kind);
             s.release(app, id);
             match &r {

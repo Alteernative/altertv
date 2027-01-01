@@ -4,11 +4,14 @@ pub mod xmltv;
 
 use crate::catchup::{self, Catchup};
 use crate::names::{clean_channel, clean_group, initials, search_norm};
+use crate::transfer::Transfer;
 use fetch::{Fetch, FetchError, Resource, SourceAddr};
 use rusqlite::{params, Connection, Transaction};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::Read;
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Serialize, Clone, Debug)]
@@ -18,6 +21,56 @@ pub struct Progress {
     pub stage: &'static str,
     pub done: u64,
     pub message: String,
+    pub total: Option<u64>,
+    pub estimated: bool,
+    pub download: bool,
+}
+
+impl Progress {
+    pub fn step(source_id: i64, stage: &'static str, done: u64, message: String) -> Self {
+        Progress { source_id, stage, done, message, total: None, estimated: false, download: false }
+    }
+
+    fn download(source_id: i64, stage: &'static str, message: &str, t: Option<&Arc<Transfer>>) -> Self {
+        let size = t.and_then(|t| t.size());
+        Progress { source_id, stage, done: t.map_or(0, |t| t.bytes()), message: message.into(), total: size.map(|s| s.0), estimated: size.is_some_and(|s| s.1), download: true }
+    }
+}
+
+fn size_key(source_id: i64, what: Resource) -> String {
+    format!("refresh_size_{source_id}_{what:?}")
+}
+
+fn last_size(c: &Connection, source_id: i64, what: Resource) -> Option<u64> {
+    c.query_row("SELECT v FROM settings WHERE k=?", [size_key(source_id, what)], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok())
+}
+
+fn remember_size(c: &Connection, source_id: i64, what: Resource, t: Option<&Arc<Transfer>>) {
+    let Some(bytes) = t.map(|t| t.bytes()).filter(|b| *b > 0) else { return };
+    let _turn = crate::db::write_turn();
+    let saved = c.execute("INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", params![size_key(source_id, what), bytes.to_string()]);
+    if let Err(e) = saved {
+        eprintln!("[import] could not remember the download size: {e}");
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parts {
+    pub channels: bool,
+    pub guide: bool,
+    pub catalogue: bool,
+}
+
+fn open_download(c: &Connection, id: i64, fetch: &dyn Fetch, src: &SourceAddr, what: Resource, t: Option<&Arc<Transfer>>, report: &dyn Fn()) -> Result<Box<dyn Read + Send>, FetchError> {
+    let r = match t {
+        Some(t) => {
+            t.expect(last_size(c, id, what));
+            fetch.open_metered(src, what, t.clone())?
+        }
+        None => fetch.open(src, what)?,
+    };
+    report();
+    Ok(r)
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -211,8 +264,8 @@ fn saved_groups(c: &Connection, source_id: i64) -> Result<Vec<(String, String)>,
     v.map_err(|e| e.to_string())
 }
 
-fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64, Vec<String>), String> {
-    let send = |stage, done, message: String| p(Progress { source_id: s.id, stage, done, message });
+fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress), t: Option<&Arc<Transfer>>) -> Result<(u64, u64, Vec<String>), String> {
+    let send = |stage, done, message: String| p(Progress::step(s.id, stage, done, message));
     let mut warnings = vec![];
     match read_account(fetch, &s.addr)? {
         Ok(mut info) => {
@@ -236,8 +289,10 @@ fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &
         .iter()
         .filter_map(|g| Some((as_str(g.get("category_id")?)?, as_str(g.get("category_name")?)?)))
         .collect();
-    send("channels", 0, "Downloading channel list".into());
-    let streams = read_json(fetch, &s.addr, Resource::LiveStreams)?;
+    let report = || p(Progress::download(s.id, "channels", "Downloading channel list", t));
+    let list = open_download(c, s.id, fetch, &s.addr, Resource::LiveStreams, t, &report)?;
+    let streams: Value = serde_json::from_reader(list).map_err(|e| format!("{:?}: {e}", Resource::LiveStreams))?;
+    remember_size(c, s.id, Resource::LiveStreams, t);
     let chans: Vec<NewChannel> = streams
         .as_array()
         .ok_or("streams: not a list")?
@@ -278,14 +333,14 @@ fn import_xtream_live(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &
     Ok((g, n, warnings))
 }
 
-fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64, u64), String> {
-    let send = |stage, done, message: String| p(Progress { source_id: s.id, stage, done, message });
-    send("channels", 0, "Reading playlist".into());
+fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress), t: Option<&Arc<Transfer>>) -> Result<(u64, u64, u64), String> {
+    let send = |stage, done, message: String| p(Progress::step(s.id, stage, done, message));
+    let report = || p(Progress::download(s.id, "channels", "Downloading playlist", t));
     let mut group_order: Vec<(String, String)> = vec![];
     let mut seen_groups = HashSet::new();
     let mut chans = vec![];
     let mut vod = 0u64;
-    let (header, total) = m3u::parse(fetch.open(&s.addr, Resource::Playlist)?, |e| {
+    let (header, total) = m3u::parse(open_download(c, s.id, fetch, &s.addr, Resource::Playlist, t, &report)?, |e| {
         if e.is_vod() {
             vod += 1;
             return Ok(());
@@ -310,14 +365,12 @@ fn import_m3u(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
             url: Some(e.url),
             catchup,
         });
-        if chans.len() % 5000 == 0 {
-            send("channels", chans.len() as u64, format!("{} channels", chans.len()));
-        }
         Ok(())
     })?;
     if !header.is_m3u {
         return Err("the address did not return an M3U playlist; the saved channels are kept".into());
     }
+    remember_size(c, s.id, Resource::Playlist, t);
     if chans.is_empty() && has_channels(c, s.id)? {
         return Err("the playlist has no channels; the saved channels are kept".into());
     }
@@ -341,8 +394,8 @@ fn clean_guide(c: &Connection, source_id: i64) {
     }
 }
 
-fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<(u64, u64, Option<String>), String> {
-    let send = |stage, done, message: String| p(Progress { source_id: s.id, stage, done, message });
+fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(Progress), t: Option<&Arc<Transfer>>) -> Result<(u64, u64, Option<String>), String> {
+    let send = |stage, done, message: String| p(Progress::step(s.id, stage, done, message));
     let wanted: HashSet<String> = {
         let mut st = c
             .prepare("SELECT DISTINCT epg_id FROM channels WHERE source_id=? AND epg_id IS NOT NULL")
@@ -366,8 +419,8 @@ fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
         send("epg", 0, "No EPG URL for this playlist; skipping guide".into());
         return Ok((0, 0, None));
     }
-    send("epg", 0, "Downloading guide".into());
-    let src = fetch.open(&addr, Resource::Xmltv)?;
+    let report = || p(Progress::download(s.id, "epg", "Downloading guide", t));
+    let src = open_download(c, s.id, fetch, &addr, Resource::Xmltv, t, &report)?;
     crate::guide::purge(c, s.id).map_err(|e| e.to_string())?;
     let gen = crate::guide::staging_gen(c, s.id).map_err(|e| e.to_string())?;
     let (mut kept, mut skipped) = (0u64, 0u64);
@@ -383,7 +436,7 @@ fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
             crate::guide::write(c, s.id, gen, &batch).map_err(|e| e.to_string())?;
             batch.clear();
         }
-        if kept % 50_000 == 0 {
+        if t.is_none() && kept % 50_000 == 0 {
             send("epg", kept, format!("{kept} programmes"));
         }
         Ok(())
@@ -393,35 +446,43 @@ fn import_epg(c: &mut Connection, s: &SourceRow, fetch: &dyn Fetch, p: &dyn Fn(P
         clean_guide(c, s.id);
         return Err(e);
     }
+    remember_size(c, s.id, Resource::Xmltv, t);
     if kept == 0 {
         clean_guide(c, s.id);
         let saved: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM programmes WHERE source_id=?)", [s.id], |r| r.get(0)).map_err(|e| e.to_string())?;
         let note = if saved { "; the saved guide is kept" } else { "" };
         return Ok((0, skipped, Some(format!("the guide had no programmes for these channels{note}"))));
     }
+    send("index", kept, format!("Saving {kept} programmes"));
     crate::guide::publish(c, s.id, gen).map_err(|e| e.to_string())?;
     send("index", kept, "Removing the previous guide".into());
     clean_guide(c, s.id);
     Ok((kept, skipped, None))
 }
 
+#[cfg(test)]
 pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch: &dyn Fetch, p: &dyn Fn(Progress)) -> Result<Summary, String> {
+    refresh_parts(db_path, source_id, Parts { channels: true, guide: with_epg, catalogue: with_epg }, fetch, p, None)
+}
+
+pub fn refresh_parts(db_path: &std::path::Path, source_id: i64, parts: Parts, fetch: &dyn Fetch, p: &dyn Fn(Progress), t: Option<&Arc<Transfer>>) -> Result<Summary, String> {
     let t0 = Instant::now();
     let mut c = crate::db::open(db_path).map_err(|e| e.to_string())?;
     let s = load_source(&c, source_id)?;
     let mut warnings = vec![];
-    let (groups, channels, unsupported) = match s.kind.as_str() {
-        "xtream" => {
-            let (g, n, notes) = import_xtream_live(&mut c, &s, fetch, p)?;
+    let (groups, channels, unsupported) = match (parts.channels, s.kind.as_str()) {
+        (false, "xtream" | "m3u") => (0, 0, 0),
+        (true, "xtream") => {
+            let (g, n, notes) = import_xtream_live(&mut c, &s, fetch, p, t)?;
             warnings.extend(notes);
             (g, n, 0)
         }
-        "m3u" => import_m3u(&mut c, &s, fetch, p)?,
-        k => return Err(format!("unknown source kind {k}")),
+        (true, "m3u") => import_m3u(&mut c, &s, fetch, p, t)?,
+        (_, k) => return Err(format!("unknown source kind {k}")),
     };
-    if s.kind == "xtream" {
+    if parts.channels && s.kind == "xtream" {
         for kind in [crate::vod::Kind::Movie, crate::vod::Kind::Series] {
-            p(Progress { source_id, stage: "vod", done: 0, message: format!("Downloading {} categories", kind.as_str()) });
+            p(Progress::step(source_id, "vod", 0, format!("Downloading {} categories", kind.as_str())));
             match crate::vod::fetch_categories(fetch, &s.addr, kind) {
                 Ok(cats) if cats.is_empty() && crate::vod::has_categories(&c, s.id, kind).map_err(|e| e.to_string())? => {
                     warnings.push(format!("the provider returned no {} categories; the saved ones are kept", kind.as_str()))
@@ -434,17 +495,17 @@ pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch:
             }
         }
     }
-    let (programmes, skipped_programmes) = if with_epg {
-        let (n, skipped, warning) = import_epg(&mut c, &s, fetch, p)?;
+    let (programmes, skipped_programmes) = if parts.guide {
+        let (n, skipped, warning) = import_epg(&mut c, &s, fetch, p, t)?;
         warnings.extend(warning);
         (n, skipped)
     } else {
         (0, 0)
     };
     let mut titles = 0u64;
-    if with_epg && s.kind == "xtream" {
+    if parts.catalogue && s.kind == "xtream" {
         for kind in [crate::vod::Kind::Movie, crate::vod::Kind::Series] {
-            p(Progress { source_id, stage: "vod", done: 0, message: crate::vod_sync::label(kind) });
+            p(Progress::step(source_id, "vod", 0, crate::vod_sync::label(kind)));
             match crate::vod_sync::download(&mut c, fetch, &s, kind) {
                 Ok(n) => titles += n as u64,
                 Err(e) => warnings.push(format!("{} catalogue unavailable: {e}", kind.as_str())),
@@ -455,7 +516,7 @@ pub fn refresh(db_path: &std::path::Path, source_id: i64, with_epg: bool, fetch:
     c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").map_err(|e| e.to_string())?;
     drop(turn);
     let sum = Summary { groups, channels, programmes, skipped_programmes, unsupported, titles, seconds: t0.elapsed().as_secs_f64(), warnings };
-    p(Progress { source_id, stage: "done", done: channels, message: format!("{channels} channels, {programmes} programmes in {:.1} s", sum.seconds) });
+    p(Progress::step(source_id, "done", channels, format!("{channels} channels, {programmes} programmes in {:.1} s", sum.seconds)));
     Ok(sum)
 }
 
@@ -585,6 +646,25 @@ mod keep_tests {
         let sum = refresh(&p, 1, true, &f, &|_| {}).unwrap();
         assert!(sum.warnings.iter().any(|w| w.contains("saved guide is kept")), "{:?}", sum.warnings);
         assert_eq!(count(&p, "SELECT count(*) FROM programmes p JOIN sources s ON s.id=p.source_id AND s.epg_gen=p.gen"), 1);
+    }
+
+    #[test]
+    fn a_guide_only_update_leaves_the_channels_alone_and_reports_its_download() {
+        let p = db("guideonly", "xtream");
+        let f = xtream();
+        refresh(&p, 1, true, &f, &|_| {}).unwrap();
+        f.set("LiveStreams", "[]");
+        f.set("Account", "503");
+        let seen = Mutex::new(vec![]);
+        let t = crate::transfer::Transfer::new(crate::transfer::Playback::default);
+        let parts = Parts { channels: false, guide: true, catalogue: false };
+        let sum = refresh_parts(&p, 1, parts, &f, &|pr| seen.lock().unwrap().push(pr), Some(&t)).unwrap();
+        assert_eq!((sum.channels, sum.programmes), (0, 1));
+        assert!(sum.warnings.is_empty(), "{:?}", sum.warnings);
+        assert_eq!(count(&p, "SELECT count(*) FROM channels"), 1);
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.iter().any(|x| x.stage == "epg" && x.download), "{seen:?}");
+        assert!(!seen.iter().any(|x| x.stage == "channels"), "{seen:?}");
     }
 
     #[test]

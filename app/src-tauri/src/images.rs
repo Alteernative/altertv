@@ -1,6 +1,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
@@ -105,7 +106,7 @@ fn source_urls(c: &rusqlite::Connection) -> rusqlite::Result<Vec<String>> {
 fn fetch(url: &str, user_agent: &str, trusted: &[String]) -> Result<(String, Vec<u8>), Failure> {
     let _slot = Slot::take();
     let opts = crate::net::Opts { user_agent, trusted, connect: TIMEOUT, response: TIMEOUT, body: TIMEOUT };
-    let mut resp = crate::net::fetch(url, &opts).map_err(|e| if e.lasting() { Failure::Lasting } else { Failure::Passing })?;
+    let resp = crate::net::fetch(url, &opts).map_err(|e| if e.lasting() { Failure::Lasting } else { Failure::Passing })?;
     let mime = resp
         .headers()
         .get("content-type")
@@ -115,10 +116,10 @@ fn fetch(url: &str, user_agent: &str, trusted: &[String]) -> Result<(String, Vec
     if !RASTER.contains(&mime.as_str()) {
         return Err(Failure::Lasting);
     }
-    let bytes = resp.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(|e| match e {
-        ureq::Error::BodyExceedsLimit(_) => Failure::Lasting,
-        _ => Failure::Passing,
-    })?;
+    let mut bytes = Vec::new();
+    crate::net::body(resp, MAX_BYTES, None)
+        .read_to_end(&mut bytes)
+        .map_err(|e| if crate::net::is_too_large(&e) { Failure::Lasting } else { Failure::Passing })?;
     Ok((mime, bytes))
 }
 
