@@ -34,7 +34,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
-const USER_AGENT: &str = concat!("AlterTV/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = "AlterTV";
 
 struct DevConfig {
     data_dir: Option<PathBuf>,
