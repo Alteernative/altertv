@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.14] - 2027-01-01
+
 ### Added
 - The guide and channel list now update by themselves: the guide every 12 hours, the channel list every day. An
   update does not use your stream connection, waits while a recording runs, downloads gently while something plays
