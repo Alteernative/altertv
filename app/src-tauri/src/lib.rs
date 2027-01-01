@@ -34,7 +34,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
-const USER_AGENT: &str = "TiviMate/4.7.0";
+const USER_AGENT: &str = concat!("AlterTV/", env!("CARGO_PKG_VERSION"));
 
 struct DevConfig {
     data_dir: Option<PathBuf>,
