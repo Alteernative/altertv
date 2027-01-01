@@ -7,6 +7,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 ### Changed
 - The macOS app now needs macOS 15 Sequoia or later. It said macOS 11, but the player libraries it ships
   were already built for a newer macOS. Those libraries are now fixed versions, checked in every build.
+- AlterTV now tells the provider its own name (AlterTV) instead of pretending to be TiviMate, for the channel
+  lists, the guide, logos and playback.
 
 ## [0.6.12] - 2026-12-28
 
