@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.13] - 2027-01-01
+
 ### Changed
 - The macOS app now needs macOS 15 Sequoia or later. It said macOS 11, but the player libraries it ships
   were already built for a newer macOS. Those libraries are now fixed versions, checked in every build.
