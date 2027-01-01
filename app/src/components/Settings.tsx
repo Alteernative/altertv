@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Connections, type NewSource, type SourceInfo } from "../api";
-import { checkForUpdate, chooseRecordingsFolder, installUpdate, loadSources, openSettingsAt, reloadCatalogue, resetGroups, safely, setLook, setPreferredCountry, setSearchCountries, toast } from "../actions";
+import { checkForUpdate, chooseRecordingsFolder, guideRanOut, installUpdate, jobAmount, jobFraction, loadSources, openSettingsAt, refreshJob, reloadCatalogue, resetGroups, safely, setLook, setPreferredCountry, setSearchCountries, toast, togglePauseRefresh, updateNow } from "../actions";
 import { CountryPicker } from "./CountryPicker";
 import { GroupTree } from "./GroupTree";
 import { get, set, updatePercent, useStore } from "../store";
@@ -20,7 +20,10 @@ function expiry(info: Record<string, unknown> | null) {
 
 function SourceCard({ s }: { s: SourceInfo }) {
   const progress = useStore(st => st.importing[s.id]);
+  const now = useStore(st => st.now);
   const busy = s.importing || !!progress;
+  const job = busy ? refreshJob({ sources: [s], importing: progress ? { [s.id]: progress } : {} }) : null;
+  const ranOut = guideRanOut(s, now);
   const [editing, setEditing] = useState(false);
   const [cons, setCons] = useState<Connections | null | "error">(null);
   const [consReq] = useState(latest);
@@ -84,6 +87,7 @@ function SourceCard({ s }: { s: SourceInfo }) {
         <div><b>{n(s.catchup)}</b>Catchup channels</div>
         <div><b>{s.lastRefresh ? `${fmtDay(s.lastRefresh)} ${fmt(s.lastRefresh)}` : "never"}</b>Channels updated</div>
         <div><b>{s.lastEpg ? `${fmtDay(s.lastEpg)} ${fmt(s.lastEpg)}` : "never"}</b>Guide updated</div>
+        {s.guideUntil !== null && <div className={cx(ranOut !== null && "warn")}><b>{fmtDay(s.guideUntil)}</b>Guide shows until</div>}
         {s.kind === "xtream" && <div><b>{s.lastVod ? `${fmtDay(s.lastVod)} ${fmt(s.lastVod)}` : "never"}</b>Movies &amp; series updated</div>}
         {xtream && cons && cons !== "error" && (
           <button
@@ -102,12 +106,58 @@ function SourceCard({ s }: { s: SourceInfo }) {
           </button>
         )}
       </div>
-      {busy && (
-        <div style={{ gridColumn: "1 / -1" }}>
-          <small>{progress?.message ?? "Starting…"}</small>
-          <div className="progress-line"><i /></div>
+      {job && <JobRow job={job} />}
+      {!job && s.auto.error && s.auto.retryAt && (
+        <div className="job bad">
+          <div>
+            Automatic update failed: {s.auto.error}
+            <small>Next try at {fmt(s.auto.retryAt)}, then after 1 h and 3 h if it keeps failing.</small>
+          </div>
+          <button className="btn sm" onClick={() => safely(updateNow, s.id)}>Try again</button>
         </div>
       )}
+    </div>
+  );
+}
+
+function JobRow({ job }: { job: NonNullable<ReturnType<typeof refreshJob>> }) {
+  const frac = jobFraction(job.p);
+  const amount = jobAmount(job.p);
+  const text = job.p?.message ?? "Starting the update";
+  return (
+    <div className={cx("job", job.paused && "paused")} role="status">
+      <div>
+        {job.paused ? `Paused · ${text}` : text}
+        {amount && <small>{amount}</small>}
+        {frac !== null && <span className="job-bar"><i style={{ width: `${(frac * 100).toFixed(1)}%` }} /></span>}
+      </div>
+      {(job.paused || job.p?.download) && (
+        <button className="rs-btn" onClick={() => safely(togglePauseRefresh, job)} aria-label={job.paused ? "Resume the download" : "Pause the download"} title={job.paused ? "Resume the download" : "Pause the download"}>
+          <Icon id={job.paused ? "play" : "pause"} sm />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function AutoRefresh({ sources }: { sources: SourceInfo[] }) {
+  const [on, setOn] = useSetting("auto_refresh", "1");
+  const pick = (v: string) => {
+    setOn(v);
+    window.setTimeout(() => safely(loadSources), 300);
+  };
+  const next = (t: number | null) => (t === null ? null : t <= get().now ? "now" : `${fmtDay(t)} ${fmt(t)}`);
+  const first = sources[0]?.auto;
+  const when = first && on !== "0" ? [first.nextGuide !== null && `guide ${next(first.nextGuide)}`, first.nextChannels !== null && `channels ${next(first.nextChannels)}`].filter(Boolean).join(", ") : "";
+  return (
+    <div className="card">
+      <div className="opt">
+        <div>
+          Update automatically
+          <small>The guide every 12 h and the channel list every day, in the background. It does not use your stream connection, waits while a recording runs and goes slower while something plays.{when ? ` Next: ${when}.` : ""}</small>
+        </div>
+        <Seg value={on === "0" ? "0" : "1"} options={[["1", "On"], ["0", "Off"]]} onPick={pick} />
+      </div>
     </div>
   );
 }
@@ -473,6 +523,7 @@ export function Settings() {
         <UpdatesCard />
         <h3 id="set-playlists">Playlists</h3>
         {sources.map(s => <SourceCard key={s.id} s={s} />)}
+        {sources.length > 0 && <AutoRefresh sources={sources} />}
         {adding ? (
           <AddSource kind={adding} onDone={() => setAdding(null)} />
         ) : (

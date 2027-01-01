@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Group, type GroupRef } from "../api";
 import { BusyWait } from "./BusyWait";
-import { groupMenu, hasReminder, isPlayingCatchup, loadChannels, moveGroupTo, NO_PROG, openMenu, openPreviewFull, reminderMenu, renameGroup, safely, selected, showOf, stopPlayback, togglePauseRecording, toggleRecord, tune, userMoved } from "../actions";
+import { groupMenu, guideRanOut, hasReminder, isPlayingCatchup, jobAmount, jobFraction, loadChannels, moveGroupTo, NO_PROG, openMenu, openPreviewFull, ranOutText, refreshJob, reminderMenu, renameGroup, safely, selected, showOf, sourceOf, stopPlayback, togglePauseRecording, toggleRecord, tune, userMoved } from "../actions";
 import { startRowDrag } from "../drag";
 import { nextAfter, progAt } from "../epg";
 import { groupItems, statusOf } from "../keys";
@@ -128,6 +128,7 @@ function Info() {
   const st = statusOf(c, p, now);
   const nx = p && p[0] !== NO_PROG ? nextAfter(c, p[2]) : undefined;
   const group = groups?.groups.find(g => g.id === c.group);
+  const ranOut = guideRanOut(sourceOf(c), now);
   const action = {
     live: playing?.id === c.id ? "Full screen" : "Watch",
     catch: p && isPlayingCatchup(c, showOf(p)) ? "Full screen" : "Watch from start",
@@ -148,7 +149,7 @@ function Info() {
         <span style={{ color: "var(--tx3)" }}>{group?.name ?? ""}</span>
         <span className="clock">{fmt(now)}</span>
       </div>
-      <h1>{p ? p[3] : ""}</h1>
+      <h1>{p ? p[3] || c.dn : ""}</h1>
       <div className="meta">
         {st.k === "live" && <span className="badge live">Live</span>}
         {st.k === "catch" && (
@@ -180,7 +181,9 @@ function Info() {
       )}
       <div className="desc"><p>
         {p && p[0] === NO_PROG
-          ? c.epg
+          ? ranOut !== null
+            ? `No programmes: the guide ran out on ${fmtDay(ranOut)}.`
+            : c.epg
             ? "No guide data for this channel in the current window."
             : "This channel has no EPG id, so there is no guide for it."
           : desc === null
@@ -325,6 +328,51 @@ function GroupsList() {
   );
 }
 
+function GuideNote() {
+  const sources = useStore(s => s.sources);
+  const importing = useStore(s => s.importing);
+  const now = useStore(s => s.now);
+  const channels = useStore(s => s.channels);
+  const row = useStore(s => s.row);
+  const src = sourceOf(channels[row] ?? channels[0]);
+  const until = guideRanOut(src, now);
+  if (!src || until === null) return null;
+  const job = refreshJob({ sources: sources.filter(x => x.id === src.id), importing });
+  if (job) {
+    const frac = jobFraction(job.p);
+    const amount = jobAmount(job.p);
+    const step = `${job.paused ? "Paused · " : ""}${job.p?.message ?? "Starting the update"}${amount ? ` · ${amount}` : ""}`;
+    return (
+      <div className={cx("guide-note", job.paused && "paused")} role="status">
+        <b>Updating the guide…</b>
+        {step}. Programmes appear when it finishes.
+        {frac !== null && <span className="job-bar"><i style={{ width: `${(frac * 100).toFixed(1)}%` }} /></span>}
+      </div>
+    );
+  }
+  if (src.auto.error && src.auto.retryAt) {
+    return (
+      <div className="guide-note bad" role="status">
+        <b>The guide could not be updated</b>
+        {src.auto.error}. AlterTV tries again at {fmt(src.auto.retryAt)}.
+      </div>
+    );
+  }
+  const next = src.auto.nextGuide;
+  const why =
+    next === null
+      ? "Automatic updates are off. Turn them on in Settings, or use Refresh all there."
+      : next > now && src.lastEpg !== null && now - src.lastEpg < 3600
+        ? `Your provider's guide also ends there. AlterTV checks again at ${fmt(next)}.`
+        : "AlterTV updates it in a moment.";
+  return (
+    <div className="guide-note" role="status">
+      <b>{ranOutText(until)}</b>
+      {why}
+    </div>
+  );
+}
+
 export function LiveView() {
   return (
     <section className="view on live-view">
@@ -336,6 +384,7 @@ export function LiveView() {
         <GroupsList />
         <div className="epg-wrap">
           <EpgGrid />
+          <GuideNote />
         </div>
       </div>
     </section>

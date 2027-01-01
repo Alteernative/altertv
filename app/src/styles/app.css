@@ -25,9 +25,6 @@ body.player-open #app { visibility: hidden; }
 .erow { position: absolute; left: 0; }
 .epg-empty { position: sticky; left: 0; width: min(560px, 60vw); padding: 40px 24px; color: var(--tx3); }
 .nav[disabled] { opacity: .35; cursor: default; }
-.progress-line { height: 3px; background: var(--s3); margin-top: 10px; overflow: hidden; }
-.progress-line i { display: block; height: 100%; width: 30%; background: var(--ac); animation: indet 1.2s infinite linear; }
-@keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 .form { display: grid; grid-template-columns: 140px 1fr; gap: 10px 14px; align-items: center; margin-top: 14px; }
 .form label { color: var(--tx2); font-size: 13px; }
 .form input { height: 34px; padding: 0 10px; background: var(--s2); border: 1px solid var(--line); border-radius: var(--r); color: var(--tx); font: inherit; }

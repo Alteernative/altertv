@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions: [SemVer](http
 
 ## [Unreleased]
 
+### Added
+- The guide and channel list now update by themselves: the guide every 12 hours, the channel list every day. An
+  update does not use your stream connection, waits while a recording runs, downloads gently while something plays
+  and stops for a moment if the picture starts to run short. While it runs, the top bar shows its progress with a
+  Pause button. It finishes without a message; if it fails, AlterTV says so and tries again after 15 min, 1 h, then
+  3 h. It can be turned off in Settings › Playlists.
+- When the guide has run out, the guide and the channel details say so instead of "No programme information".
+
 ## [0.6.13] - 2027-01-01
 
 ### Changed

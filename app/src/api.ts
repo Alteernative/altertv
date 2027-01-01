@@ -101,6 +101,9 @@ export interface SourceInfo {
   programmes: number;
   catchup: number;
   importing: boolean;
+  paused: boolean;
+  guideUntil: number | null;
+  auto: { nextGuide: number | null; nextChannels: number | null; retryAt: number | null; error: string | null };
 }
 
 export interface NewSource {
@@ -135,12 +138,17 @@ export interface ImportProgress {
   stage: "groups" | "channels" | "epg" | "index" | "vod" | "done";
   done: number;
   message: string;
+  total: number | null;
+  estimated: boolean;
+  download: boolean;
 }
 
 export interface ImportDone {
   sourceId: number;
   ok: boolean;
   error?: string;
+  auto?: boolean;
+  retryAt?: number | null;
   summary?: { groups: number; channels: number; programmes: number; unsupported?: number; titles: number; seconds: number; warnings?: string[] };
 }
 
@@ -338,6 +346,9 @@ export const api = {
   updateSource: (id: number, src: NewSource) => invoke<void>("update_source", { id, src }),
   deleteSource: (id: number) => invoke<void>("delete_source", { id }),
   refreshSource: (id: number, epg: boolean) => invoke<void>("refresh_source", { id, epg }),
+  updateNow: (id: number) => invoke<void>("update_now", { id }),
+  pauseRefresh: (id: number) => invoke<void>("pause_refresh", { id }),
+  resumeRefresh: (id: number) => invoke<void>("resume_refresh", { id }),
   groups: () => invoke<Groups>("get_groups"),
   setGroupsHidden: (sourceId: number, extIds: string[], hidden: boolean) =>
     invoke<number>("set_groups_hidden", { sourceId, extIds, hidden }),
